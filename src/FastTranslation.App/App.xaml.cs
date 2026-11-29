@@ -957,7 +957,7 @@ public partial class App : Application, IResultPresenter
                 {
                     if (uitest == "toast")
                     {
-                        ToastWindow.Show("注册成功，已自动登录，免费额度立刻可用。");
+                        ToastWindow.ShowSuccess("注册成功，已自动登录，免费额度立刻可用。");
                     }
                     else
                     {
@@ -1123,7 +1123,7 @@ public partial class App : Application, IResultPresenter
             if (!ReferenceEquals(account, _account) || account.SessionGeneration != generation) return;
             if (saved.Succeeded)
             {
-                ToastWindow.Show("已保存到" + NoteKinds.Display(saved.Value!.Kind) + "本");
+                ToastWindow.ShowSuccess("已保存到" + NoteKinds.Display(saved.Value!.Kind) + "本");
             }
             else if (saved.Error!.Code == AccountErrorCode.SubscriptionRequired)
             {

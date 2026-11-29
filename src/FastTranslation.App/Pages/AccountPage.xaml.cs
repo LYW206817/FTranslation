@@ -220,7 +220,7 @@ public partial class AccountPage : UserControl
                 return;
             }
 
-            ToastWindow.Show($"已移除「{name}」。");
+            ToastWindow.ShowSuccess($"已移除「{name}」。");
             SetStatus("设备已移除。", isError: false);
             await LoadDevicesAsync(afterRemoval: true);
         }
@@ -381,7 +381,7 @@ public partial class AccountPage : UserControl
             DeletePasswordBox.Clear();
             DeleteConfirmBox.Clear();
             SignedOutPanel.ResetToLogin();
-            ToastWindow.Show("账号已注销，学习记录已删除。");
+            ToastWindow.ShowSuccess("账号已注销，学习记录已删除。");
         }
         catch (Exception ex)
         {

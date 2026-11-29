@@ -246,7 +246,7 @@ public sealed partial class AuthPanel : UserControl
                 ApplyMode();
                 SetError(null);
                 UpdateWatermarks();
-                ToastWindow.Show("密码已重置，请用新密码登录。");
+                ToastWindow.ShowSuccess("密码已重置，请用新密码登录。");
                 return;
             }
 
@@ -260,7 +260,7 @@ public sealed partial class AuthPanel : UserControl
                 SetError(null);
                 UpdateWatermarks();
                 // 弹窗/面板随后就会收起或切走，先给明确的非模态反馈。
-                ToastWindow.Show("注册成功，已自动登录，免费额度立刻可用。");
+                ToastWindow.ShowSuccess("注册成功，已自动登录，免费额度立刻可用。");
                 Authenticated?.Invoke();
                 return;
             }
@@ -271,7 +271,7 @@ public sealed partial class AuthPanel : UserControl
             SetError(null);
             UpdateWatermarks();
             var profile = _account.Session?.Profile;
-            ToastWindow.Show(profile is null
+            ToastWindow.ShowSuccess(profile is null
                 ? "登录成功。"
                 : $"登录成功：{profile.Email}（{profile.PlanDisplay}）");
             Authenticated?.Invoke();
