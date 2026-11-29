@@ -171,10 +171,8 @@
                       BorderThickness="{TemplateBinding BorderThickness}"
                       CornerRadius="10">
                 <Grid>
+                  <!-- v213：渐变已提供亮暗变化，额外一条白色高光会像浮在按钮里的分隔线。 -->
                   <Border x:Name="fill" Background="{DynamicResource BrandGradientBrush}" CornerRadius="9"/>
-                  <!-- 顶部高光：一条 20% 白的细边，给纯色按钮一点厚度 -->
-                  <Border x:Name="gloss" Height="1" VerticalAlignment="Top" Margin="1,1,1,0"
-                          CornerRadius="7,7,0,0" Background="#33FFFFFF"/>
                   <ContentPresenter Margin="{TemplateBinding Padding}"
                                     HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Grid>
@@ -197,7 +195,6 @@
               <Trigger Property="IsEnabled" Value="False">
                 <Setter TargetName="fill" Property="Background" Value="{DynamicResource HairStrongBrush}"/>
                 <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource HairStrongBrush}"/>
-                <Setter TargetName="gloss" Property="Visibility" Value="Collapsed"/>
                 <!-- v68：禁用态底色是 HairStrong，比 TextMuted 深一档的浅色，
                      用 TextMuted 只有 2.28:1，改用 TextSecondary 是 4.18:1 -->
                 <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>

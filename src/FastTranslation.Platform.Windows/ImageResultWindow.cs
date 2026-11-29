@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -12,7 +13,7 @@ using ShapesPath = System.Windows.Shapes.Path;
 
 namespace FastTranslation.Platform.Windows;
 
-/// <summary>译图窗保存笔记时要带上的一句译文及其来源信息（原文由窗口自己给，因为用户可以改）。</summary>
+/// <summary>译图窗用于显示和保存的 OCR 译文、语种与模型。</summary>
 public sealed record ImageNoteContext(string TargetText, string SourceLang, string TargetLang, string Model)
 {
     public static readonly ImageNoteContext Empty = new(string.Empty, string.Empty, string.Empty, string.Empty);
@@ -52,8 +53,9 @@ public sealed class ImageResultWindow : IDisposable
     private const double DefaultWidth = 780;
     private const double DefaultHeight = 620;
 
-    /// <summary>识别文本区在窗口里的固定高度：它总是要能改，但不能把图片挤没。</summary>
-    private const double RecognizedHeight = 132;
+    /// <summary>译图存在时给文本区固定空间：长内容在各自的输入框内滚动，避免把译图挤没。</summary>
+    private const double OriginalPanelHeight = 156;
+    private const double BilingualPanelHeight = 192;
 
     private const string LoadingText = "正在快马加鞭翻译~";
 
@@ -68,13 +70,15 @@ public sealed class ImageResultWindow : IDisposable
     private readonly TextBlock _loadingText;
     private readonly Ellipse _spinner;
     private readonly RotateTransform _spinnerRotate = new();
-    private readonly TextBlock _recognizedLabel;
+    private readonly UniformGrid _textHost;
     private readonly TextBox _recognized;
+    private readonly DockPanel _translatedHost;
+    private readonly TextBox _translated;
     private readonly Button _copy;
     private readonly Button _saveAs;
     private readonly Button _saveNote;
     private readonly RowDefinition _imageRow;
-    private readonly RowDefinition _recognizedRow;
+    private readonly RowDefinition _textRow;
     private readonly TextBlock _noteStatus;
 
     private byte[]? _jpegBytes;
@@ -137,23 +141,6 @@ public sealed class ImageResultWindow : IDisposable
         _saveAs = Pill("另存为…", FtTheme.Ghost());
         _saveAs.Click += (_, _) => SaveImage();
 
-        _recognizedLabel = new TextBlock
-        {
-            // OCR 偶尔把 l/1、O/0 认错，而这条文本会直接进单词本，所以保存前必须能修
-            Text = "识别到的原文（可修改后保存）",
-            FontSize = 12,
-            VerticalAlignment = VerticalAlignment.Bottom,
-        }.Bind(TextBlock.ForegroundProperty, FtTheme.Keys.TextSecondary);
-        _recognized = new TextBox
-        {
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            Height = RecognizedHeight,
-            MaxHeight = RecognizedHeight,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Padding = new Thickness(6, 4, 6, 4),
-        };
-
         _saveNote = Pill("保存到单词本", FtTheme.Ghost());
         _saveNote.Click += (_, _) => RequestSave();
         var close = Pill("关闭", FtTheme.PillGhost());
@@ -177,25 +164,26 @@ public sealed class ImageResultWindow : IDisposable
             VerticalAlignment = VerticalAlignment.Bottom,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
-        var labelRow = new DockPanel { Margin = new Thickness(0, 10, 0, 4) };
-        DockPanel.SetDock(_noteStatus, Dock.Right);
-        labelRow.Children.Add(_noteStatus);
-        labelRow.Children.Add(_recognizedLabel);
+        // OCR 偶尔认错字符，原文允许修正。已有译文对应的是识别时的原文，显示为可选中的只读文本。
+        _recognized = ResultTextBox(isReadOnly: false);
+        _translated = ResultTextBox(isReadOnly: true);
+        var recognizedHost = CreateTextPanel("识别到的原文（可修改后保存）", _recognized, _noteStatus);
+        _translatedHost = CreateTextPanel("译文", _translated);
+        _textHost = new UniformGrid { Columns = 1, Visibility = Visibility.Collapsed };
+        _textHost.Children.Add(recognizedHost);
+        _textHost.Children.Add(_translatedHost);
 
         _imageRow = new RowDefinition { Height = new GridLength(1, GridUnitType.Star) };
-        _recognizedRow = new RowDefinition { Height = GridLength.Auto };
+        _textRow = new RowDefinition { Height = GridLength.Auto };
         var content = new Grid { Margin = new Thickness(14, 12, 14, 14) };
         content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         content.RowDefinitions.Add(_imageRow);
-        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        content.RowDefinitions.Add(_recognizedRow);
+        content.RowDefinitions.Add(_textRow);
         content.Children.Add(header);
         content.Children.Add(_imageHost);
         Grid.SetRow(_imageHost, 1);
-        content.Children.Add(labelRow);
-        Grid.SetRow(labelRow, 2);
-        content.Children.Add(_recognized);
-        Grid.SetRow(_recognized, 3);
+        content.Children.Add(_textHost);
+        Grid.SetRow(_textHost, 2);
 
         var outer = new Grid();
         outer.Children.Add(content);
@@ -259,17 +247,13 @@ public sealed class ImageResultWindow : IDisposable
         _copy.Visibility = Visibility.Collapsed;
         _saveAs.Visibility = Visibility.Collapsed;
         _saveNote.Visibility = Visibility.Collapsed;
-        _saveNote.IsEnabled = false;
-        _recognizedLabel.Visibility = Visibility.Collapsed;
-        _noteStatus.Visibility = Visibility.Collapsed;
-        _recognized.Visibility = Visibility.Collapsed;
-        _recognized.Text = string.Empty;
-        _recognizedOriginal = string.Empty;
         // 新的一张截图：保存状态在这里归零，ShowResult 也就不会被二次展示干扰
         _saved = false;
         ResetSaveState();
+        _noteContext = ImageNoteContext.Empty;
+        ShowText(null);
         _imageRow.Height = new GridLength(1, GridUnitType.Star);
-        _recognizedRow.Height = GridLength.Auto;
+        _textRow.Height = GridLength.Auto;
 
         Present();
     }
@@ -287,9 +271,7 @@ public sealed class ImageResultWindow : IDisposable
         _copy.Visibility = Visibility.Collapsed;
         _saveAs.Visibility = Visibility.Collapsed;
         _saveNote.Visibility = Visibility.Collapsed;
-        _recognizedLabel.Visibility = Visibility.Collapsed;
-        _recognized.Visibility = Visibility.Collapsed;
-        _noteStatus.Visibility = Visibility.Collapsed;
+        _textHost.Visibility = Visibility.Collapsed;
         Present();
     }
 
@@ -297,7 +279,7 @@ public sealed class ImageResultWindow : IDisposable
     /// 展示一次截图翻译的结果。<paramref name="recognized"/> 为 null 表示 OCR 没成功，
     /// 此时隐藏文本区并禁用「保存到单词本」——存一条只有图没有原文的笔记没有意义。
     /// <paramref name="showActions"/> 为 false 时（图片翻译失败、只有文字）隐藏图片类操作。
-    /// <param name="note">OCR 文本的译文，用户点保存时一起写进单词本；没有译文传 null。
+    /// <paramref name="note"/> 提供可在原文下方选中和复制的译文，以及保存用的语种与模型。
     /// </summary>
     public void ShowResult(
         byte[]? imageBytes,
@@ -314,68 +296,24 @@ public sealed class ImageResultWindow : IDisposable
         _saveNote.Visibility = Visibility.Visible;
         _noteContext = note ?? ImageNoteContext.Empty;
         if (!_saved) ResetSaveState();
+        ShowText(recognized);
 
-        if (recognized is null)
-        {
-            _recognizedLabel.Visibility = Visibility.Collapsed;
-            _recognized.Visibility = Visibility.Collapsed;
-            _recognized.Text = string.Empty;
-            _recognizedOriginal = string.Empty;
-            _saveNote.IsEnabled = false;
-        }
-        else
-        {
-            _recognizedLabel.Visibility = Visibility.Visible;
-            _recognized.Visibility = Visibility.Visible;
-            // 同一张截图会被展示两次（文字先到、译图后补）：第二次不能把用户刚改过的原文冲掉
-            if (!string.Equals(_recognizedOriginal, recognized.Trim(), StringComparison.Ordinal))
-            {
-                _recognized.Text = recognized;
-                _recognizedOriginal = recognized.Trim();
-            }
-            // 译图晚到时还会再走一遍 ShowResult：已经保存过就不能把按钮重新点亮，
-            // 否则同一张截图可以重复写进单词本。
-            _saveNote.IsEnabled = !_saved;
-        }
+        var bitmap = imageBytes is { Length: > 0 } ? Decode(imageBytes) : null;
+        var hasImage = bitmap is { PixelWidth: > 0, PixelHeight: > 0 };
+        _jpegBytes = hasImage ? imageBytes : null;
+        _image.Source = hasImage ? bitmap : null;
+        _image.Visibility = hasImage ? Visibility.Visible : Visibility.Collapsed;
+        if (!hasImage && picturePending) StartSpinner(PictureLoadingText);
+        else StopSpinner();
 
-        if (imageBytes is { Length: > 0 } && Decode(imageBytes) is { PixelWidth: > 0, PixelHeight: > 0 } bitmap)
-        {
-            StopSpinner();
-            _jpegBytes = imageBytes;
-            _image.Source = bitmap;
-            _image.Visibility = Visibility.Visible;
-            // 图占满剩余空间，文本区保持固定高度；窗口尺寸不再随图片变化
-            _imageRow.Height = new GridLength(1, GridUnitType.Star);
-            _recognizedRow.Height = recognized is null ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
-            _recognized.Height = recognized is null ? double.NaN : RecognizedHeight;
-            _recognized.MaxHeight = recognized is null ? double.PositiveInfinity : RecognizedHeight;
-        }
-        else if (picturePending)
-        {
-            // 文字先到、译图还在路上：图区留在原位继续转圈，图回来原地填上。
-            // 若这时把图区收成 0 行，译图到达时整块版面会二次跳变，用户看到的就是「先出一半、又抖一下」。
-            StartSpinner(PictureLoadingText);
-            _jpegBytes = null;
-            _image.Source = null;
-            _image.Visibility = Visibility.Collapsed;
-            _imageRow.Height = new GridLength(1, GridUnitType.Star);
-            _recognizedRow.Height = GridLength.Auto;
-            _recognized.Height = RecognizedHeight;
-            _recognized.MaxHeight = RecognizedHeight;
-        }
-        else
-        {
-            StopSpinner();
-            // 图片翻译失败但 OCR 成功：窗口仍要开，只是没有图可看，文本区接管整块空间。
-            _jpegBytes = null;
-            _image.Source = null;
-            _image.Visibility = Visibility.Collapsed;
-            _loadingPanel.Visibility = Visibility.Collapsed;
-            _imageRow.Height = new GridLength(0);
-            _recognizedRow.Height = new GridLength(1, GridUnitType.Star);
-            _recognized.Height = double.NaN;
-            _recognized.MaxHeight = double.PositiveInfinity;
-        }
+        // 译图回来前先保留图区，避免排好的文本框跳动；译图失败后再把空间交给文字。
+        var hasPictureSpace = hasImage || picturePending;
+        var fill = new GridLength(1, GridUnitType.Star);
+        _imageRow.Height = hasPictureSpace ? fill : new GridLength(0);
+        _textRow.Height = hasPictureSpace ? GridLength.Auto : fill;
+        _textHost.Height = hasPictureSpace
+            ? (_translatedHost.Visibility == Visibility.Visible ? BilingualPanelHeight : OriginalPanelHeight)
+            : double.NaN;
 
         Present();
     }
@@ -392,6 +330,56 @@ public sealed class ImageResultWindow : IDisposable
     /// <summary>保存失败（未登录、额度用尽、网络）时的窗内提示，可重试所以按钮保持可用。</summary>
     public void ShowSaveError(string message) => ShowSaveStatus(message, FtTheme.Keys.Danger);
 
+    private static TextBox ResultTextBox(bool isReadOnly) => new TextBox
+    {
+        AcceptsReturn = true,
+        IsReadOnly = isReadOnly,
+        TextWrapping = TextWrapping.Wrap,
+        VerticalContentAlignment = VerticalAlignment.Stretch,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        FontSize = 13,
+        Padding = new Thickness(6, 4, 6, 4),
+    }.Bind(TextBox.BackgroundProperty, FtTheme.Keys.WindowBg)
+     .Bind(TextBox.ForegroundProperty, FtTheme.Keys.TextPrimary);
+
+    private static DockPanel CreateTextPanel(string title, TextBox box, TextBlock? status = null)
+    {
+        var label = new TextBlock { Text = title, FontSize = 12, VerticalAlignment = VerticalAlignment.Bottom }
+            .Bind(TextBlock.ForegroundProperty, FtTheme.Keys.TextSecondary);
+        AutomationProperties.SetLabeledBy(box, label);
+        var heading = new DockPanel { Margin = new Thickness(0, 8, 0, 4) };
+        if (status is not null)
+        {
+            DockPanel.SetDock(status, Dock.Right);
+            heading.Children.Add(status);
+        }
+        heading.Children.Add(label);
+
+        var panel = new DockPanel();
+        DockPanel.SetDock(heading, Dock.Top);
+        panel.Children.Add(heading);
+        panel.Children.Add(box);
+        return panel;
+    }
+
+    private void ShowText(string? recognized)
+    {
+        _textHost.Visibility = recognized is null ? Visibility.Collapsed : Visibility.Visible;
+        _saveNote.IsEnabled = recognized is not null && !_saved;
+
+        // 译图回包会再次展示同一段文字。不重填输入框，才能保留用户改过的原文和当前的译文选区。
+        var original = recognized?.Trim() ?? string.Empty;
+        if (recognized is null || !string.Equals(_recognizedOriginal, original, StringComparison.Ordinal))
+        {
+            _recognized.Text = recognized ?? string.Empty;
+            _recognizedOriginal = original;
+        }
+
+        var translated = recognized is null ? string.Empty : _noteContext.TargetText;
+        _translatedHost.Visibility = string.IsNullOrWhiteSpace(translated) ? Visibility.Collapsed : Visibility.Visible;
+        if (!string.Equals(_translated.Text, translated, StringComparison.Ordinal)) _translated.Text = translated;
+    }
+
     private void ShowSaveStatus(string text, string brushKey)
     {
         _noteStatus.Text = text;
@@ -402,7 +390,6 @@ public sealed class ImageResultWindow : IDisposable
     private void ResetSaveState()
     {
         _saveNote.Content = "保存到单词本";
-        _saveNote.IsEnabled = true;
         _noteStatus.Text = string.Empty;
         _noteStatus.Visibility = Visibility.Collapsed;
     }

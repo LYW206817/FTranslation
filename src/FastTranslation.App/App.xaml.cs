@@ -206,11 +206,12 @@ public partial class App : Application, IResultPresenter
             progress: (fraction, done, total) => _mainWindow?.ReportDocumentProgress(fraction, done, total),
             log: Trace);
 
-        // 第一阶段工具栏（复制/翻译）+ 第二阶段结果卡（复制/替换/插入/✕）
         _toolbar = new SelectionToolbar();
         _toolbar.CopyClicked += OnToolbarCopy;
         _toolbar.TranslateClicked += OnToolbarTranslate;
-        _toolbar.ScreenshotClicked += _ => RunScreenshotTranslation();
+        _toolbar.ScreenshotClicked += RunScreenshotTranslation;
+        _toolbar.SpeechClicked += RunSpeechTranslation;
+        _toolbar.SaveClicked += captured => _ = SaveSpeechSelectionAsync(captured.Text);
         _card = new ResultCardWindow();
         _card.CopyRequested += OnCopyRequested;
         _card.ReplaceRequested += OnReplaceRequested;
@@ -222,7 +223,8 @@ public partial class App : Application, IResultPresenter
             fallbackEnabled: () => _settings.ClipboardFallbackEnabled && _captureEnabled,
             log: m => System.Diagnostics.Debug.WriteLine(m),
             isExcluded: processName => _settings.ExcludedProcesses
-                .Any(n => string.Equals(n, processName, StringComparison.OrdinalIgnoreCase)));
+                .Any(n => string.Equals(n, processName, StringComparison.OrdinalIgnoreCase)),
+            isHandledLocally: hwnd => hwnd != 0 && hwnd == SpeechWindowHandle());
         _writeBack = new WriteBackService(_capture.Reader);
         // 日志落到 %TEMP%\ft-uitest-errors.log：卡片上的「翻译失败,请重试」是兜底文案，
         // 没有这行日志就查不出到底哪一步抛了异常
@@ -865,40 +867,39 @@ public partial class App : Application, IResultPresenter
                         return;
                     }
 
-                    _speechWindow ??= new SpeechWindow();
-                    _speechWindow.Closed += (_, _) => { };
-                    _speechWindow.BeginSession();
+                    var speechWindow = GetOrCreateSpeechWindow();
+                    speechWindow.BeginSession();
                     if (uitest == "speech-window-failed")
                     {
-                        _speechWindow.EndSession("无法连接语音服务，请稍后再试");
+                        speechWindow.EndSession("无法连接语音服务，请稍后再试");
                         return;
                     }
                     // v106: 终稿但没有译文要显式标「未翻译」；草稿行不标，否则每句出字前
                     // 都会闪一下「未翻译」。这个入口只喂演示行，不联网。
                     if (uitest == "speech-window-untranslated")
                     {
-                        _speechWindow.ShowLine(new SpeechTranscriptLine(1,
+                        speechWindow.ShowLine(new SpeechTranscriptLine(1,
                             "Revenue is up twelve percent year over year.",
                             "营收同比增长了百分之十二。", true, DateTimeOffset.Now), true, _settings.SpeechMaxSentences);
-                        _speechWindow.ShowLine(new SpeechTranscriptLine(2,
+                        speechWindow.ShowLine(new SpeechTranscriptLine(2,
                             "We're seeing strong demand in the enterprise segment.",
                             "", true, DateTimeOffset.Now), true, _settings.SpeechMaxSentences);
-                        _speechWindow.ShowLine(new SpeechTranscriptLine(3,
+                        speechWindow.ShowLine(new SpeechTranscriptLine(3,
                             "Margins held steady through the quarter.",
                             "", false, DateTimeOffset.Now), true, _settings.SpeechMaxSentences);
-                        _speechWindow.SetUsage(240);
+                        speechWindow.SetUsage(240);
                         return;
                     }
                     var show = _settings.SpeechShowSource;
                     var max = _settings.SpeechMaxSentences;
-                    _speechWindow.ShowLine(new SpeechTranscriptLine(1, "And that brings us to the quarterly numbers.",
+                    speechWindow.ShowLine(new SpeechTranscriptLine(1, "And that brings us to the quarterly numbers.",
                         "这就把我们带到了本季度的数字。", true, DateTimeOffset.Now), show, max);
-                    _speechWindow.ShowLine(new SpeechTranscriptLine(2, "Revenue is up twelve percent year over year.",
+                    speechWindow.ShowLine(new SpeechTranscriptLine(2, "Revenue is up twelve percent year over year.",
                         "营收同比增长了百分之十二。", true, DateTimeOffset.Now), show, max);
-                    _speechWindow.ShowLine(new SpeechTranscriptLine(3, "We're seeing strong demand in the enterprise segment.",
+                    speechWindow.ShowLine(new SpeechTranscriptLine(3, "We're seeing strong demand in the enterprise segment.",
                         "企业级市场的需求非常强劲。", false, DateTimeOffset.Now), show, max);
-                    _speechWindow.SetUsage(840);
-                    if (uitest == "speech-window-paused") _speechWindow.PauseSession();
+                    speechWindow.SetUsage(840);
+                    if (uitest == "speech-window-paused") speechWindow.PauseSession();
                 }
                 catch (Exception ex) { Trace($"uitest speech: {ex}"); }
             };
@@ -1045,20 +1046,32 @@ public partial class App : Application, IResultPresenter
         _card?.Hide();
     }
 
-    private void OnToolbarCopy(ScreenPoint anchor) => _ = RunToolbarActionAsync(anchor, copy: true);
+    private long SpeechWindowHandle() => _speechWindow is { } window
+        ? new System.Windows.Interop.WindowInteropHelper(window).Handle.ToInt64()
+        : 0;
 
-    private void OnToolbarTranslate(ScreenPoint anchor) => _ = RunToolbarActionAsync(anchor, copy: false);
-
-    private async Task RunToolbarActionAsync(ScreenPoint anchor, bool copy)
+    private void OnSpeechSelectionRequested(string text, ScreenPoint point)
     {
-        // 抬起鼠标后重新抓取一次（成功率最高）；只重读一次，之后回落到剪贴板。
-        // UIA 重读跑在工作线程上（ReadAt 可能阻塞约 550 ms——bugbot P1 UI 冻结）
-        var capture = _capture!.CachedSelection;
+        if (!_captureEnabled || _account is not { IsSignedIn: true }) return;
+        _capture?.DiscardPendingToolbarRequest();
+        _card?.Hide();
+        _toolbar?.ShowAt(new CapturedSelection(text, [], point, CaptureMethod.LocalSelection,
+            "FastTranslation", SpeechWindowHandle(), null, IsWritable: false));
+    }
+
+    private void OnToolbarCopy(CapturedSelection capture) => _ = RunToolbarActionAsync(capture, copy: true);
+
+    private void OnToolbarTranslate(CapturedSelection capture) => _ = RunToolbarActionAsync(capture, copy: false);
+
+    private async Task RunToolbarActionAsync(CapturedSelection capture, bool copy)
+    {
+        // 只在抬手时未读到选区才重读一次；UIA 可能阻塞约 550ms，必须跑在工作线程上。
         FastTranslation.Platform.Windows.WindowsSelectionCapture.Diag(
-            $"click action copy={copy} cachedLen={capture.Text.Length} anchorEq={capture.Anchor == anchor} hwnd=0x{capture.SourceWindowHandle:X} method={capture.Method}");
-        if (string.IsNullOrEmpty(capture.Text) || capture.Anchor != anchor)
+            $"click action copy={copy} capturedLen={capture.Text.Length} hwnd=0x{capture.SourceWindowHandle:X} method={capture.Method}");
+        if (string.IsNullOrEmpty(capture.Text))
         {
-            var reread = await Task.Run(() => _capture.ReadSelectionAsync(anchor, CancellationToken.None));
+            var anchor = capture.Anchor;
+            var reread = await Task.Run(() => _capture!.ReadSelectionAsync(anchor, CancellationToken.None));
             if (!string.IsNullOrEmpty(reread.Text)) capture = reread;
         }
         if (string.IsNullOrEmpty(capture.Text)
@@ -1071,7 +1084,7 @@ public partial class App : Application, IResultPresenter
             // 带回前台再按 Ctrl+C（v21：Qwen 页面的兜底）
             FastTranslation.Platform.Windows.WindowsSelectionCapture.SwitchSourceToForeground(capture.SourceWindowHandle);
             await Task.Delay(250);
-            var fallback = await _capture.ReadViaClipboardAsync(capture.SourceWindowHandle, capture.Anchor, CancellationToken.None);
+            var fallback = await _capture!.ReadViaClipboardAsync(capture.SourceWindowHandle, capture.Anchor, CancellationToken.None);
             if (!string.IsNullOrEmpty(fallback.Text)) capture = fallback;
         }
 
@@ -1079,7 +1092,8 @@ public partial class App : Application, IResultPresenter
         {
             if (!string.IsNullOrEmpty(capture.Text))
             {
-                try { Clipboard.SetText(capture.Text); } catch { }
+                try { ClipboardService.SetText(capture.Text); }
+                catch (COMException) { ToastWindow.Show("剪贴板被占用，请再试一次"); }
             }
             return;
         }
@@ -1095,6 +1109,37 @@ public partial class App : Application, IResultPresenter
             return;
         }
         await _coordinator!.TranslateCapturedAsync(capture);
+    }
+
+    private async Task SaveSpeechSelectionAsync(string text)
+    {
+        if (_account is not { IsSignedIn: true } account) return;
+        var generation = account.SessionGeneration;
+        try
+        {
+            // 字幕的局部选区没有逐词对齐的译文，直接存选中的片段，避免把整句误配进去。
+            var saved = await account.SaveNoteAsync(NoteClassifier.Classify(text), text, string.Empty,
+                "auto", "auto", string.Empty, "FastTranslation", CancellationToken.None);
+            if (!ReferenceEquals(account, _account) || account.SessionGeneration != generation) return;
+            if (saved.Succeeded)
+            {
+                ToastWindow.Show("已保存到" + NoteKinds.Display(saved.Value!.Kind) + "本");
+            }
+            else if (saved.Error!.Code == AccountErrorCode.SubscriptionRequired)
+            {
+                ToastWindow.Show(saved.Error.Display, "查看套餐", () => ShowPage(MainPageId.Plan));
+            }
+            else
+            {
+                ToastWindow.Show(saved.Error.Display);
+            }
+        }
+        catch (Exception ex)
+        {
+            Trace($"save speech note: {ex}");
+            if (ReferenceEquals(account, _account) && account.SessionGeneration == generation)
+                ToastWindow.Show("保存没成功，稍后再试一次");
+        }
     }
 
     /// <summary>
@@ -1971,7 +2016,9 @@ public partial class App : Application, IResultPresenter
     // v127: 预检要等一次网络往返，这期间 _speechCoordinator 还是 null。没有这个标志时
     // 连按热键/连点开始会再走一遍启动，后一次覆盖前一次的 coordinator 与采集线程，
     // 前一条 WS 会话继续按秒计费却再也停不下来。
-    private bool _speechStarting;
+    private CancellationTokenSource? _speechStarting;
+    private Task? _speechConnecting;
+    private Task _speechEnding = Task.CompletedTask;
 
     // v210: 会话代次。结束/重启都会递增，启动流程在每个 await 之后核对它，
     // 避免预检期间用户关窗/登出后浮窗自己回来继续计费。
@@ -1985,7 +2032,7 @@ public partial class App : Application, IResultPresenter
         // v110: 截图选框期间不能开语音、也不能把已收起的语音浮窗叫回来——它是 Topmost，
         // 亮出来就会落进随后 BitBlt 截取的那块画面。这里不弹提示：任何新窗口都会被同样截进去。
         if (_imageCoordinator is { IsPicking: true }) return;
-        if (_speechCoordinator is not null || _speechStarting)
+        if (_speechCoordinator is not null || _speechStarting is not null)
         {
             if (_speechCoordinator is null)
             {
@@ -2009,39 +2056,91 @@ public partial class App : Application, IResultPresenter
             OnSpeechResumeRequested();
             return;
         }
-        if (!_startupResolved) return;
-        if (_account is not { IsSignedIn: true })
+        RequestSpeechSession(resume: false);
+    }
+
+    private void RequestSpeechSession(bool resume)
+    {
+        if (!_startupResolved || _speechCoordinator is not null || _speechStarting is not null
+            || _imageCoordinator is { IsPicking: true }) return;
+        if (_account is not { IsSignedIn: true } account)
         {
             _tray?.ShowBalloon("语音翻译", "语音翻译按秒计费，先登录账号再开始");
             _mainWindow?.SetSpeechState("先登录账号再开始", isError: true);
             ToastWindow.Show("未登录：语音翻译按秒计费，先登录后再开始。", "去登录", ShowAuthWindow);
             return;
         }
-        _mainWindow?.SetSpeechState("正在准备语音会话…", isError: false);
-        Observe(StartSpeechSessionAsync(), "语音启动失败");
+        _mainWindow?.SetSpeechState(resume ? "正在恢复语音会话…" : "正在准备语音会话…", isError: false);
+        _ = StartSpeechSessionAsync(account, resume);
     }
 
-    private async Task StartSpeechSessionAsync(bool resume = false)
+    private SpeechWindow GetOrCreateSpeechWindow()
     {
-        if (_speechStarting) return;
-        _speechStarting = true;
+        if (_speechWindow is { } existing) return existing;
+
+        var window = new SpeechWindow();
+        window.StopRequested += OnSpeechStopRequested;
+        window.PauseRequested += OnSpeechPauseRequested;
+        window.ResumeRequested += OnSpeechResumeRequested;
+        window.RestartRequested += OnSpeechRestartRequested;
+        window.SelectionRequested += OnSpeechSelectionRequested;
+        window.Closed += OnSpeechWindowClosed;
+        return _speechWindow = window;
+    }
+
+    private void OnSpeechWindowClosed(object? sender, EventArgs e)
+    {
+        if (sender is not SpeechWindow window) return;
+        window.Closed -= OnSpeechWindowClosed;
+        window.StopRequested -= OnSpeechStopRequested;
+        window.PauseRequested -= OnSpeechPauseRequested;
+        window.ResumeRequested -= OnSpeechResumeRequested;
+        window.RestartRequested -= OnSpeechRestartRequested;
+        window.SelectionRequested -= OnSpeechSelectionRequested;
+        // v127: 先停止窗口计时，再清空引用，否则关闭一次就会留一个 DispatcherTimer。
+        _speechHiddenForCapture = false;
+        EndSpeechSession(null);
+        _speechWindow = null;
+    }
+
+    private async Task StartSpeechSessionAsync(AccountCoordinator account, bool resume)
+    {
+        using var starting = new CancellationTokenSource();
+        _speechStarting = starting;
+        var generation = Interlocked.Increment(ref _speechGeneration);
         try
         {
-            await StartSpeechSessionCoreAsync(resume).ConfigureAwait(true);
+            var window = GetOrCreateSpeechWindow();
+            // 配额要查网络。先给浮窗一个可关闭的准备态，重开时留着上一轮的字幕供复制。
+            window.PrepareSession();
+            // 服务端还可能占着上一轮的额度和并发位，等旧传输与采集退出再预检。
+            await _speechEnding.WaitAsync(starting.Token).ConfigureAwait(true);
+            await StartSpeechSessionCoreAsync(account, window, resume, generation, starting.Token).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException) when (starting.IsCancellationRequested)
+        {
+            // 关窗、退出或登出已结束准备态，取消旧请求后无需再更新界面。
+        }
+        catch (Exception ex)
+        {
+            Trace($"speech start failed: {ex.GetType().Name}: {ex.Message}");
+            if (generation == Volatile.Read(ref _speechGeneration))
+            {
+                EndSpeechSession("语音启动失败，请稍后重试。");
+            }
         }
         finally
         {
-            _speechStarting = false;
+            _speechStarting = null;
         }
     }
 
-    private async Task StartSpeechSessionCoreAsync(bool resume)
+    private async Task StartSpeechSessionCoreAsync(AccountCoordinator account, SpeechWindow window,
+        bool resume, long generation, CancellationToken cancellationToken)
     {
-        var account = _account!;
-        var generation = Interlocked.Increment(ref _speechGeneration);
         // 额度预检必须查服务端会查的每一个桶（月度 + 免费档的日额度），
         // 判定收在 SpeechQuotaGate 里，免得窗口开了、会话建了才开始 429
-        var usage = await account.ReadUsageAsync(CancellationToken.None).ConfigureAwait(true);
+        var usage = await account.ReadUsageAsync(cancellationToken).ConfigureAwait(true);
         // v210: 预检是一次网络往返；这期间用户可能关掉浮窗、登出或切号。
         // 旧流程恢复后照样新建浮窗并开始计费，看起来像「关了又自己回来」。
         if (generation != Volatile.Read(ref _speechGeneration)
@@ -2052,37 +2151,32 @@ public partial class App : Application, IResultPresenter
         }
         if (!usage.Succeeded || usage.Value is null)
         {
-            _tray?.ShowBalloon("语音翻译", "暂时读不到额度信息，请稍后再试");
-            _mainWindow?.SetSpeechState("读不到额度信息，请稍后再试", isError: true);
+            ReportSpeechPreparationFailure(window, "暂时读不到额度信息，请稍后再试");
             return;
         }
         SetSpeechQuotaHint(usage.Value);
         if (SpeechQuotaGate.Refusal(usage.Value) is { } refusal)
         {
-            _tray?.ShowBalloon("语音翻译", refusal);
-            _mainWindow?.SetSpeechState(refusal, isError: true);
+            ReportSpeechPreparationFailure(window, refusal);
             return;
         }
+        await ConnectSpeechSessionAsync(account, window, resume, cancellationToken).ConfigureAwait(true);
+    }
 
-        // 浮窗只在第一条会话创建：暂停/继续要留字幕，而事件重复订阅会让一次点击收尾两次(v98)
-        if (_speechWindow is null)
-        {
-            _speechWindow = new SpeechWindow();
-            _speechWindow.StopRequested += OnSpeechStopRequested;
-            _speechWindow.PauseRequested += OnSpeechPauseRequested;
-            _speechWindow.ResumeRequested += OnSpeechResumeRequested;
-            // 浮窗被点 X 就收尾整个会话，不能让会话在看不见的窗口里继续烧额度。
-            // v127: 先收尾再把引用置空——反过来写时 EndSpeechSession 只能拿到 null，
-            // 窗口的 DispatcherTimer 会一直跑到进程退出（每开一次会话多一个）。
-            _speechWindow.Closed += (_, _) => { EndSpeechSession(null); _speechWindow = null; };
-        }
-        if (resume) _speechWindow.ResumeSession();
-        else _speechWindow.BeginSession();
+    private void ReportSpeechPreparationFailure(SpeechWindow window, string message)
+    {
+        window.ReportPreparationFailure(message);
+        _tray?.ShowBalloon("语音翻译", message);
+        _mainWindow?.SetSpeechState(message, isError: true);
+    }
 
+    private async Task ConnectSpeechSessionAsync(AccountCoordinator account, SpeechWindow window,
+        bool resume, CancellationToken cancellationToken)
+    {
         // 传输与字幕服务的生命周期都挂在会话上，EndSpeechSession 统一释放
         var transport = new GatewaySpeechTransport(
             async () => account is { IsSignedIn: true } a
-                ? await a.GetAccessTokenAsync(CancellationToken.None).ConfigureAwait(false)
+                ? await a.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false)
                 : null,
             new Uri(GatewayBaseUrl()),
             account.DeviceFingerprint,
@@ -2120,13 +2214,18 @@ public partial class App : Application, IResultPresenter
                 _speechWindow?.SetUsage((long)(Math.Max(seconds, SpeechQuotaGate.MinBilledSeconds) * SpeechQuotaGate.CharsPerSecond));
             });
 
-        StartSpeechCapture();
-
-        await coordinator.StartAsync(options).ConfigureAwait(true);
+        // 连接期间也能关闭浮窗。收尾要等这次启动退出，再释放传输，避免 WebSocket 建到已释放的协调器中。
+        var connecting = coordinator.StartAsync(options, cancellationToken);
+        _speechConnecting = connecting;
+        await connecting.ConfigureAwait(true);
         // 失败时 coordinator 已经通过 Failed 事件把具体原因（服务未开/额度用尽/连不上）
         // 交给 EndSpeechSession，这里不要再写一条泛化错误把它盖掉。
-        if (coordinator.State == SpeechCoordinatorState.Streaming)
+        if (ReferenceEquals(_speechCoordinator, coordinator) && coordinator.State == SpeechCoordinatorState.Streaming)
         {
+            _speechConnecting = null;
+            if (resume) window.ResumeSession();
+            else window.BeginSession();
+            StartSpeechCapture();
             _mainWindow?.SetSpeechState("语音翻译进行中，字幕在浮窗", isError: false);
         }
     }
@@ -2167,7 +2266,7 @@ public partial class App : Application, IResultPresenter
 
     private async Task RestartSpeechCaptureAsync()
     {
-        if (_speechCoordinator is null) return;
+        if (_speechCoordinator is not { } coordinator) return;
         // 蓝牙耳机/扩展坞切换端点会连续触发 DeviceInvalidated；没有防重入时
         // 两个任务各自在 1.5 秒后建一条采集，前一条线程和 COM 对象就泄漏了。
         if (Interlocked.Exchange(ref _speechCaptureRestarting, 1) == 1) return;
@@ -2187,7 +2286,8 @@ public partial class App : Application, IResultPresenter
             }
             // 给音频引擎留出端点切换的时间；设备失效后立刻重开常常拿不到新端点
             await Task.Delay(1500).ConfigureAwait(true);
-            if (_speechCoordinator is null) return;
+            // 设备切换期间可能已经结束并重开，旧回调不能替换新一轮的采集器。
+            if (!ReferenceEquals(_speechCoordinator, coordinator)) return;
             StartSpeechCapture();
         }
         finally
@@ -2247,6 +2347,8 @@ public partial class App : Application, IResultPresenter
 
     private void OnSpeechStopRequested() => EndSpeechSession(null);
 
+    private void OnSpeechRestartRequested() => RequestSpeechSession(resume: false);
+
     /// <summary>
     /// 暂停 = 真的结束这条 WS 会话，而不是挂着连接不采集。理由（v98，服务端实测口径）：
     /// 服务端给会话设的是墙钟硬顶 <c>CancelAfter(sessionSeconds)</c>，空闲期照常计时，暂停白吃会话寿命；
@@ -2256,21 +2358,8 @@ public partial class App : Application, IResultPresenter
     /// </summary>
     private void OnSpeechPauseRequested() => EndSpeechSession(null, paused: true);
 
-    private void OnSpeechResumeRequested()
-    {
-        if (_speechCoordinator is not null) return;
-        if (_account is not { IsSignedIn: true })
-        {
-            _tray?.ShowBalloon("语音翻译", "语音翻译按秒计费，先登录账号再开始");
-            _mainWindow?.SetSpeechState("先登录账号再开始", isError: true);
-            ToastWindow.Show("未登录：语音翻译按秒计费，先登录后再开始。", "去登录", ShowAuthWindow);
-            return;
-        }
-        // 继续要走完整的预检：暂停这段时间日额度可能已经见底，那时 StartSpeechSessionAsync 会自己
-        // 弹气泡并把窗口留在「已暂停」，不能假装已经接上了
-        _mainWindow?.SetSpeechState("正在恢复语音会话…", isError: false);
-        Observe(StartSpeechSessionAsync(resume: true), "语音启动失败");
-    }
+    // 暂停期间额度可能已变化，所以「继续」也走完整预检。
+    private void OnSpeechResumeRequested() => RequestSpeechSession(resume: true);
 
     /// <summary>观察后台任务的异常。</summary>
     /// <remarks>fire-and-forget 的 Task 无人 await 时异常会被静默丢弃，语音链路一静默失败用户只看到窗口一直转圈，
@@ -2289,46 +2378,58 @@ public partial class App : Application, IResultPresenter
             TaskContinuationOptions.OnlyOnFaulted,
             TaskScheduler.Default);
 
-    /// <summary>收尾阶段的观察：失败只报告，不拆掉可能已经开始的新会话。</summary>
-    private void ObserveSessionEnd(Task task) =>
-        _ = task.ContinueWith(
-            t =>
-            {
-                var ex = t.Exception!.GetBaseException();
-                Trace($"speech stop failed: {ex.GetType().Name}: {ex.Message}");
-                Dispatcher.BeginInvoke(() =>
-                {
-                    // 旧会话的停传最多等 2s，用户可能已经点了「继续」；没有这道判断时旧会话的
-                    // 异常会走 EndSpeechSession 把新会话的协调器与采集直接清掉。
-                    if (_speechCoordinator is not null || _speechStarting) return;
-                    EndSpeechSession("语音结束失败，请重新开始语音翻译。");
-                });
-            },
-            CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted,
-            TaskScheduler.Default);
-
-    /// <summary>先停传再释放。两步串行执行，原因见 <see cref="EndSpeechSession"/> 的调用处。</summary>
-    private static async Task StopThenDisposeAsync(SpeechTranslationCoordinator coordinator)
+    /// <summary>收尾失败时记录日志，旧会话的错误不应覆盖下一轮的准备状态。</summary>
+    private async Task ObserveSessionEndAsync(Task cleanup, long generation)
     {
         try
         {
-            await coordinator.StopAsync().ConfigureAwait(false);
+            await cleanup.ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Trace($"speech stop failed: {ex.GetType().Name}: {ex.Message}");
+            if (generation != Volatile.Read(ref _speechGeneration)) return;
+            const string message = "语音结束失败，请重新开始语音翻译。";
+            _speechWindow?.EndSession(message);
+            _mainWindow?.SetSpeechState(message, isError: true);
+        }
+    }
+
+    /// <summary>先停传再释放。两步串行执行，原因见 <see cref="EndSpeechSession"/> 的调用处。</summary>
+    private static async Task StopThenDisposeAsync(SpeechTranslationCoordinator coordinator, Task? connecting)
+    {
+        try
+        {
+            if (connecting is not null) await connecting.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // 点击关闭会取消尚未完成的连接，随后正常释放会话。
         }
         finally
         {
-            await coordinator.DisposeAsync().ConfigureAwait(false);
+            try
+            {
+                await coordinator.StopAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                await coordinator.DisposeAsync().ConfigureAwait(false);
+            }
         }
     }
 
     private void EndSpeechSession(string? error, bool paused = false)
     {
         // v210: 结束即作废所有在途启动/恢复流程，预检回来时不再建新会话。
-        Interlocked.Increment(ref _speechGeneration);
+        var generation = Interlocked.Increment(ref _speechGeneration);
+        _speechStarting?.Cancel();
         var coordinator = _speechCoordinator;
+        var connecting = _speechConnecting;
         var resampler = _speechResampler;
         var subtitles = _speechSubtitles;
         _speechCoordinator = null;
+        _speechConnecting = null;
         _speechResampler = null;
         var capture = _speechCapture;
         _speechCapture = null;
@@ -2348,11 +2449,12 @@ public partial class App : Application, IResultPresenter
             }
         }
 
+        var captureEnding = Task.CompletedTask;
         if (capture is not null)
         {
             // Stop() 内部 Join 等采集线程退出（最多 2s）。这是 UI 线程，同步等会把窗口冻住，
             // 所以甩到后台；采集线程之后的回调因 _speechResampler/_speechCoordinator 已置空而直接返回
-            _ = Task.Run(() =>
+            captureEnding = Task.Run(() =>
             {
                 try
                 {
@@ -2366,20 +2468,25 @@ public partial class App : Application, IResultPresenter
             });
         }
 
+        var connectionEnding = Task.CompletedTask;
         if (coordinator is not null)
         {
             // v127: StopAsync 与 DisposeAsync 不能并发。Dispose 会释放传输层的 CTS 与
             // WebSocket，而 Stop 还在等 CloseAsync 并在 finally 里碰同一个 CTS，结果抛
             // ObjectDisposedException，Observe 把它当成会话失败，用户刚点「结束」就看见
             // 一条红字。串成「停完再释放」，两者都不阻塞 UI 线程。
-            ObserveSessionEnd(StopThenDisposeAsync(coordinator));
+            connectionEnding = StopThenDisposeAsync(coordinator, connecting);
+        }
+        if (capture is not null || coordinator is not null)
+        {
+            _speechEnding = ObserveSessionEndAsync(Task.WhenAll(_speechEnding, captureEnding, connectionEnding), generation);
         }
 
         _speechTransport = null;
         _speechSubtitles = null;
         // 排队的字幕翻译按用户额度计费，会话结束后不能再继续跑（见 SpeechTranscriptService.Dispose）
         subtitles?.Dispose();
-        // 暂停只改浮窗显示（留字幕与累计值）；「结束」才写已结束并把「继续」禁掉
+        // 暂停保留累计值供「继续」，结束保留字幕供复制并提供「重新开始」。
         if (paused)
         {
             _speechWindow?.PauseSession();
@@ -2419,10 +2526,8 @@ public partial class App : Application, IResultPresenter
 
     private void ShowSpeechWindow()
     {
-        if (_speechWindow is null) return;
-        // 不调 Activate()：开始语音时用户多半正在打字，抢焦点会把输入打断；
-        // 用户要拖动或点关闭时自己会点它，Show() 已足够可见（置顶）。
-        _speechWindow.Show();
+        // 开始语音时用户可能正在打字，用置顶提供可见性，避免抢焦点。
+        if (_speechWindow is { IsVisible: false } window) window.ShowWithoutActivation();
     }
 
     private void ExitApp()

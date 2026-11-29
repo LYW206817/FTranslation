@@ -199,6 +199,8 @@ internal static class FtTheme
             "M 14,9.5 V 12 A 2,2 0 0 1 12,14 H 9.5 " +
             "M 6.5,14 H 4 A 2,2 0 0 1 2,12 V 9.5 " +
             "M 10.4,8 A 2.4,2.4 0 1 1 5.6,8 A 2.4,2.4 0 1 1 10.4,8 Z";
+        internal const string AudioWave = "M 2,6 V 10 M 5,4 V 12 M 8,2 V 14 M 11,4 V 12 M 14,6 V 10";
+        internal const string Bookmark = "M 4,2 H 12 V 14 L 8,11 L 4,14 Z";
     }
 
     internal static Path Icon(string data, string strokeKey) => new Path
@@ -217,79 +219,39 @@ internal static class FtTheme
 }
 
 /// <summary>
-/// 第一阶段选区工具条(豆包风格)：选中即显示，绝不自动翻译。
-/// 由用户显式点「复制」或「翻译」。超时 / 点击外部 / 新选区时自动隐藏。
+/// 划词后显示复制和翻译入口，超时、点击外部或新选区时自动隐藏。
 /// </summary>
 public sealed class SelectionToolbar : IDisposable
 {
     private readonly Window _window;
     private readonly DispatcherTimer _hideTimer;
+    private readonly Button _save;
+    private CapturedSelection? _selection;
     private System.Windows.DpiScale _dpi = new(1.0, 1.0);
 
-    public event Action<ScreenPoint>? CopyClicked;
-    public event Action<ScreenPoint>? TranslateClicked;
-    public event Action<ScreenPoint>? ScreenshotClicked;
+    /// <summary>复制工具条当前显示的选区。</summary>
+    public event Action<CapturedSelection>? CopyClicked;
+    /// <summary>翻译工具条当前显示的选区。</summary>
+    public event Action<CapturedSelection>? TranslateClicked;
+    /// <summary>启动截图翻译，独立于工具条当前显示的选区。</summary>
+    public event Action? ScreenshotClicked;
+    /// <summary>启动语音翻译，独立于工具条当前显示的选区。</summary>
+    public event Action? SpeechClicked;
+    /// <summary>将选中的字幕片段保存到单词本。</summary>
+    public event Action<CapturedSelection>? SaveClicked;
 
     public SelectionToolbar()
     {
-        var copy = new Button
-        {
-            Content = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center,
-                Children =
-                {
-                    FtTheme.Icon(FtTheme.Icons.Copy, FtTheme.Keys.TextSecondary),
-                    new TextBlock { Text = "复制", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 0, 0) }
-                        .Bind(TextBlock.ForegroundProperty, FtTheme.Keys.TextPrimary),
-                },
-            },
-            Style = FtTheme.PillGhost(),
-            Padding = new Thickness(10, 5, 10, 5),
-            Margin = new Thickness(0),
-        };
-        var translate = new Button
-        {
-            Content = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center,
-                Children =
-                {
-                    FtTheme.Icon(FtTheme.Icons.Bolt, FtTheme.Keys.Brand),
-                    new TextBlock { Text = "翻译", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 0, 0) }
-                        .Bind(TextBlock.ForegroundProperty, FtTheme.Keys.TextPrimary),
-                },
-            },
-            Style = FtTheme.PillGhost(),
-            Padding = new Thickness(10, 5, 10, 5),
-            Margin = new Thickness(0, 0, 0, 0),
-        };
-        var screenshot = new Button
-        {
-            Content = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center,
-                Children =
-                {
-                    FtTheme.Icon(FtTheme.Icons.Viewfinder, FtTheme.Keys.TextSecondary),
-                    new TextBlock { Text = "截图翻译", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 0, 0) }
-                        .Bind(TextBlock.ForegroundProperty, FtTheme.Keys.TextPrimary),
-                },
-            },
-            Style = FtTheme.PillGhost(),
-            Padding = new Thickness(10, 5, 10, 5),
-            Margin = new Thickness(0),
-        };
+        var copy = CreateButton("复制", FtTheme.Icons.Copy);
+        var translate = CreateButton("翻译", FtTheme.Icons.Bolt, FtTheme.Keys.Brand);
+        var screenshot = CreateButton("截图翻译", FtTheme.Icons.Viewfinder);
+        var speech = CreateButton("语音翻译", FtTheme.Icons.AudioWave);
+        _save = CreateButton("保存到单词本", FtTheme.Icons.Bookmark);
         copy.Click += (_, _) => Raise(CopyClicked);
         translate.Click += (_, _) => Raise(TranslateClicked);
-        screenshot.Click += (_, _) => Raise(ScreenshotClicked);
-        // 图标+文字的内容不再自动暴露可访问名称——要保住 UIA 契约(E2E 与脚本都依赖)
-        global::System.Windows.Automation.AutomationProperties.SetName(copy, "复制");
-        global::System.Windows.Automation.AutomationProperties.SetName(translate, "翻译");
-        global::System.Windows.Automation.AutomationProperties.SetName(screenshot, "截图翻译");
+        screenshot.Click += (_, _) => { Hide(); ScreenshotClicked?.Invoke(); };
+        speech.Click += (_, _) => { Hide(); SpeechClicked?.Invoke(); };
+        _save.Click += (_, _) => Raise(SaveClicked);
 
         var divider = new Rectangle
         {
@@ -318,7 +280,7 @@ public sealed class SelectionToolbar : IDisposable
                 Child = new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
-                    Children = { copy, divider, translate, screenshot },
+                    Children = { copy, divider, translate, screenshot, speech, _save },
                 },
             }.Bind(Border.BackgroundProperty, FtTheme.Keys.Surface)
              .Bind(Border.BorderBrushProperty, FtTheme.Keys.Hair),
@@ -342,15 +304,36 @@ public sealed class SelectionToolbar : IDisposable
         };
     }
 
-    private void Raise(Action<ScreenPoint>? handler)
+    private static Button CreateButton(string label, string icon, string stroke = FtTheme.Keys.TextSecondary)
     {
-        var p = Anchor;
-        WindowsSelectionCapture.Diag($"toolbar button clicked, handler={(handler is not null ? "wired" : "NULL")} anchor={p?.X},{p?.Y}");
-        Hide();
-        if (handler is not null && p.HasValue) handler(p.Value);
+        var button = new Button
+        {
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    FtTheme.Icon(icon, stroke),
+                    new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 0, 0) }
+                        .Bind(TextBlock.ForegroundProperty, FtTheme.Keys.TextPrimary),
+                },
+            },
+            Style = FtTheme.PillGhost(),
+            Padding = new Thickness(10, 5, 10, 5),
+        };
+        // 图标与文字组合不会自动暴露按钮名称，显式提供给辅助技术。
+        AutomationProperties.SetName(button, label);
+        return button;
     }
 
-    public ScreenPoint? Anchor { get; private set; }
+    private void Raise(Action<CapturedSelection>? handler)
+    {
+        // 隐藏之前拿到这一份快照：点击时字幕可能已更新，不能重新读取所选文字。
+        var selection = _selection;
+        Hide();
+        if (selection is not null) handler?.Invoke(selection);
+    }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
@@ -364,7 +347,8 @@ public sealed class SelectionToolbar : IDisposable
     /// </summary>
     public void ShowAt(CapturedSelection captured)
     {
-        Anchor = captured.Anchor;
+        _selection = captured;
+        _save.Visibility = captured.Method == CaptureMethod.LocalSelection ? Visibility.Visible : Visibility.Collapsed;
         _window.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var wPx = _window.DesiredSize.Width * _dpi.DpiScaleX;
         var hPx = _window.DesiredSize.Height * _dpi.DpiScaleY;
@@ -400,6 +384,7 @@ public sealed class SelectionToolbar : IDisposable
 
     public void Hide()
     {
+        _selection = null;
         _hideTimer.Stop();
         if (_window.IsVisible) _window.Hide();
     }

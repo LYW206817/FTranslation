@@ -13,6 +13,7 @@ public enum CaptureMethod
 {
     UiAutomation,
     ClipboardFallback,
+    LocalSelection,
 }
 
 public sealed record CapturedSelection(

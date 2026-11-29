@@ -16,9 +16,10 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
 
     private readonly Func<bool> _fallbackEnabled;
     private readonly Func<string, bool> _isExcluded;
+    private readonly Func<long, bool> _isHandledLocally;
     private readonly Dispatcher _dispatcher;
     private readonly Action<string>? _log;
-    private CapturedSelection _cached = CapturedSelection.Empty(default);
+    private long _toolbarGestureVersion;
 
     public event Action<TriggerEvent>? TriggerRaised;
 
@@ -35,22 +36,28 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
         Dispatcher dispatcher,
         Func<bool>? fallbackEnabled = null,
         Action<string>? log = null,
-        Func<string, bool>? isExcluded = null)
+        Func<string, bool>? isExcluded = null,
+        Func<long, bool>? isHandledLocally = null)
     {
         _dispatcher = dispatcher;
         _fallbackEnabled = fallbackEnabled ?? (() => true);
         _isExcluded = isExcluded ?? (_ => false);
+        _isHandledLocally = isHandledLocally ?? (_ => false);
         _log = log;
         _monitor = new LowLevelMouseMonitor();
         _reader = new UiaSelectionReader();
         _monitor.MouseGesture += OnGesture;
         _monitor.MouseButtonDown += pt => _dispatcher.BeginInvoke(() =>
         {
+            DiscardPendingToolbarRequest();
             try { RawMouseDown?.Invoke(pt); } catch { }
         });
     }
 
     public void Start() => _monitor.Start();
+
+    /// <summary>在 UI 线程使上一轮尚未回来的 UIA 取词失效。</summary>
+    public void DiscardPendingToolbarRequest() => _toolbarGestureVersion++;
 
     private void OnGesture(RawMouseSnapshot snapshot)
     {
@@ -64,6 +71,8 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
 
     private void HandleGesture(RawMouseSnapshot s)
     {
+        // 字幕框可以捕获鼠标，按下和抬起可能分属两个窗口。任一端在字幕窗时由它自己提交选区。
+        if (_isHandledLocally(s.DownWindowHandle) || _isHandledLocally(s.SourceWindowHandle)) return;
         Diag($"gesture up={s.UpPoint.X},{s.UpPoint.Y} clicks={s.ClickCount} ibUp={s.IBeamAtUp} ibDown={s.IBeamAtDown}");
         var drag = _monitor.IsDrag(s);
         // M0 D2 门控：便宜的「光标形状」检查 OR(按下时是 I-beam + 发生了拖动)OR 语义化 UIA 检查。
@@ -87,10 +96,10 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
             kind, s.UpPoint, s.SourceWindowHandle, processName, Environment.TickCount64);
 
         // UX 方向(用户，2026-10-25)：选中文本绝不自动翻译。趁着选区还新鲜，
-        // 先把选区在后台立刻捕获、缓存下来，并显示第一阶段工具条；
-        // 用户显式点击「翻译」(或按热键)才带着缓存文本进入翻译流水线。
+        // 在后台立刻捕获选区并交给工具条；显式点击「翻译」才提交这份快照。
         if (kind != TriggerKind.Hotkey && kind != TriggerKind.PillClick)
         {
+            var gestureVersion = _toolbarGestureVersion;
             var point = s.UpPoint;
             var hwnd = s.SourceWindowHandle;
             var sourceProcess = GetProcessName(hwnd);
@@ -101,9 +110,10 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
                 catch { captured = CapturedSelection.Failed(point, sourceProcess ?? string.Empty, hwnd); }
                 _dispatcher.BeginInvoke(() =>
                 {
+                    // 慢 UIA 回包不能盖住后一次外部选区或直接提交的字幕选区。
+                    if (_toolbarGestureVersion != gestureVersion) return;
                     try
                     {
-                        _cached = captured;
                         Diag("toolbar requested, captured=" + captured.Text.Length + "ch writable=" + captured.IsWritable);
                         SelectionToolbarRequested?.Invoke(captured);
                     }
@@ -246,9 +256,6 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
             finally { ClipboardService.OperationGate.Release(); }
         }
     }
-
-    /// <summary>最近一次鼠标抬起时捕获的选区(在此之前为空)。</summary>
-    public CapturedSelection CachedSelection => Volatile.Read(ref _cached);
 
     /// <summary>静态辅助方法，让剪贴板兜底能复用这个读取器(写回校验)。</summary>
     public UiaSelectionReader Reader => _reader;

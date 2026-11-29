@@ -13,6 +13,8 @@ public sealed class RawMouseSnapshot
     public long DownTimestampMs { get; init; }
     public long UpTimestampMs { get; init; }
     public int ClickCount { get; init; }
+    /// <summary>鼠标按下时的顶层窗口，拖选到窗口外时仍能识别选区来源。</summary>
+    public long DownWindowHandle { get; init; }
     public long SourceWindowHandle { get; init; }
 }
 
@@ -38,6 +40,7 @@ public sealed class LowLevelMouseMonitor : IDisposable
     private long _lastClickMs;
     private ScreenPoint _lastClickPoint;
     private ScreenPoint _downPoint;
+    private long _downWindowHandle;
     private long _downMs;
     private bool _iBeamAtDown;
 
@@ -112,6 +115,7 @@ public sealed class LowLevelMouseMonitor : IDisposable
     private void OnDown(ScreenPoint pt, uint time)
     {
         _downPoint = pt;
+        _downWindowHandle = GetSourceWindow(pt);
         _downMs = time;
         _iBeamAtDown = IsSystemIBeam();
     }
@@ -135,6 +139,7 @@ public sealed class LowLevelMouseMonitor : IDisposable
             DownTimestampMs = _downMs,
             UpTimestampMs = time,
             ClickCount = Math.Min(_clickCount, 3),
+            DownWindowHandle = _downWindowHandle,
             SourceWindowHandle = GetSourceWindow(pt),
         };
         MouseGesture?.Invoke(snapshot);

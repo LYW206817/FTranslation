@@ -72,7 +72,16 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
         var socket = new ClientWebSocket();
         socket.Options.SetRequestHeader("Authorization", "Bearer " + token);
         socket.Options.SetRequestHeader("X-FT-Device", _deviceFingerprint);
-        await socket.ConnectAsync(AsrUri(), ct).ConfigureAwait(false);
+        try
+        {
+            await socket.ConnectAsync(AsrUri(), ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            // 准备中的浮窗可能被关闭；连接失败时句柄还未交给会话收尾，必须从这里释放。
+            socket.Dispose();
+            throw;
+        }
         _socket = socket;
         _ = PumpAsync(socket);
         // 只报采样率:识别语种交给 ASR 自动判断。把「译成哪种语言」当 language_hints 发过去,
