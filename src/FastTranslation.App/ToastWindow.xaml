@@ -12,7 +12,7 @@
        而「注册成功」这种一句话反馈不值得打断用户，所以自己 3 秒消失。
        ShowActivated=False：弹出时不抢键盘焦点，用户正在输入的内容不会被打断。 -->
   <Border x:Name="ToastCard" CornerRadius="14" Background="{DynamicResource SurfaceBrush}"
-          BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1" Margin="4" Padding="10,8"
+          BorderBrush="{DynamicResource BorderStrongBrush}" BorderThickness="1" Margin="4" Padding="10,4"
           MouseEnter="Toast_MousePresenceChanged" MouseLeave="Toast_MousePresenceChanged">
     <Grid KeyboardNavigation.TabNavigation="Cycle">
       <Grid.ColumnDefinitions>
@@ -48,14 +48,14 @@
           </DataTemplate>
         </Button.ContentTemplate>
       </Button>
-      <!-- v215：可见底色与实际点击区一致，用户不必瞄准细小的图标。 -->
+      <!-- v217：叉号与点击区分开定尺寸，缩小图标后仍能点中整块底色。 -->
       <Button x:Name="CloseButton" Grid.Column="3" Width="36" Height="36" Padding="0" Margin="12,0,0,0"
-              Background="{DynamicResource WindowBgBrush}" BorderBrush="{DynamicResource HairStrongBrush}"
+              Background="{DynamicResource WindowBgBrush}" BorderThickness="0"
               Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"
               AutomationProperties.Name="关闭提示" ToolTip="关闭提示" Click="Close_Click">
-        <Path Width="13" Height="13" Stretch="Uniform" Data="M 2,2 L 11,11 M 11,2 L 2,11"
+        <Path Width="10" Height="10" Stretch="Uniform" Data="M 2,2 L 11,11 M 11,2 L 2,11"
               Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-              StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+              StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
       </Button>
     </Grid>
   </Border>
