@@ -4,7 +4,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using FastTranslation.Core;
 using FastTranslation.Core.Account;
-using FastTranslation.Core.Notes;
 using FastTranslation.Providers.QwenMt;
 
 namespace FastTranslation.App.Pages;
@@ -24,7 +23,7 @@ public partial class MainPage : UserControl
     private string? _lastSource;      // 产出当前结果的那一对原文，按原样保存
     private string? _lastTarget;
     private FastTranslation.Core.Lexicon.DictionaryEntry? _lastDictionary;
-    private bool _saving;
+    private long _resultGeneration;
 
     /// <summary>「配置 Key」需要设置页，但页面不能自己切换页面。</summary>
     public event Action? SettingsRequested;
@@ -106,7 +105,8 @@ public partial class MainPage : UserControl
 
         TranslateButton.IsEnabled = false;
         ResultBlock.Text = "正在翻译…";
-        // v143：上一次「已保存到单词本」不能留到下一笔结果上，否则新译文看起来已经存过。
+        // 新一笔结果从「保存」开始，旧保存请求回包时也不能改写它的按钮。
+        _resultGeneration++;
         SaveButton.Content = "保存";
         CopyResultButton.IsEnabled = false;
         SaveButton.IsEnabled = false;
@@ -159,8 +159,9 @@ public partial class MainPage : UserControl
 
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
-        if (_saving || _lastSource is null || _lastTarget is null) return;
-        _saving = true;
+        if (!SaveButton.IsEnabled || _lastSource is null || _lastTarget is null) return;
+        var resultGeneration = _resultGeneration;
+        var accountGeneration = _account.SessionGeneration;
         SaveButton.IsEnabled = false;
         var original = SaveButton.Content;
         SaveButton.Content = "保存中…";
@@ -179,11 +180,23 @@ public partial class MainPage : UserControl
                 cancellationToken: CancellationToken.None,
                 dictionary: _lastDictionary);
 
+            var sameResult = resultGeneration == _resultGeneration;
+            if (accountGeneration != _account.SessionGeneration)
+            {
+                if (sameResult)
+                {
+                    SaveButton.Content = original;
+                    SaveButton.IsEnabled = true;
+                }
+                return;
+            }
             if (saved.Succeeded)
             {
-                SaveButton.Content = "已保存到" + NoteKinds.Display(saved.Value!.Kind) + "本";
-                return;                            // 保持禁用：同一对内容不重复保存
+                if (sameResult) SaveButton.Content = "已保存";
+                ToastWindow.ShowNoteSaved(saved.Value!.Kind);
+                return;
             }
+            if (!sameResult) return;
 
             // 两道闸门都靠把读者送到能解决它的地方来应答，而不是在这里解释套餐
             //（与工具栏的保存处理一致）。
@@ -202,14 +215,12 @@ public partial class MainPage : UserControl
                     return;
             }
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            SaveButton.Content = "保存失败";
+            System.Diagnostics.Debug.WriteLine($"manual note save failed: {ex.GetType().Name}");
+            if (resultGeneration != _resultGeneration) return;
+            SaveButton.Content = accountGeneration == _account.SessionGeneration ? "保存失败" : original;
             SaveButton.IsEnabled = true;
-        }
-        finally
-        {
-            _saving = false;
         }
     }
 

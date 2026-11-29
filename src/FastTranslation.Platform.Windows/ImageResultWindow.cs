@@ -318,13 +318,13 @@ public sealed class ImageResultWindow : IDisposable
         Present();
     }
 
-    /// <summary>保存成功的窗内回执，样式照抄结果卡的 MarkSaved。</summary>
-    public void MarkSaved(string kind)
+    /// <summary>保存成功后锁定按钮，回执由共用提示条展示。</summary>
+    public void MarkSaved()
     {
         _saved = true;
         _saveNote.Content = "已保存";
         _saveNote.IsEnabled = false;
-        ShowSaveStatus("已保存到" + kind + "本", FtTheme.Keys.TextSecondary);
+        ClearSaveStatus();
     }
 
     /// <summary>保存失败（未登录、额度用尽、网络）时的窗内提示，可重试所以按钮保持可用。</summary>
@@ -390,6 +390,11 @@ public sealed class ImageResultWindow : IDisposable
     private void ResetSaveState()
     {
         _saveNote.Content = "保存到单词本";
+        ClearSaveStatus();
+    }
+
+    private void ClearSaveStatus()
+    {
         _noteStatus.Text = string.Empty;
         _noteStatus.Visibility = Visibility.Collapsed;
     }

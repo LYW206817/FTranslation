@@ -786,6 +786,19 @@ public sealed class ResultCardWindow : IDisposable
             && p.X >= rect.Left && p.X <= rect.Right && p.Y >= rect.Top && p.Y <= rect.Bottom;
     }
 
+    /// <summary>当前可保存结果卡的物理左上角。加载、错误和临时提示态没有保存入口。</summary>
+    public ScreenPoint? VisibleResultOrigin
+    {
+        get
+        {
+            if (!_saveButton.IsVisible) return null;
+            var hwnd = new WindowInteropHelper(_window).Handle;
+            return hwnd != IntPtr.Zero && NativeMethods.GetWindowRect(hwnd, out var rect)
+                ? new ScreenPoint(rect.Left, rect.Top)
+                : null;
+        }
+    }
+
     /// <summary>非模态的短暂提示，取代托盘流程里所有 MessageBox——
     /// 单 UI 线程上的模态对话框会冻结整个应用的工具栏/卡片事件。</summary>
     public void ShowNotice(string message)
@@ -828,13 +841,6 @@ public sealed class ResultCardWindow : IDisposable
         _sourceBlock.Visibility = Visibility.Visible;
         _header.Margin = new Thickness(0, 0, 0, 8);
         _footer.Margin = new Thickness(0, 14, 0, 0);
-    }
-
-    /// <summary>把「保存」翻成不可点的「已保存」，第二次点击就不可能看起来像做了什么。</summary>
-    public void MarkSaved()
-    {
-        _saveButton.Content = "已保存";
-        _saveButton.IsEnabled = false;
     }
 
     /// <summary>

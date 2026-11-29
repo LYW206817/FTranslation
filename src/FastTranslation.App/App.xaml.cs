@@ -739,7 +739,7 @@ public partial class App : Application, IResultPresenter
         }
         else if (uitest is "image-saved")
         {
-            // FT_UITEST=image-saved -> 保存成功后的窗内回执（按钮变「已保存」+ 右侧一行状态）
+            // FT_UITEST=image-saved -> 截图保存成功的按钮状态与共用提示。
             var uiTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1800) };
             uiTimer.Tick += (_, _) =>
             {
@@ -752,7 +752,8 @@ public partial class App : Application, IResultPresenter
                         "快速的棕色狐狸跳过了懒狗。\nThe quick brown fox jumps over the lazy dog.\n请把这句话翻译成英文，谢谢。",
                         true,
                         new ImageNoteContext("The quick brown fox jumped over the lazy dog.", "Chinese", "English", "qwen-mt-flash"));
-                    _imageWindow?.MarkSaved("单词");
+                    _imageWindow?.MarkSaved();
+                    ToastWindow.ShowNoteSaved(NoteKind.Word);
                 }
                 catch (Exception ex) { Trace($"image-saved: {ex}"); }
             };
@@ -1123,7 +1124,7 @@ public partial class App : Application, IResultPresenter
             if (!ReferenceEquals(account, _account) || account.SessionGeneration != generation) return;
             if (saved.Succeeded)
             {
-                ToastWindow.ShowSuccess("已保存到" + NoteKinds.Display(saved.Value!.Kind) + "本");
+                ToastWindow.ShowNoteSaved(saved.Value!.Kind);
             }
             else if (saved.Error!.Code == AccountErrorCode.SubscriptionRequired)
             {
@@ -1455,9 +1456,8 @@ public partial class App : Application, IResultPresenter
                 CancellationToken.None);
             if (saved.Succeeded)
             {
-                var kind = NoteKinds.Display(saved.Value!.Kind);
-                _imageWindow?.MarkSaved(kind);
-                _tray?.ShowBalloon("Fast Translation", "已保存到" + kind + "本");
+                _imageWindow?.MarkSaved();
+                ToastWindow.ShowNoteSaved(saved.Value!.Kind);
                 return;
             }
 
@@ -1512,20 +1512,22 @@ public partial class App : Application, IResultPresenter
     private async void OnSaveRequested()
     {
         if (_lastResult is not { Succeeded: true } result) return;
-        if (_account is null || !_account.IsSignedIn)
+        if (_account is not { IsSignedIn: true } account)
         {
             _card?.ShowNotice("先在账号里登录，保存的单词才能跨设备同步");
             ShowAccount();
             return;
         }
 
+        var selection = _lastSelection;
+        var generation = account.SessionGeneration;
         var sourceText = string.IsNullOrWhiteSpace(result.RequestText)
-            ? _lastSelection.Text
+            ? selection.Text
             : result.RequestText;
         var originApp = ForegroundInfo.ProcessName();
         try
         {
-            var saved = await _account.SaveNoteAsync(
+            var saved = await account.SaveNoteAsync(
                 NoteClassifier.Classify(sourceText),
                 sourceText,
                 result.TranslatedText,
@@ -1536,12 +1538,17 @@ public partial class App : Application, IResultPresenter
                 CancellationToken.None,
                 // 本地词库命中的单词卡把词性/多义项一起存进单词本，复习时才有词典可看
                 dictionary: result.Dictionary);
+            if (!ReferenceEquals(account, _account) || account.SessionGeneration != generation) return;
+            // 写入完成时用户可能已翻译了下一段，迟到的回执不能把新结果卡收走。
+            var sameResult = ReferenceEquals(_lastResult, result) && ReferenceEquals(_lastSelection, selection);
             if (saved.Succeeded)
             {
-                _card?.MarkSaved();
-                _card?.ShowNotice("已保存到" + NoteKinds.Display(saved.Value!.Kind) + "本");
+                var origin = sameResult ? _card?.VisibleResultOrigin : null;
+                if (origin.HasValue) _card?.Hide();
+                ToastWindow.ShowNoteSaved(saved.Value!.Kind, origin);
                 return;
             }
+            if (!sameResult) return;
             if (saved.Error!.Code == AccountErrorCode.SubscriptionRequired)
             {
                 // 订阅闸门：先说明为什么没存上，再把人送到能升级/兑换激活码的账号窗
@@ -1556,7 +1563,11 @@ public partial class App : Application, IResultPresenter
         catch (Exception ex)
         {
             Trace($"save note: {ex}");
-            _card?.ShowNotice("保存没成功，稍后再试一次");
+            if (ReferenceEquals(account, _account) && account.SessionGeneration == generation
+                && ReferenceEquals(_lastResult, result) && ReferenceEquals(_lastSelection, selection))
+            {
+                _card?.ShowNotice("保存没成功，稍后再试一次");
+            }
         }
     }
 
@@ -2585,6 +2596,7 @@ public partial class App : Application, IResultPresenter
     // ----- IResultPresenter：结果展示接口 -----
     public void ShowLoading(string previewText, CapturedSelection source)
     {
+        _lastResult = null;
         _toolbar?.Hide();
         _card?.ShowLoading(previewText, source);
     }

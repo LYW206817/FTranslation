@@ -2,12 +2,16 @@ using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Threading;
+using FastTranslation.Core;
+using FastTranslation.Core.Notes;
+using FastTranslation.Platform.Windows;
 
 namespace FastTranslation.App;
 
 /// <summary>
-/// 右下角的非模态提示条：一句话反馈，可带一个动作按钮，几秒后自己消失。
+/// 非模态提示条：默认显示在主屏右下角，也可在原结果卡位置反馈保存成功。
 /// 用于「注册成功 / 登录成功 / 还没登录」这类不值得打断用户、又必须有回应的反馈。
 /// </summary>
 public sealed partial class ToastWindow : Window
@@ -60,13 +64,22 @@ public sealed partial class ToastWindow : Window
     /// <summary>以成功样式反馈一项已经完成的操作。</summary>
     public static void ShowSuccess(string message) => ShowCore(message, null, null, isSuccess: true);
 
-    private static void ShowCore(string message, string? actionLabel, Action? onAction, bool isSuccess)
+    /// <summary>按实际保存类型显示成功反馈，可放在原结果卡位置。</summary>
+    /// <param name="kind">已保存词条的类型。</param>
+    /// <param name="origin">原结果卡左上角的物理坐标，为空时放在主屏右下角。</param>
+    public static void ShowNoteSaved(NoteKind kind, ScreenPoint? origin = null) =>
+        ShowCore("已保存到" + NoteKinds.Display(kind) + "本", null, null, isSuccess: true, origin: origin);
+
+    private static void ShowCore(string message, string? actionLabel, Action? onAction, bool isSuccess,
+        ScreenPoint? origin = null)
     {
         if (string.IsNullOrWhiteSpace(message)) return;
         Current?.Close();
         var toast = new ToastWindow(message, actionLabel, onAction, isSuccess);
         Current = toast;
-        toast.ShowAtBottomRight();
+        if (origin is { } point) toast.PlaceAtOrigin(point);
+        else toast.PlaceAtBottomRight();
+        toast.Show();
         toast.UpdateCountdown();
     }
 
@@ -93,16 +106,37 @@ public sealed partial class ToastWindow : Window
         if (!_timer.IsEnabled) StartCountdown();
     }
 
-    private void ShowAtBottomRight()
+    private void PlaceAtBottomRight()
     {
         // v215：先测卡片再显示，避开 ContentRendered 时才移动窗口造成的首帧跳动。
         // 全局提示用主屏工作区，位置不会随光标跨屏跳动。
         var area = SystemParameters.WorkArea;
-        MaxWidth = Math.Min(MaxWidth, area.Width - 2 * ScreenInset);
-        ToastCard.Measure(new Size(MaxWidth, double.PositiveInfinity));
-        Left = area.Right - ToastCard.DesiredSize.Width - ScreenInset;
-        Top = Math.Max(area.Top, area.Bottom - ToastCard.DesiredSize.Height - ScreenInset);
-        Show();
+        var size = MeasureCard(area.Width - 2 * ScreenInset, double.PositiveInfinity);
+        Left = area.Right - size.Width - ScreenInset;
+        Top = Math.Max(area.Top, area.Bottom - size.Height - ScreenInset);
+    }
+
+    private void PlaceAtOrigin(ScreenPoint origin)
+    {
+        var monitor = MonitorWorkArea.ForPoint(origin);
+        var area = monitor.WorkPhysical;
+        var size = MeasureCard(monitor.Width, monitor.Height);
+        var width = (int)Math.Ceiling(size.Width * monitor.ScaleX);
+        var height = (int)Math.Ceiling(size.Height * monitor.ScaleY);
+        var x = Math.Clamp(origin.X, area.X, Math.Max(area.X, area.X + area.Width - width));
+        var y = Math.Clamp(origin.Y, area.Y, Math.Max(area.Y, area.Y + area.Height - height));
+
+        // 原坐标与工作区是目标屏的物理像素。先定位隐藏句柄，避免 WPF 用主屏 DPI 换算或露出错位首帧。
+        new WindowInteropHelper(this).EnsureHandle();
+        MonitorWorkArea.SetPhysicalPosition(this, x, y);
+    }
+
+    private Size MeasureCard(double availableWidth, double availableHeight)
+    {
+        MaxWidth = Math.Min(MaxWidth, availableWidth);
+        MaxHeight = Math.Min(MaxHeight, availableHeight);
+        ToastCard.Measure(new Size(MaxWidth, MaxHeight));
+        return ToastCard.DesiredSize;
     }
 
     private void Toast_MousePresenceChanged(object sender, MouseEventArgs e) => UpdateCountdown();
