@@ -100,6 +100,9 @@ internal readonly record struct AccentColors(
     string BoltFrom,
     string BoltTo);
 
+/// <summary>成功提示条的底色、描边与勾号配色。</summary>
+public readonly record struct ToastSuccessColors(string Fill, string Border, string Glyph);
+
 /// <summary>
 /// 浅色/深色调色板，以及启动时决定用哪一套。
 /// StaticResource 在控件加载时才解析，因此在第一个窗口创建之前选定调色板，
@@ -290,6 +293,24 @@ public static class ThemePalette
     /// <summary>「主题 + 强调色」组成的整套调色板。装定时不必先 <see cref="Use"/>：
     /// 设置页要把三支候选色都显示出来。</summary>
     public static ThemeColors PaletteFor(AppTheme theme, AccentTheme accent) => Compose(theme, accent);
+
+    /// <summary>返回指定外观和强调色的成功提示条配色。</summary>
+    public static ToastSuccessColors SuccessToastFor(AppTheme theme, AccentTheme accent)
+    {
+        var palette = PaletteFor(theme, accent);
+        // 湖蓝保留原版薄荷色。另两支沿用品牌底色，成功状态仍由勾号表达。
+        if (accent == AccentTheme.Lake)
+            return new(palette.GradeKnownFill, palette.GradeKnownBorder, palette.GradeKnown);
+
+        var border = (theme, accent) switch
+        {
+            (AppTheme.Dark, AccentTheme.Violet) => "#4F4175",
+            (AppTheme.Dark, _) => "#405683",
+            (_, AccentTheme.Violet) => "#D7CCFC",
+            _ => "#C4D4FC",
+        };
+        return new(palette.BrandFill, border, palette.BrandText);
+    }
 
     private static ThemeColors Compose(AppTheme theme, AccentTheme accent) => (theme, accent) switch
     {

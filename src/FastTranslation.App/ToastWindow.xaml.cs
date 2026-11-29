@@ -35,9 +35,9 @@ public sealed partial class ToastWindow : Window
         MessageText.Text = message;
         if (isSuccess)
         {
-            // 薄荷色只用于已经成功的操作，失败提示与引导按钮走中性色。
-            ToastCard.SetResourceReference(Border.BackgroundProperty, "GradeKnownFillBrush");
-            ToastCard.SetResourceReference(Border.BorderBrushProperty, "GradeKnownBorderBrush");
+            // 只有已完成的操作才使用随强调色变化的成功配色，便于和待操作的提示区分。
+            ToastCard.SetResourceReference(Border.BackgroundProperty, "ToastSuccessFillBrush");
+            ToastCard.SetResourceReference(Border.BorderBrushProperty, "ToastSuccessBorderBrush");
             StatusBadge.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
             InfoGlyph.Visibility = Visibility.Collapsed;
             SuccessGlyph.Visibility = Visibility.Visible;

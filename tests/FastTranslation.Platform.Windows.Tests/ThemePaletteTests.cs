@@ -116,6 +116,30 @@ public class ThemePaletteTests
     }
 
     [Theory]
+    [InlineData(AppTheme.Light)]
+    [InlineData(AppTheme.Dark)]
+    public void SuccessToastFollowsTheAccentWithReadableTextAndGlyph(AppTheme theme)
+    {
+        var fills = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var accent in Accents)
+        {
+            var palette = ThemePalette.PaletteFor(theme, accent);
+            var toast = ThemePalette.SuccessToastFor(theme, accent);
+            Assert.True(fills.Add(toast.Fill));
+            Assert.True(Contrast(palette.TextPrimary, toast.Fill) >= 4.5, $"{theme}/{accent}: 正文对比度不足");
+            Assert.True(Contrast(palette.TextSecondary, toast.Fill) >= 3, $"{theme}/{accent}: 关闭图标对比度不足");
+            Assert.True(Contrast(toast.Glyph, palette.Surface) >= 4.5, $"{theme}/{accent}: 勾号对比度不足");
+            if (accent == AccentTheme.Lake)
+                Assert.Equal(new ToastSuccessColors(palette.GradeKnownFill, palette.GradeKnownBorder, palette.GradeKnown), toast);
+            else
+            {
+                Assert.Equal(palette.BrandFill, toast.Fill);
+                Assert.Equal(palette.BrandText, toast.Glyph);
+            }
+        }
+    }
+
+    [Theory]
     [InlineData("electro", AccentTheme.Electro)]
     [InlineData("lake", AccentTheme.Lake)]
     [InlineData(" LAKE ", AccentTheme.Lake)]

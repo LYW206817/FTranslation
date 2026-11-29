@@ -45,6 +45,11 @@ internal static class ThemeBridge
         // v69：品牌色当文字用的那一支，和 BrandBrush 分开——描边和图标继续用 Brand。
         Set(r, "BrandTextBrush", c.BrandText);
 
+        var successToast = ThemePalette.SuccessToastFor(theme, ThemePalette.CurrentAccent);
+        Set(r, "ToastSuccessFillBrush", successToast.Fill);
+        Set(r, "ToastSuccessBorderBrush", successToast.Border);
+        Set(r, "ToastSuccessGlyphBrush", successToast.Glyph);
+
         // 四档自评：文字 / 底色 / 描边各一条，XAML 只引用键名
         SetGrade(r, "Known", c.GradeKnown, c.GradeKnownFill, c.GradeKnownBorder);
         SetGrade(r, "Familiar", c.GradeFamiliar, c.GradeFamiliarFill, c.GradeFamiliarBorder);
