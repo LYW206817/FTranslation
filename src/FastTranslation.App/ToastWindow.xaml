@@ -48,12 +48,13 @@
           </DataTemplate>
         </Button.ContentTemplate>
       </Button>
-      <!-- v217：叉号与点击区分开定尺寸，缩小图标后仍能点中整块底色。 -->
-      <Button x:Name="CloseButton" Grid.Column="3" Width="36" Height="36" Padding="0" Margin="12,0,0,0"
-              Background="{DynamicResource WindowBgBrush}" BorderThickness="0"
-              Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"
+      <!-- v218：沿用扁平动作的透明命中区，整块可点，悬停也不会给叉号加方形底色。 -->
+      <Button x:Name="CloseButton" Grid.Column="3" Style="{StaticResource FlatLinkButton}"
+              Width="36" Height="36" Padding="0" Margin="12,0,0,0" BorderThickness="0"
+              VerticalAlignment="Center"
               AutomationProperties.Name="关闭提示" ToolTip="关闭提示" Click="Close_Click">
         <Path Width="10" Height="10" Stretch="Uniform" Data="M 2,2 L 11,11 M 11,2 L 2,11"
+              HorizontalAlignment="Center" VerticalAlignment="Center"
               Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
               StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
       </Button>
