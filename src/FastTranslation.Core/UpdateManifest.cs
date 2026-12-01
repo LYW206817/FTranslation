@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Formats.Asn1;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -13,9 +14,12 @@ public sealed record UpdateManifest(
     string DownloadUrl,
     string Sha256,
     long SizeBytes,
-    string Notes,
-    string ReleasePageUrl)
+    string Notes)
 {
+    public const string Schema = "fasttranslation.update.v2";
+    private const string EcPublicKeyOid = "1.2.840.10045.2.1";
+    private const string NistP256Oid = "1.2.840.10045.3.1.7";
+
     public const int MaxManifestChars = 64 * 1024;
     public const int MaxNotesLength = 2000;
     public string Signature { get; init; } = string.Empty;
@@ -23,20 +27,18 @@ public sealed record UpdateManifest(
     /// <summary>发布工具与客户端使用同一组已规范化字段生成签名数据。</summary>
     public byte[] GetSigningPayload() => JsonSerializer.SerializeToUtf8Bytes(new
     {
-        format = "fasttranslation.update.v1",
+        format = Schema,
         version = Version.ToString(),
         url = DownloadUrl,
         sha256 = Sha256,
         size = SizeBytes,
         notes = Notes,
-        releasePage = ReleasePageUrl,
     });
 
     /// <summary>只有嵌入构建的发布公钥能授权自更新，空公钥降级为手动下载。</summary>
     public bool VerifySignature(string? publicKey)
     {
-        if (string.IsNullOrWhiteSpace(publicKey) || string.IsNullOrWhiteSpace(Signature)
-            || !Uri.TryCreate(DownloadUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+        if (string.IsNullOrWhiteSpace(Signature) || !IsHttpsExecutable(DownloadUrl))
         {
             return false;
         }
@@ -44,15 +46,47 @@ public sealed record UpdateManifest(
         try
         {
             using var verifier = ECDsa.Create();
-            var key = Convert.FromBase64String(publicKey);
-            verifier.ImportSubjectPublicKeyInfo(key, out var read);
-            return read == key.Length && verifier.KeySize == 256
+            return TryImportPublisherKey(verifier, publicKey, out _)
                 && verifier.VerifyData(GetSigningPayload(), Convert.FromBase64String(Signature),
                     HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
         }
         catch (Exception ex) when (ex is FormatException or CryptographicException)
         {
             // 发布字段损坏时仍允许通过固定入口手动更新。
+            return false;
+        }
+    }
+
+    public static string? GetPublisherKeyFingerprint(string? publicKey)
+    {
+        using var verifier = ECDsa.Create();
+        return TryImportPublisherKey(verifier, publicKey, out var spki)
+            ? Convert.ToHexStringLower(SHA256.HashData(spki)) : null;
+    }
+
+    private static bool TryImportPublisherKey(ECDsa verifier, string? publicKey, out byte[] spki)
+    {
+        spki = [];
+        if (string.IsNullOrWhiteSpace(publicKey)) return false;
+
+        try
+        {
+            spki = Convert.FromBase64String(publicKey);
+            // 检查原 SPKI 算法参数，避免将提供程序规范化后的显式参数视作命名曲线。
+            var reader = new AsnReader(spki, AsnEncodingRules.DER);
+            var key = reader.ReadSequence();
+            var algorithm = key.ReadSequence();
+            if (algorithm.ReadObjectIdentifier() != EcPublicKeyOid
+                || algorithm.ReadObjectIdentifier() != NistP256Oid || algorithm.HasData)
+            {
+                return false;
+            }
+
+            verifier.ImportSubjectPublicKeyInfo(spki, out var read);
+            return read == spki.Length && verifier.KeySize == 256;
+        }
+        catch (Exception ex) when (ex is FormatException or AsnContentException or CryptographicException)
+        {
             return false;
         }
     }
@@ -78,29 +112,37 @@ public sealed record UpdateManifest(
         using (document)
         {
             var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) { error = "manifest root is not an object"; return false; }
+            if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 3
+                || !root.TryGetProperty("schema", out var schema) || schema.ValueKind != JsonValueKind.String
+                || schema.GetString() != Schema
+                || !root.TryGetProperty("payload", out var payload) || payload.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("signature", out var signature) || signature.ValueKind != JsonValueKind.String)
+            {
+                error = "manifest must use the pure v2 schema, payload and signature envelope";
+                return false;
+            }
 
-            if (!TryReadString(root, "version", out var versionText, out error)) return false;
+            if (payload.EnumerateObject().Any(property => property.Name is not ("version" or "url" or "sha256" or "size" or "notes")))
+            {
+                error = "manifest payload contains an unknown field";
+                return false;
+            }
+
+            if (!TryReadString(payload, "version", out var versionText, out error)) return false;
             if (!ReleaseVersion.TryParse(versionText, out var version))
             {
                 error = $"version '{versionText}' is not major.minor[.patch[.revision]]";
                 return false;
             }
 
-            if (!TryReadString(root, "url", out var url, out error)) return false;
-            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
-                (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+            if (!TryReadString(payload, "url", out var url, out error)) return false;
+            if (!IsHttpsExecutable(url))
             {
-                error = $"url '{url}' is not an absolute http(s) URL";
-                return false;
-            }
-            if (!uri.AbsolutePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-            {
-                error = $"url '{url}' does not point at a .exe";
+                error = $"url '{url}' must be an absolute HTTPS URL that points at a .exe";
                 return false;
             }
 
-            if (!TryReadString(root, "sha256", out var sha256, out error)) return false;
+            if (!TryReadString(payload, "sha256", out var sha256, out error)) return false;
             sha256 = sha256.Trim().ToLowerInvariant();
             if (sha256.Length != 64 || !IsHex(sha256))
             {
@@ -108,7 +150,7 @@ public sealed record UpdateManifest(
                 return false;
             }
 
-            if (!root.TryGetProperty("size", out var sizeElement) ||
+            if (!payload.TryGetProperty("size", out var sizeElement) ||
                 sizeElement.ValueKind != JsonValueKind.Number ||
                 !sizeElement.TryGetInt64(out var size) ||
                 size <= 0)
@@ -117,21 +159,21 @@ public sealed record UpdateManifest(
                 return false;
             }
 
-            var notes = ReadOptionalString(root, "notes");
-            if (notes.Length > MaxNotesLength) notes = notes[..MaxNotesLength];
-
-            var releasePage = ReadOptionalString(root, "releasePage");
-            if (releasePage.Length > 0 &&
-                (!Uri.TryCreate(releasePage, UriKind.Absolute, out var pageUri) ||
-                 (pageUri.Scheme != Uri.UriSchemeHttps && pageUri.Scheme != Uri.UriSchemeHttp)))
+            var notes = string.Empty;
+            if (payload.TryGetProperty("notes", out var notesElement))
             {
-                error = $"'releasePage' '{releasePage}' is not an absolute http(s) URL";
-                return false;
+                if (notesElement.ValueKind != JsonValueKind.String || notesElement.GetString()!.Length > MaxNotesLength)
+                {
+                    error = $"'notes' must be a string of at most {MaxNotesLength} characters";
+                    return false;
+                }
+
+                notes = notesElement.GetString()!.Trim();
             }
 
-            manifest = new UpdateManifest(version, url, sha256, size, notes, releasePage)
+            manifest = new UpdateManifest(version, url, sha256, size, notes)
             {
-                Signature = ReadOptionalString(root, "signature"),
+                Signature = signature.GetString()!.Trim(),
             };
             error = string.Empty;
             return true;
@@ -156,10 +198,9 @@ public sealed record UpdateManifest(
         return true;
     }
 
-    private static string ReadOptionalString(JsonElement root, string name) =>
-        root.TryGetProperty(name, out var element) && element.ValueKind == JsonValueKind.String
-            ? (element.GetString() ?? string.Empty).Trim()
-            : string.Empty;
+    private static bool IsHttpsExecutable(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
+        && uri.AbsolutePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsHex(string value)
     {

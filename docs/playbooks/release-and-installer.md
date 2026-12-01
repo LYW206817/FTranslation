@@ -4,38 +4,60 @@
 
 ## 前置事实
 
-- 主仓库 `LYW206817/FTranslation` 与更新通道仓库 `LYW206817/FTranslation-Updates` 都是**公开**的(2026-11-02 起);对外下载仍只走更新通道仓库(含 GitHub Pages 的 `version.json`)。
-- `github.com` 直连通常不可用,每次发版都要现测;下载与清单靠代理镜像。
+- 主仓库 `LYW206817/FTranslation` 与更新仓库 `LYW206817/FTranslation-Updates` 都有人工下载 Release。客户端的固定人工入口是更新仓的 `releases/latest`，v2 下载使用 OSS。
 - `publish/` 整个目录被 gitignore:里面被引用的脚本(`poll-manifest.sh`、`poll-manifest.ps1`、`chmread.py`)与 `publish/chm6` 都只存在于本机,换机器要重新准备。
 
 ## 打包流水线
 
-```bash
-# 1) 自包含发布目录
-dotnet publish src/FastTranslation.App/FastTranslation.App.csproj -c Release -r win-x64 --self-contained true -o publish/ft-folder
+以下为本地编译检查。应用可在没有发行信任锚的情况下正常构建。Inno 诊断包文件名和向导标有 `LOCAL-TEST-DO-NOT-DISTRIBUTE`，应输出到独立目录。
 
-# 2) 安装包(约 70 秒;ISCC 不接受 /Q,别加)
-"$ISCC" installer/FastTranslation.iss
-# → publish/dist/FastTranslation-<ver>-Setup.exe
+```powershell
+$iscc = Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'
+$local = Join-Path $PWD 'publish\local-test'
+$app = Join-Path $local 'app'
+dotnet publish src/FastTranslation.App/FastTranslation.App.csproj -c Release -r win-x64 --self-contained true -o $app
+& $iscc /DFastTranslationLocalDiagnostic "/DAppPayloadDirectory=$app" "/O$local" installer/FastTranslation.iss
+```
+
+正式打包前，用户须从独立受信渠道确认项目命名曲线 NIST P-256 SPKI 的 DER SHA-256。经授权将该指纹记录到 `tools/qa/approved-update-key.sha256`，此文件只含一行 64 位十六进制。此时才从同一确认流程取得 Base64 SPKI 公钥并用下列命令。测试钥与正式记录必须隔离。不得用本次传入的公钥自行生成「批准」指纹。正式构建核对公钥，Inno 默认正式模式再次读取实际载荷 DLL 的正式标记、唯一公钥和字节指纹。
+
+```powershell
+dotnet publish src/FastTranslation.App/FastTranslation.App.csproj -c Release -r win-x64 --self-contained true `
+  -p:FastTranslationOfficialRelease=true "-p:FastTranslationUpdateManifestPublicKey=$approvedPublicSpki" -o publish/ft-folder
+& $iscc installer/FastTranslation.iss
 ```
 
 `$ISCC` 用本机 Inno 6 的 per-user 版(默认 `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`,当前 6.7.3)。换机器先 `where ISCC` 确认,不要把用户名硬编码进脚本。本机两个 Inno 编译器都可用,默认用 per-user 版。Inno 帮助是 `ISetup.chm`,已解包到 `publish/chm6`(读脚本 `publish/chmread.py`);类定义在 `topic_scriptclasses.htm`。
 
 ## 发布一个版本(完整顺序)
 
-应用内安装要求构建时通过 `FastTranslationUpdateManifestPublicKey` 嵌入发布公钥，格式为 Base64 编码的 P-256 SubjectPublicKeyInfo。发布时先完成安装包的 Authenticode 签名，再以最终包计算长度和 SHA-256。使用受控签名环境对 `UpdateManifest.GetSigningPayload()` 返回的字节作 ECDSA SHA-256 签名，并把 DER 签名的 Base64 写入清单的 `signature` 字段。所有清单源发布同一份内容，校验时需要同时验证签名与安装包。
+各外部写操作须分别获授权。对最终安装包计算字节数和小写 SHA-256。如果选择使用 Authenticode，应先完成该签名再计算。v2 客户端强制验证项目 ECDSA P-256 清单签名，再校验安装包长度与 SHA-256。Windows 安全策略继续生效。浏览器手动下载可能带来源标记（MOTW）并出现未知发布者或 SmartScreen 提示。应用内下载由 HttpClient 写入本地，两条路径的来源标记、提示和拦截结果须分别在来宾实测。
 
-发布前用嵌入实际公钥的构建检查签名有效、更新包证书链有效，并验证旧清单只显示固定的官方下载入口。缺少发布公钥或受信安装包时走人工下载，不开启应用内安装。
+1. 在本地准备纯 v2 草稿，根字段为 `schema`（`fasttranslation.update.v2`）、`payload`（`version/url/sha256/size/notes`）及空 `signature`。用 Core 同一规范化方法导出待签字节。仅在受控签名环境对字节作 ECDSA SHA-256 签名，返回 RFC 3279 DER 的 Base64，私钥留在签名环境。
+2. 合并签名，准备逐字节相同的两份 v2 清单。预检只读取文件，覆盖真实载荷 DLL 公钥、清单签名、最终包大小和哈希、指定 OSS URL 和精确清单目的地。预检通过仍需来宾验收。
+3. 上传全新不可变 OSS 对象 `FastTranslation-<ver>-Setup.exe`，验证 HEAD、Range 和回读 SHA-256。两仓各用本仓已核对的提交创建 Release，上传同一包。核对 `state=uploaded`、`digest` 和两仓的 `releases/latest`。准备官网和独立受信渠道发布的首装包及 SPKI 指纹核验材料。
+4. 在隔离 Windows 来宾验证最终过渡包。按实际安装目录检查嵌入的正式 SPKI 指纹及部署清单全量载荷，排除有记录的 Inno 生成卸载文件。按下文记录系统策略、用户取消、旧进程超时停止和原目录更新重启的来宾证据。首个更高版本要等隔离升级闭环；过渡版首发可暂留 v2 清单为空或发布等于过渡版本的签名清单。
+5. 备份两源和官网，官网和固定 Release 入口就绪后分别切换 Pages 和 ECS，各自实测后继续。唯一允许写入的清单目标是更新仓 `main:v2/version.json`（对应 `https://lyw206817.github.io/FTranslation-Updates/v2/version.json`）和 ECS `/var/www/fasttranslation-updates/v2/version.json`（对应 `https://ftranslation.cn/updates/v2/version.json`）。发布前回读旧主源 `https://ftranslation.cn/updates/version.json` 和旧 Pages `https://lyw206817.github.io/FTranslation-Updates/version.json`，逐源记录原始响应字节数与 SHA-256，并核对更新仓 `main:version.json` 的内容。每次生产清单写入前后（包括回退或停发）重复逐源回读，与各自的发布前基线比较。旧路径内容发生变化时，停止后续写入并记录差异。GitHub Contents 写入使用该 v2 文件的当前 blob SHA，Pages 的 600 秒仅作排查窗口。
+6. 发布后逐源回读比对 v2 字节与签名，分别回读两个旧源并对照各自基线，核对更新仓根清单未变。核对官网、两仓上架资产和 OSS 摘要一致，记录结果。出现问题时分别回退两源到上一可用 v2 或停止两源，紧急时按授权停止坏包的 OSS 和人工资产访问并保留原字节。已缓存或安装的副本需单独处置，已升级用户通过更高版本前滚。项目密钥丢失或疑似泄露先停发，再独立核验新锚并人工桥接。旧源和既有 OSS 对象不可用于回写回退。
 
-1. 提交并推送代码;记下 `git rev-parse HEAD` 的**完整 40 位 sha**。
-2. 读用户环境变量 `GITHUB RELEASE` 取令牌 → 写到 `$env:TEMP` 的临时 header 文件(`Authorization: Bearer <tok>`),见「令牌操作」。
-3. 主仓库建 Release:`POST https://api.github.com/repos/LYW206817/FTranslation/releases`,body 用 node 生成 JSON 文件再 `curl --data-binary @file`(PowerShell 拼 JSON 会被 `$`/`@` 吃掉)。`target_commitish` **必须传完整 40 位 sha**,短 sha 会被拒。
-4. 上传安装包资产(Setup.exe):`POST https://uploads.github.com/repos/<owner>/<repo>/releases/<id>/assets?name=<file>`,大文件用 `run_in_background` + `job_output`。PowerShell 会话里 45 MB 直传经常被重置,实测可用的组合是 `--noproxy '*' --http1.1 -H 'Expect:' --limit-rate 1M --data-binary @- < file`(见 IMPL v175)。
-5. 更新通道仓库建同名 tag 的 Release,上传**同一份 Setup.exe**。
-6. 更新 `version.json`:`GET .../contents/version.json` 先取 `sha`(blob),`PUT` 时**必须带上它**,否则 422/409。字段:`version` / `url`(指向通道资产或 OSS 对象的下载地址)/ `sha256`(小写)/ `size` / `notes` / `releasePage`。同时 `scp` 覆盖服务器上的 `/var/www/fasttranslation-updates/version.json`——客户端 v177 起优先读自托管源 `https://ftranslation.cn/updates/version.json`,只更新 GitHub 那份会让自托管源停在旧版本。
-7. 校验:每个资产的 `state` 必须是 `uploaded`(只看到 `size` 是假成功),`digest` 与本地 hash 一致;再轮询清单源确认新版本(`publish/poll-manifest.sh`)。清单只有 Pages 与 gh-proxy 两个源,Pages 有 600 秒缓存。
-8. 在 `docs/IMPL.md` 追加「发布记录」小节,提交 `docs: record the vX release and its assets`。
-9. 删掉临时令牌文件与本次生成的 json。
+```powershell
+$tool = 'tools/qa/UpdateRelease/UpdateRelease.csproj'
+$pin = 'tools/qa/approved-update-key.sha256'
+$appDll = 'publish/ft-folder/FastTranslation.dll'
+$selfHosted = 'https://ftranslation.cn/updates/v2/version.json'
+$pages = 'https://lyw206817.github.io/FTranslation-Updates/v2/version.json'
+dotnet run --project $tool -c Release -- payload $draft $signingBytes
+dotnet run --project $tool -c Release -- attach $draft $derBase64File $signedManifest
+dotnet run --project $tool -c Release -- precheck $appDll $pin $setup $signedManifest $otherCopy $selfHosted $pages
+# 发布获批并切换双源后执行，只读。
+dotnet run --project $tool -c Release -- check-published $signedManifest $appDll $pin
+```
+
+### 来宾验收记录
+
+- 分别记录浏览器手动下载与应用内下载的文件来源标记、SmartScreen 或系统策略结果及用户看到的界面。遇到策略拒绝或用户取消时，记录是否启动 Setup，若未启动则注明无退出码。
+- 对已启动的 Setup，特别是静默更新失败、旧进程退出超时中止，记录退出码、实际界面或无界面、安装日志，以及旧进程和原目录是否保持。默认启动未生成 Setup 日志时，在隔离来宾单独用相同场景与启动参数另加 `/LOG=<来宾日志路径>` 复现，标注为补充诊断。
+- 成功路径记录原目录、旧 PID 退出和新版从原目录启动、注册版本更新及配置保留。正式包还须核对安装后的公钥指纹和全量载荷。
 
 ## 令牌操作
 

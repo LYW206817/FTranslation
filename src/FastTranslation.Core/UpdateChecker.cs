@@ -47,7 +47,7 @@ public static class UpdateChannel
 {
     public const string Owner = "LYW206817";
     public const string Repository = "FTranslation-Updates";
-    public const string ManifestFile = "version.json";
+    public const string ManifestFile = "v2/version.json";
 
     public static IReadOnlyList<string> ManifestUrls { get; } = new[]
     {
@@ -89,6 +89,11 @@ public sealed class UpdateChecker
         if (_manifestUrls.Count == 0)
         {
             return new UpdateCheckResult(UpdateCheckStatus.Failed, null, "no manifest source configured");
+        }
+
+        if (UpdateManifest.GetPublisherKeyFingerprint(_publisherKey) is null)
+        {
+            return new UpdateCheckResult(UpdateCheckStatus.Failed, null, "publisher key missing or invalid");
         }
 
         using var race = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -190,8 +195,8 @@ public sealed class UpdateChecker
             {
                 return SourceResult.Failed(url, error);
             }
-            // 配置了发布公钥时，未通过验签的快源不能抢先遮住另一个源的已签名清单。
-            return _publisherKey is null || manifest.VerifySignature(_publisherKey)
+            // 未通过验签的快源不能抢先遮住另一个源的已签名清单。
+            return manifest.VerifySignature(_publisherKey)
                 ? SourceResult.Ok(url, manifest)
                 : SourceResult.Failed(url, "publisher signature rejected");
         }

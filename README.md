@@ -9,7 +9,7 @@
   <img src="assets/screenshots/main-dark.png" width="46%" alt="主窗口 · 深色">
 </p>
 
-> 当前版本 **1.5.6** · Windows 10 1903 及以上 / Windows 11（x64）· 安装包自带 .NET 运行时
+> 当前版本 **1.5.8** · Windows 10 1903 及以上 / Windows 11（x64）· 安装包自带 .NET 运行时
 
 ## 功能
 
@@ -124,7 +124,7 @@
   | `Ctrl+Alt+V` | 开始 / 结束语音翻译 |
 
   三个热键都能在设置里改；被别的程序占用时，托盘会提示换一个。
-- **自动更新**：启动约 30 秒后静默检查一次，之后每 6 小时一次；发现新版本会提示下载、安装并重启。下载有镜像回退与 SHA256 校验。只有通过安装包装出来的副本才会自更新；便携版只提示去下载页取新版。
+- **自动更新**：启动约 30 秒后静默检查一次，之后每 6 小时一次。已迁移的安装版验证项目签名的 v2 清单，点击「立即更新」后从 OSS 下载并校验包的字节数和 SHA-256，再在原目录安装并重启。项目签名、包的字节数和 SHA-256 是应用内更新的强制校验。Windows 安全策略继续生效，应用内下载的 SmartScreen 提示和拦截表现须在来宾单独验证。便携版只提示前往官方下载页。
 
 ### 外观与设置
 
@@ -150,9 +150,11 @@
 
 ## 安装
 
-从 [Releases](../../releases) 下载 `FastTranslation-1.5.6-Setup.exe` 双击安装。安装向导里可以改安装位置，默认装到当前用户目录（`%LOCALAPPDATA%\Programs\FastTranslation`），不需要管理员权限；装过 1.0.x MSI 版的不必先卸载，安装程序会自动清掉旧版本。
+过渡版正式发布后，从 [官方 Releases](https://github.com/LYW206817/FTranslation-Updates/releases/latest) 或官网获取 `FastTranslation-1.5.8-Setup.exe`。旧版需要手动迁移一次。先从发布方独立提供的受信渠道确认过渡包 SHA-256 和项目 P-256 公钥指纹，再运行 `Get-FileHash -Algorithm SHA256 -LiteralPath .\FastTranslation-1.5.8-Setup.exe` 核对下载字节。哈希不符、找不到独立核验材料或 Windows 策略拒绝时停止安装。
 
-> **当前构建未签名。** Windows SmartScreen 会拦一次，点「更多信息」→「仍要运行」。安装包请只从本仓库 Releases 获取。
+通过浏览器手动下载后，Windows 可能显示未知发布者或 SmartScreen 提示，也可能按系统策略拦截。遇到拦截请停止。浏览器可能为下载文件附加来源标记，应用内下载的系统检查需另行验证。
+
+安装向导可选择原安装位置，默认目录为 `%LOCALAPPDATA%\Programs\FastTranslation`，无需管理员权限。安装器会处理既有 1.0.x MSI。
 
 卸载：设置 → 应用 → 「Fast Translation」→ 卸载。配置和 API Key 不会被删除，需要手动清理 `%LOCALAPPDATA%\FastTranslation`。
 

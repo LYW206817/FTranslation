@@ -164,31 +164,132 @@ public class UpdateInstallerTests
         Assert.InRange(segments.Count, 8, 32);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DownloadAsync_VerifiesSegmentedAndWholeResponse(bool supportsRanges)
+    {
+        var output = Directory.CreateTempSubdirectory("ft-updates-");
+        try
+        {
+            var body = new byte[9 * 1024 * 1024];
+            for (var i = 0; i < body.Length; i++) body[i] = (byte)(i % 251);
+            var manifest = Manifest(body.LongLength, Convert.ToHexStringLower(SHA256.HashData(body)));
+            using var http = new HttpClient(new DownloadHandler(body, supportsRanges));
+
+            var result = await UpdateInstaller.DownloadAsync(http, manifest, null, CancellationToken.None, output.FullName);
+
+            Assert.True(result.Success, result.Detail);
+            Assert.Equal(supportsRanges, result.Detail.EndsWith("(segmented)", StringComparison.Ordinal));
+            Assert.True(UpdateInstaller.VerifyDownload(result.Path!, manifest.Sha256, manifest.SizeBytes, out var reason), reason);
+            Assert.Single(output.EnumerateFiles());
+        }
+        finally
+        {
+            output.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(4)]
+    public async Task DownloadAsync_RejectsWrongLengthOrHashAndRemovesPart(int expectedSize)
+    {
+        var output = Directory.CreateTempSubdirectory("ft-updates-");
+        try
+        {
+            var manifest = Manifest(expectedSize, new string('0', 64));
+            using var http = new HttpClient(new DownloadHandler([1, 2, 3], supportsRanges: false));
+
+            var result = await UpdateInstaller.DownloadAsync(http, manifest, null, CancellationToken.None, output.FullName);
+
+            Assert.False(result.Success);
+            Assert.Null(result.Path);
+            Assert.Contains(expectedSize == 3 ? "sha256" : "size", result.Detail);
+            Assert.Empty(output.EnumerateFiles());
+        }
+        finally
+        {
+            output.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void LaunchInstaller_VerifiesAgainAndDoesNotStartEqualLengthReplacement()
+    {
+        var path = WriteTemp("trusted", out var hash);
+        try
+        {
+            var manifest = Manifest(7, hash);
+            var starts = 0;
+            Assert.True(UpdateInstaller.LaunchInstaller(manifest, path, 123, @"C:\Test App", info =>
+            {
+                Assert.True(info.UseShellExecute);
+                Assert.Contains("/UPDATEPID=123", info.Arguments);
+                Assert.Contains("/DIR=\"C:\\Test App\"", info.Arguments);
+                starts++;
+            }, out var error), error);
+
+            File.WriteAllText(path, "altered");
+            Assert.False(UpdateInstaller.LaunchInstaller(manifest, path, 123, @"C:\Test App", _ => starts++, out error));
+            Assert.Contains("sha256", error);
+            Assert.Equal(1, starts);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public async Task DownloadAsync_CancelledMidSegment_LeavesNoPartFile()
     {
         const long total = 9000000;
-        const string url = "https://example.com/FastTranslation-9.9.9-Setup.exe";
-        var manifestJson =
-            "{\"version\":\"9.9.9\",\"url\":\"" + url + "\",\"sha256\":\"" + new string('0', 64) + "\",\"size\":" + total + "}";
-        Assert.True(UpdateManifest.TryParse(manifestJson, out var manifest, out var parseError), parseError);
-
-        var partPath = Path.Combine(UpdateInstaller.UpdatesDirectory, "FastTranslation-9.9.9-Setup.exe.part");
+        var manifest = Manifest(total, new string('0', 64));
+        var output = Directory.CreateTempSubdirectory("ft-updates-");
         try
         {
             using var cancellation = new CancellationTokenSource();
             using var http = new HttpClient(new RangedStallHandler(total)) { Timeout = TimeSpan.FromSeconds(30) };
 
-            var download = UpdateInstaller.DownloadAsync(http, manifest!, null, cancellation.Token);
+            var download = UpdateInstaller.DownloadAsync(http, manifest, null, cancellation.Token, output.FullName);
             await Task.Delay(300);
             await cancellation.CancelAsync();
 
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
-            Assert.False(File.Exists(partPath), "a cancelled download must not leave a .part file behind");
+            Assert.Empty(output.EnumerateFiles());
         }
         finally
         {
-            try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
+            output.Delete(recursive: true);
+        }
+    }
+
+    private static UpdateManifest Manifest(long size, string hash) =>
+        new(ReleaseVersion.Parse("9.9.9"), "https://example.com/FastTranslation-9.9.9-Setup.exe", hash, size, "");
+
+    private sealed class DownloadHandler(byte[] body, bool supportsRanges) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var range = request.Headers.Range?.Ranges.Single();
+            if (!supportsRanges || range is null)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(body),
+                });
+            }
+
+            var from = (int)range.From!.Value;
+            var to = (int)range.To!.Value;
+            var response = new HttpResponseMessage(HttpStatusCode.PartialContent)
+            {
+                Content = new ByteArrayContent(body, from, to - from + 1),
+            };
+            response.Content.Headers.ContentRange = new ContentRangeHeaderValue(from, to, body.Length);
+            return Task.FromResult(response);
         }
     }
 

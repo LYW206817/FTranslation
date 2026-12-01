@@ -91,8 +91,8 @@ powershell -ExecutionPolicy Bypass -File tools/qa/check-version.ps1
 - 检查时机:启动 30 秒后一次 + 每 6 小时;失败静默。托盘菜单与设置页可手动检查。
 - 只有「安装记录里的目录」(`InstallLayout.ReadRegisteredDirectory()` 读 `HKCU/HKLM\...\Uninstall\{8B1F2C34-…}_is1` 的 `InstallLocation`)才算可自更新;便携包降级到下载页。
 - 安装参数由 `UpdateInstaller.BuildInstallerArguments()` 生成,含 `/DIR=<当前目录>`,保证升级不改安装位置。
-- 清单只有两个源:`UpdateChannel.ManifestUrls` = GitHub Pages(权威)与 gh-proxy 的 raw;下载候选 `UpdateInstaller.ProxyPrefixes` 只有 `gh-proxy.com`,失败后才直连。`ghfast.top` 实测连不上已移除,jsDelivr 因为会缓存 `@main` 发出过期清单已弃用——加源前先实测,别把死源加回来。
-- GitHub Pages 有 600 秒缓存,轮询清单时要留出这个窗口。
+- v2 只查自托管 `https://ftranslation.cn/updates/v2/version.json` 与 GitHub Pages `https://lyw206817.github.io/FTranslation-Updates/v2/version.json`。旧自托管清单和更新仓根清单保持冻结。新清单严格验项目签名，只有用户确认后才下载 OSS 包并核对 SHA-256 和字节数。
+- GitHub Pages 的 600 秒缓存是排查窗口。切换或停止分发后分别实测两源。
 
 ## 改行为前先对规格
 

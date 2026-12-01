@@ -150,22 +150,31 @@ public static class UpdateInstaller
     /// 一个会改写字节的代理，绝不能借它把可执行文件
     /// 递到用户手里。
     /// </summary>
-    public static async Task<DownloadResult> DownloadAsync(
+    public static Task<DownloadResult> DownloadAsync(
         HttpClient http,
         UpdateManifest manifest,
         IProgress<double>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        DownloadAsync(http, manifest, progress, cancellationToken, UpdatesDirectory, UpdateLog.Write);
+
+    internal static async Task<DownloadResult> DownloadAsync(
+        HttpClient http,
+        UpdateManifest manifest,
+        IProgress<double>? progress,
+        CancellationToken cancellationToken,
+        string outputDirectory,
+        Action<string>? log = null)
     {
-        Directory.CreateDirectory(UpdatesDirectory);
+        Directory.CreateDirectory(outputDirectory);
 
         var fileName = FileNameFor(manifest);
-        var partPath = Path.Combine(UpdatesDirectory, fileName + ".part");
-        var finalPath = Path.Combine(UpdatesDirectory, fileName);
+        var partPath = Path.Combine(outputDirectory, fileName + ".part");
+        var finalPath = Path.Combine(outputDirectory, fileName);
         var failures = new List<string>();
 
         // 先试分段，且只对清单里的原始 URL：记录下来的吞吐是在直连主机上
         // 测的，重新探测代理会多出一跳没人测过的链路。
-        if (await TrySegmentedAsync(http, manifest, partPath, finalPath, progress, failures, cancellationToken)
+        if (await TrySegmentedAsync(http, manifest, partPath, finalPath, progress, failures, log, cancellationToken)
                 .ConfigureAwait(false))
         {
             progress?.Report(1);
@@ -216,6 +225,7 @@ public static class UpdateInstaller
                     continue;
                 }
 
+                cancellationToken.ThrowIfCancellationRequested();
                 File.Move(partPath, finalPath, overwrite: true);
                 progress?.Report(1);
                 return new DownloadResult(true, finalPath, candidate);
@@ -248,6 +258,7 @@ public static class UpdateInstaller
         string finalPath,
         IProgress<double>? progress,
         List<string> failures,
+        Action<string>? log,
         CancellationToken cancellationToken)
     {
         var plan = PlanSegments(manifest.SizeBytes);
@@ -266,12 +277,12 @@ public static class UpdateInstaller
                     .SendAsync(probeRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                     .ConfigureAwait(false);
                 if (probe.StatusCode != HttpStatusCode.PartialContent)
-                    return AbandonSegmented(failures, manifest.DownloadUrl, partPath,
+                    return AbandonSegmented(failures, manifest.DownloadUrl, partPath, log,
                         $"probe HTTP {(int)probe.StatusCode} instead of 206");
 
                 var serverLength = probe.Content.Headers.ContentRange?.Length;
                 if (serverLength != manifest.SizeBytes)
-                    return AbandonSegmented(failures, manifest.DownloadUrl, partPath,
+                    return AbandonSegmented(failures, manifest.DownloadUrl, partPath, log,
                         $"probe length {serverLength?.ToString() ?? "unknown"} != manifest {manifest.SizeBytes}");
             }
 
@@ -304,11 +315,12 @@ public static class UpdateInstaller
             }
 
             if (!segmentFailures.IsEmpty)
-                return AbandonSegmented(failures, manifest.DownloadUrl, partPath, string.Join(", ", segmentFailures));
+                return AbandonSegmented(failures, manifest.DownloadUrl, partPath, log, string.Join(", ", segmentFailures));
 
             if (!VerifyDownload(partPath, manifest.Sha256, manifest.SizeBytes, out var reason))
-                return AbandonSegmented(failures, manifest.DownloadUrl, partPath, reason);
+                return AbandonSegmented(failures, manifest.DownloadUrl, partPath, log, reason);
 
+            cancellationToken.ThrowIfCancellationRequested();
             File.Move(partPath, finalPath, overwrite: true);
             return true;
         }
@@ -319,7 +331,7 @@ public static class UpdateInstaller
         }
         catch (Exception ex)
         {
-            return AbandonSegmented(failures, manifest.DownloadUrl, partPath, $"{ex.GetType().Name}: {ex.Message}");
+            return AbandonSegmented(failures, manifest.DownloadUrl, partPath, log, $"{ex.GetType().Name}: {ex.Message}");
         }
     }
 
@@ -328,10 +340,11 @@ public static class UpdateInstaller
     /// 留一条痕迹——回退路线的耗时约是原来的二十倍，
     /// 更新慢得离谱的用户得能看出是哪个条件把它逼上了慢路。
     /// </summary>
-    private static bool AbandonSegmented(List<string> failures, string url, string partPath, string detail)
+    private static bool AbandonSegmented(
+        List<string> failures, string url, string partPath, Action<string>? log, string detail)
     {
         failures.Add($"{url} -> segmented {detail}");
-        UpdateLog.Write($"segmented download abandoned ({detail})");
+        log?.Invoke($"segmented download abandoned ({detail})");
         TryDelete(partPath);
         return false;
     }
@@ -469,12 +482,20 @@ public static class UpdateInstaller
     /// 这种模式下，用户选目录的那个向导页根本不会出现。
     /// </summary>
     public static bool LaunchInstaller(
-        string setupPath, int ownProcessId, string? installDirectory, out string error)
+        UpdateManifest manifest, string setupPath, int ownProcessId, string? installDirectory, out string error) =>
+        LaunchInstaller(manifest, setupPath, ownProcessId, installDirectory,
+            info => { using var process = Process.Start(info); }, out error);
+
+    internal static bool LaunchInstaller(
+        UpdateManifest manifest, string setupPath, int ownProcessId, string? installDirectory,
+        Action<ProcessStartInfo> start, out string error)
     {
-        error = string.Empty;
         try
         {
-            Process.Start(new ProcessStartInfo
+            if (!VerifyDownload(setupPath, manifest.Sha256, manifest.SizeBytes, out error))
+                return false;
+
+            start(new ProcessStartInfo
             {
                 FileName = setupPath,
                 Arguments = BuildInstallerArguments(ownProcessId, installDirectory),

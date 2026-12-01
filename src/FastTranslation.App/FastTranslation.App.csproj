@@ -42,4 +42,19 @@
   <ItemGroup Condition="'$(FastTranslationUpdateManifestPublicKey)' != ''">
     <AssemblyMetadata Include="UpdateManifestPublicKey" Value="$(FastTranslationUpdateManifestPublicKey)" />
   </ItemGroup>
+  <ItemGroup Condition="'$(FastTranslationOfficialRelease)' == 'true'">
+    <AssemblyMetadata Include="UpdateChannelBuild" Value="Official" />
+  </ItemGroup>
+  <Target Name="CheckOfficialUpdateKey" BeforeTargets="PrepareForBuild"
+          Condition="'$(FastTranslationOfficialRelease)' == 'true'">
+    <PropertyGroup>
+      <_UpdateReleaseTools>$(MSBuildThisFileDirectory)..\..\tools\qa</_UpdateReleaseTools>
+      <_ApprovedUpdateKey>$(_UpdateReleaseTools)\approved-update-key.sha256</_ApprovedUpdateKey>
+    </PropertyGroup>
+    <Error Condition="'$(Configuration)' != 'Release'" Text="Official update packages require Release configuration." />
+    <Error Condition="!Exists('$(_ApprovedUpdateKey)') Or '$(FastTranslationUpdateManifestPublicKey)' == ''"
+           Text="Official packaging requires the independently approved update key fingerprint and public SPKI." />
+    <Exec Command="dotnet run --project &quot;$(_UpdateReleaseTools)\UpdateRelease\UpdateRelease.csproj&quot; --configuration Release --no-launch-profile -- check-build-key &quot;$(_ApprovedUpdateKey)&quot;"
+          EnvironmentVariables="FT_UPDATE_BUILD_SPKI=$(FastTranslationUpdateManifestPublicKey)" />
+  </Target>
 </Project>

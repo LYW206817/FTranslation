@@ -1,12 +1,19 @@
 using System.Diagnostics;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text.Json;
 using FastTranslation.Core;
 using Xunit;
 
 namespace FastTranslation.Core.Tests;
 
-public class UpdateCheckerTests
+public class UpdateCheckerTests : IDisposable
 {
+    private readonly ECDsa _signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    private string PublisherKey => Convert.ToBase64String(_signer.ExportSubjectPublicKeyInfo());
+
+    public void Dispose() => _signer.Dispose();
+
     private const string Sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     private const string SourceA = "https://a.test/version.json";
     private const string SourceB = "https://b.test/version.json";
@@ -48,18 +55,22 @@ public class UpdateCheckerTests
         private readonly record struct Reply(HttpStatusCode Status, string Body, int DelayMs);
     }
 
-    private static string Json(string version, string url, string sha, long size) => $$"""
-        {"version":"{{version}}","url":"{{url}}","sha256":"{{sha}}","size":{{size}},"notes":"stub"}
-        """;
+    private static string Json(string version, string url, string sha, long size, string signature = "") =>
+        JsonSerializer.Serialize(new { schema = UpdateManifest.Schema, payload = new { version, url, sha256 = sha, size, notes = "stub" }, signature });
 
-    private static string ValidJson(string version) =>
-        Json(version, "https://example.com/FastTranslation-Setup.exe", Sha, 53070995);
+    private string ValidJson(string version)
+    {
+        var manifest = new UpdateManifest(ReleaseVersion.Parse(version),
+            "https://example.com/FastTranslation-Setup.exe", Sha, 53070995, "stub");
+        var signature = _signer.SignData(manifest.GetSigningPayload(), HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+        return Json(version, manifest.DownloadUrl, Sha, manifest.SizeBytes, Convert.ToBase64String(signature));
+    }
 
-    private static async Task<UpdateCheckResult> RunAsync(
+    private async Task<UpdateCheckResult> RunAsync(
         StubHandler handler, string[] urls, ReleaseVersion current)
     {
         using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
-        var checker = new UpdateChecker(http, urls, current);
+        var checker = new UpdateChecker(http, urls, current, PublisherKey);
         return await checker.CheckAsync(CancellationToken.None);
     }
 
@@ -69,8 +80,8 @@ public class UpdateCheckerTests
         Assert.Equal(
             new[]
             {
-                "https://ftranslation.cn/updates/version.json",
-                "https://lyw206817.github.io/FTranslation-Updates/version.json",
+                "https://ftranslation.cn/updates/v2/version.json",
+                "https://lyw206817.github.io/FTranslation-Updates/v2/version.json",
             },
             UpdateChannel.ManifestUrls);
     }
@@ -87,6 +98,47 @@ public class UpdateCheckerTests
         Assert.Equal(UpdateCheckStatus.Available, result.Status);
         Assert.Equal(SourceB, result.SourceUrl);
         Assert.Equal(ReleaseVersion.Parse("1.2.0"), result.Manifest!.Version);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not a public key")]
+    public async Task Check_RejectsMissingOrInvalidAnchor(string? key)
+    {
+        using var http = new HttpClient(new StubHandler((SourceA, HttpStatusCode.OK, ValidJson("1.3.0"), 0)));
+        var checker = new UpdateChecker(http, new[] { SourceA }, Current, key);
+        var result = await checker.CheckAsync(CancellationToken.None);
+
+        Assert.Equal(UpdateCheckStatus.Failed, result.Status);
+        Assert.Contains("publisher key missing or invalid", result.Detail);
+        Assert.Null(result.Manifest);
+    }
+
+    [Fact]
+    public async Task Check_TamperedFastSourceCannotMaskValidSlowerSource()
+    {
+        using var handler = new StubHandler(
+            (SourceA, HttpStatusCode.OK, ValidJson("1.3.0").Replace("stub", "tampered"), 0),
+            (SourceB, HttpStatusCode.OK, ValidJson("1.2.0"), 20));
+
+        var result = await RunAsync(handler, new[] { SourceA, SourceB }, Current);
+
+        Assert.Equal(UpdateCheckStatus.Available, result.Status);
+        Assert.Equal(SourceB, result.SourceUrl);
+    }
+
+    [Fact]
+    public async Task Check_AllSourcesFailSignatureValidation()
+    {
+        using var handler = new StubHandler(
+            (SourceA, HttpStatusCode.OK, Json("1.3.0", "https://example.com/x.exe", Sha, 42), 0),
+            (SourceB, HttpStatusCode.OK, ValidJson("1.3.0").Replace("stub", "tampered"), 0));
+
+        var result = await RunAsync(handler, new[] { SourceA, SourceB }, Current);
+
+        Assert.Equal(UpdateCheckStatus.Failed, result.Status);
+        Assert.Contains(SourceA + " -> publisher signature rejected", result.Detail);
+        Assert.Contains(SourceB + " -> publisher signature rejected", result.Detail);
     }
 
     [Fact]
@@ -177,7 +229,7 @@ public class UpdateCheckerTests
         var result = await RunAsync(handler, new[] { SourceA }, Current);
 
         Assert.Equal(UpdateCheckStatus.Failed, result.Status);
-        Assert.Contains("does not point at a .exe", result.Detail);
+        Assert.Contains("points at a .exe", result.Detail);
     }
 
     [Fact]

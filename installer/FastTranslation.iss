@@ -4,9 +4,30 @@
 ; 按用户安装（不弹 UAC），这样自动更新永远不会弹同意框。
 
 #define AppName "Fast Translation"
-#define AppVersion "1.5.6"
+#define AppVersion "1.5.8"
 #define AppPublisher "FastTranslation Project"
 #define AppExeName "FastTranslation.exe"
+
+#ifndef AppPayloadDirectory
+  #define AppPayloadDirectory "..\publish\ft-folder"
+#endif
+
+#ifdef FastTranslationLocalDiagnostic
+  #define SetupFileName "FastTranslation-" + AppVersion + "-Setup-LOCAL-TEST-DO-NOT-DISTRIBUTE"
+  #define SetupDisplayName AppName + " " + AppVersion + " [LOCAL TEST - DO NOT DISTRIBUTE]"
+#else
+  #define ApprovedFingerprintFile SourcePath + "..\tools\qa\approved-update-key.sha256"
+  #if !FileExists(ApprovedFingerprintFile)
+    #error "Official packaging requires the independently approved update key fingerprint. Use FastTranslationLocalDiagnostic for local compiler verification."
+  #endif
+  #define KeyCheckScript SourcePath + "..\tools\qa\assert-official-update-package.ps1"
+  #define DQ '"'
+  #if Exec("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + DQ + KeyCheckScript + DQ + " -AppAssembly " + DQ + AppPayloadDirectory + "\FastTranslation.dll" + DQ + " -ExpectedVersion " + AppVersion, SourcePath, 1, 0) != 0
+    #error "Official packaging rejected the staged application update key."
+  #endif
+  #define SetupFileName "FastTranslation-" + AppVersion + "-Setup"
+  #define SetupDisplayName AppName + " " + AppVersion
+#endif
 
 [Setup]
 ; AppId 与 MSI 的 product code 不同：这是另一个包，如果复用
@@ -14,7 +35,7 @@
 AppId={{8B1F2C34-7A6D-4E58-9C21-5F3D8E7A1B60}
 AppName={#AppName}
 AppVersion={#AppVersion}
-AppVerName={#AppName} {#AppVersion}
+AppVerName={#SetupDisplayName}
 AppPublisher={#AppPublisher}
 AppPublisherURL=https://github.com/LYW206817/FTranslation-Updates
 AppSupportURL=https://github.com/LYW206817/FTranslation-Updates
@@ -28,7 +49,7 @@ DisableDirPage=no
 UsePreviousAppDir=yes
 PrivilegesRequired=lowest
 OutputDir=..\publish\dist
-OutputBaseFilename=FastTranslation-{#AppVersion}-Setup
+OutputBaseFilename={#SetupFileName}
 SetupIconFile=..\assets\icon\FastTranslation.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 UninstallDisplayName={#AppName}
@@ -78,7 +99,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "autostart"; Description: "开机时自动启动 {#AppName}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "..\publish\ft-folder\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#AppPayloadDirectory}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"
@@ -196,36 +217,28 @@ begin
   end;
 end;
 
-{ WaitForSingleObject 返回 WAIT_TIMEOUT 说明进程还在跑。已死的 pid
-  打不开，这正是正常的退出条件。 }
-function ProcessAlive(Pid: Cardinal): Boolean;
+function WaitForUpdateProcess(): Boolean;
 var
   h: THandle;
+  rc: Cardinal;
 begin
-  Result := False;
-  if Pid = 0 then Exit;
-  h := OpenProcess($00100000 or $1000, False, Pid);
-  if h = 0 then Exit;
+  Result := True;
+  if UpdatePid = 0 then Exit;
+  h := OpenProcess($00100000, False, UpdatePid);
+  if h = 0 then
+  begin
+    { ERROR_INVALID_PARAMETER 表示 PID 已不存在；其他错误无法确认退出。 }
+    Result := DLLGetLastError = 87;
+    Exit;
+  end;
   try
-    Result := WaitForSingleObject(h, 0) = $00000102;
+    Log(Format('waiting for the updating app (pid %d) to exit', [UpdatePid]));
+    rc := WaitForSingleObject(h, 60000);
+    Log(Format('wait result %d for pid %d', [rc, UpdatePid]));
+    Result := rc = 0;
   finally
     CloseHandle(h);
   end;
-end;
-
-procedure WaitForUpdateProcess();
-var
-  waited: Integer;
-begin
-  if UpdatePid = 0 then Exit;
-  Log(Format('waiting for the updating app (pid %d) to exit', [UpdatePid]));
-  waited := 0;
-  while ProcessAlive(UpdatePid) and (waited < 60000) do
-  begin
-    Sleep(250);
-    waited := waited + 250;
-  end;
-  Log(Format('waited %d ms for pid %d', [waited, UpdatePid]));
 end;
 
 { 应用是托盘程序：关闭按钮只是隐藏窗口，所以 Restart Manager（
@@ -406,6 +419,12 @@ var
 begin
   Result := '';
   NeedsRestart := False;
+  if not WaitForUpdateProcess() then
+  begin
+    Result := '未能确认旧版 Fast Translation 已退出，已停止安装。关闭旧版程序后再试。';
+    Log(Result);
+    Exit;
+  end;
   if WizardSilent() then
   begin
     CloseRunningApp();
@@ -431,10 +450,4 @@ begin
   Log('default dir = ' + ExpandConstant('{localappdata}\Programs\FastTranslation'));
   Log('previous dir = ' + GetPreviousData('AppDir', '<none>'));
   Result := True;
-end;
-
-procedure CurStepChanged(CurStep: TSetupStep);
-begin
-  if CurStep = ssInstall then
-    WaitForUpdateProcess();
 end;

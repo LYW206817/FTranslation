@@ -41,7 +41,7 @@ internal sealed class UpdateCoordinator : IDisposable
         _present = present;
         _show = show;
         _shutdown = shutdown;
-        _http = new HttpClient
+        _http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
             Timeout = TimeSpan.FromSeconds(20),
             MaxResponseContentBufferSize = UpdateManifest.MaxManifestChars * 4,
@@ -134,11 +134,7 @@ internal sealed class UpdateCoordinator : IDisposable
             error = "Manifest is not authorized for in-app installation.";
             return false;
         }
-        if (!UpdateInstaller.VerifyDownload(setupPath, manifest.Sha256, manifest.SizeBytes, out error))
-        {
-            return false;
-        }
-        if (!UpdateInstaller.LaunchInstaller(setupPath, Environment.ProcessId, InstallDirectory(), out error))
+        if (!UpdateInstaller.LaunchInstaller(manifest, setupPath, Environment.ProcessId, InstallDirectory(), out error))
         {
             UpdateLog.Write($"installer launch failed: {error}");
             return false;
@@ -149,8 +145,9 @@ internal sealed class UpdateCoordinator : IDisposable
     }
 
     private static string? PublisherKey => typeof(UpdateCoordinator).Assembly
-            .GetCustomAttributes<AssemblyMetadataAttribute>()
-            .FirstOrDefault(attribute => attribute.Key == "UpdateManifestPublicKey")?.Value;
+        .GetCustomAttributes<AssemblyMetadataAttribute>()
+        .Where(attribute => attribute.Key == "UpdateManifestPublicKey")
+        .ToArray() is [var key] ? key.Value : null;
 
     internal static bool IsPublisherManifest(UpdateManifest manifest) =>
         manifest.Version.IsNewerThan(CurrentVersion) && manifest.VerifySignature(PublisherKey);

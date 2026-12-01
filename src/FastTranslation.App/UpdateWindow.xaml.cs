@@ -73,16 +73,6 @@ public partial class UpdateWindow : Window
             var result = await UpdateInstaller.DownloadAsync(http, _manifest, progress, _download.Token);
             if (result.Success && result.Path is { Length: > 0 } path)
             {
-                StatusText.Text = "正在验证安装包签名…";
-                if (!await Task.Run(() => UpdateAuthenticode.IsTrusted(path), _download.Token))
-                {
-                    UpdateLog.Write($"installer signature rejected for {_manifest.Version}");
-                    StatusText.Text = "安装包签名验证失败，请从官方下载页获取。";
-                    Subline.Text = "请从官方下载页获取新版本。";
-                    // 同一个包重下仍会被信任校验拒绝，主按钮切到已有的固定官方下载入口。
-                    UseManualDownload();
-                    return;
-                }
                 _download.Token.ThrowIfCancellationRequested();
                 UpdateLog.Write($"downloaded {_manifest.Version} -> {path} from {result.Detail}");
                 DownloadedPath = path;
