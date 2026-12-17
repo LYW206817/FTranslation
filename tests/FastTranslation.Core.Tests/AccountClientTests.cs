@@ -350,6 +350,29 @@ public class AccountClientTests
         Assert.True(result.Value!.VerificationRequired);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.NoContent, true)]
+    [InlineData(HttpStatusCode.Unauthorized, false)]
+    [InlineData(HttpStatusCode.NotFound, false)]
+    public async Task Heartbeat_only_sends_the_bearer_and_accepts_no_content(HttpStatusCode status, bool accepted)
+    {
+        var (client, handler) = Build(status, "", baseUrl: "https://api.example.com/");
+
+        Assert.Equal(accepted, await client.HeartbeatAsync("sample-token", CancellationToken.None));
+        Assert.Equal("POST", handler.LastMethod);
+        Assert.Equal("https://api.example.com/api/v1/account/heartbeat", handler.LastUri?.AbsoluteUri);
+        Assert.Equal("Bearer sample-token", handler.LastAuthorization?.ToString());
+        Assert.Null(handler.LastDeviceHeader);
+        Assert.Empty(handler.LastBody);
+    }
+
+    [Fact]
+    public async Task Heartbeat_reports_transport_failure_without_throwing()
+    {
+        var (client, _) = Build(HttpStatusCode.NoContent, "", new HttpRequestException("offline"));
+        Assert.False(await client.HeartbeatAsync("sample-token", CancellationToken.None));
+    }
+
     [Fact]
     public async Task Logout_swallows_a_dead_server()
     {

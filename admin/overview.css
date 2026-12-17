@@ -9,7 +9,7 @@
 .view[data-view="overview"] .panel { box-shadow: var(--soft-shadow); padding: 20px 22px; }
 #overview-data { display: grid; gap: 16px; }
 #overview-status { line-height: 1.7; }
-.snapshot { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.snapshot { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .stat {
   position: relative;
   padding: 0 20px;
@@ -43,9 +43,10 @@
   stroke-linejoin: round;
   stroke-width: 1.8;
 }
-.stat:nth-child(2) svg { color: var(--teal); background: #def7f3; }
-.stat:nth-child(3) svg { color: var(--purple); background: #f2edff; }
-.stat:nth-child(4) svg { color: var(--warn); background: var(--warn-soft); right: 0; }
+.stat:first-child svg { color: var(--teal); background: #def7f3; }
+.stat:first-child strong { color: var(--teal); }
+.stat:nth-child(4) svg { color: var(--purple); background: #f2edff; }
+.stat:last-child svg { color: var(--warn); background: var(--warn-soft); right: 0; }
 .stat:last-child small, .link { color: var(--accent); }
 button.stat:hover small, .link:hover { text-decoration: underline; }
 .insights { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(320px, 1fr); gap: 16px; }
@@ -117,9 +118,24 @@ button.stat:hover small, .link:hover { text-decoration: underline; }
   #tier-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; }
   .stat svg { display: none; }
 }
+@media (max-width: 1000px) {
+  .stat { padding: 0 9px; }
+  .stat strong { overflow-wrap: anywhere; }
+}
 @media (max-width: 760px) {
   .snapshot { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 0; }
   .stat:nth-child(3) { padding-left: 0; border: 0; }
+  .stat:last-child {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border: 0;
+    border-top: 1px solid var(--line);
+    padding: 9px 0 0;
+  }
+  .stat:last-child small { margin-left: auto; }
+  .stat:last-child strong { font-size: 18px; }
   .stat:nth-child(even) { padding-right: 0; }
   .stat strong { font-size: 24px; }
   .stat small { display: block; line-height: 1.5; }

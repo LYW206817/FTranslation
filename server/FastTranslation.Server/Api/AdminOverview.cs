@@ -9,8 +9,14 @@ internal static class AdminOverview
     private const int DefaultDays = 14;
     private const int MaxDays = 90;
 
+    internal static IResult Presence(SessionPresence presence, HttpResponse response)
+    {
+        response.Headers.CacheControl = "no-store";
+        return Results.Ok(presence.Read());
+    }
+
     internal static IResult Get([FromQuery] string? from, [FromQuery] string? to,
-        ServerDatabase database, HttpResponse response)
+        ServerDatabase database, SessionPresence presence, HttpResponse response)
     {
         var now = database.NowUnix;
         var today = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeSeconds(now)
@@ -25,7 +31,7 @@ internal static class AdminOverview
         }
 
         response.Headers.CacheControl = "no-store";
-        return Results.Ok(AdminOverviewStore.Read(database, now, today, start, end));
+        return Results.Ok(AdminOverviewStore.Read(database, presence, now, today, start, end));
     }
 
     private static bool TryDay(string? value, out DateOnly day) =>

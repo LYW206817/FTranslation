@@ -1065,6 +1065,7 @@ async function loadDiagnostics() {
 }
 
 function showView(view, initialOverview) {
+  stopPresence();
   state.view = view;
   document.querySelector('.workspace').scrollTop = 0;
   document.querySelectorAll('.nav-item').forEach((item) =>

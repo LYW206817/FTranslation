@@ -15,6 +15,12 @@ public static class AccountEndpoints
         var group = app.MapGroup("/api/v1/account").WithTags("account").RequireAuthorization();
 
         group.MapGet("/me", Me);
+        group.MapPost("/heartbeat", (ClaimsPrincipal principal, SessionPresence presence) =>
+        {
+            // 只信认证中间件已核验的会话，不接收客户端指定的用户、设备或时间。
+            presence.Record(principal.GetSessionId());
+            return Results.NoContent();
+        });
         group.MapGet("/usage", Usage);
         group.MapGet("/devices", ListDevices);
         group.MapPost("/devices", RegisterDevice);
@@ -259,6 +265,7 @@ public static class AdminEndpoints
             .RequireRateLimiting(RateLimiting.AdminPolicy);
         group.MapGet("/metrics", Metrics).AddEndpointFilter(RequireAdminToken);
         group.MapGet("/overview", AdminOverview.Get).AddEndpointFilter(RequireAdminToken);
+        group.MapGet("/presence", AdminOverview.Presence).AddEndpointFilter(RequireAdminToken);
         group.MapGet("/usage", Usage).AddEndpointFilter(RequireAdminToken);
         group.MapGet("/gateway/reconciliation", PendingGatewayCharges).AddEndpointFilter(RequireAdminToken);
         group.MapPost("/gateway/reconciliation/{id:guid}/resolve", ResolveGatewayCharge).AddEndpointFilter(RequireAdminToken);

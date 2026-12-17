@@ -68,6 +68,7 @@ public partial class App : Application, IResultPresenter
     private bool _captureEnabled = true;
     private UpdateCoordinator? _updates;
     private AccountCoordinator? _account;
+    private AccountHeartbeat? _heartbeat;
     private HttpClient? _accountHttp;
     private AccountApiClient? _accountClient;
     private NotesApiClient? _notesClient;
@@ -401,6 +402,7 @@ public partial class App : Application, IResultPresenter
             return;
         }
 
+        _heartbeat = new AccountHeartbeat(_account, _accountClient);
         _ = StartInitialAuthFlowAsync();
     }
 
@@ -1805,6 +1807,7 @@ public partial class App : Application, IResultPresenter
         _ = _mainWindow?.RefreshReviewBadgeAsync();
         // 启动恢复期间 TryRestoreAsync 可能在最终定态前先触发一次临时会话写入，等 StartInitialAuthFlowAsync 统一落窗。
         if (_startupRestoring) return;
+        _heartbeat?.SyncSession();
         ApplyLoginGate();
     }
 
@@ -1879,6 +1882,8 @@ public partial class App : Application, IResultPresenter
                 _startupResolved = true;
                 if (_reallyExiting) return;
 
+                // v222：恢复阶段的临时会话可能仍需轮换令牌，定态后才允许心跳参与续签。
+                _heartbeat?.SyncSession();
                 if (_account is { IsSignedIn: true })
                 {
                     EnterSignedInWindow(activate: true);
@@ -2557,6 +2562,7 @@ public partial class App : Application, IResultPresenter
         _capture?.Dispose();
         _hotkey?.Dispose();
         if (_account is not null) _account.Changed -= OnAccountChanged;
+        _heartbeat?.Dispose();
         _accountClient = null;
         _accountHttp?.Dispose();
         _accountHttp = null;
@@ -2583,6 +2589,7 @@ public partial class App : Application, IResultPresenter
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _heartbeat?.Dispose();
         if (_systemEventsSubscribed)
         {
             Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;

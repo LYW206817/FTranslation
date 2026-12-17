@@ -6,7 +6,7 @@ namespace FastTranslation.Server.Storage;
 internal sealed record OverviewDay(string Day, int NewUsers, int ActiveUsers, long? PaidCents, string? Reason);
 internal sealed record SignupCohort(DateOnly From, DateOnly To, int Registered, int? Converted, string? Reason);
 internal sealed record PlanCounts(int Free, int Light, int Standard, int Max);
-internal sealed record OverviewSnapshot(long AsOfUnix, DateOnly Today, int TodayNew, int Active5m,
+internal sealed record OverviewSnapshot(long AsOfUnix, DateOnly Today, int TodayNew, int OnlineUsers, int Active5m,
     int Active30d, int PendingReview, int TotalUsers, PlanCounts Plans, DateOnly FirstReceiptDay,
     SignupCohort Cohort, IReadOnlyList<OverviewDay> Days);
 
@@ -20,19 +20,21 @@ internal static class AdminOverviewStore
     private static long Midnight(DateOnly day) =>
         new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), BeijingOffset).ToUnixTimeSeconds();
 
-    internal static OverviewSnapshot Read(ServerDatabase database, long now, DateOnly today, DateOnly from, DateOnly to)
+    internal static OverviewSnapshot Read(ServerDatabase database, SessionPresence presence, long now,
+        DateOnly today, DateOnly from, DateOnly to)
     {
         using var connection = database.Open();
         // 分布、队列和趋势不能在不同的注销/确认事务两侧取数；只读无需抢占写锁。
         using var transaction = connection.BeginTransaction(deferred: true);
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
+        var live = presence.Read(command, now);
+        command.Parameters.Clear();
         command.CommandText = $"""
             WITH accounts AS (SELECT {AccountStore.EffectivePlanSql} AS tier, u.created_at FROM users u)
             SELECT COUNT(*), COUNT(*) FILTER (WHERE tier=0), COUNT(*) FILTER (WHERE tier=1),
                    COUNT(*) FILTER (WHERE tier=2), COUNT(*) FILTER (WHERE tier=3),
                    COUNT(*) FILTER (WHERE created_at BETWEEN $today AND $now),
-                   (SELECT COUNT(DISTINCT user_id) FROM usage_events WHERE created_at > $recent AND created_at <= $now),
                    (SELECT COUNT(DISTINCT user_id) FROM usage_events WHERE created_at BETWEEN $month AND $now),
                    (SELECT COUNT(*) FROM orders WHERE status='pending_review'),
                    (SELECT first_day FROM order_receipt_coverage)
@@ -40,22 +42,20 @@ internal static class AdminOverviewStore
             """;
         command.Parameters.AddWithValue("$now", now);
         command.Parameters.AddWithValue("$today", Midnight(today));
-        command.Parameters.AddWithValue("$recent", now - (long)TimeSpan.FromMinutes(5).TotalSeconds);
         command.Parameters.AddWithValue("$month", now - (long)TimeSpan.FromDays(30).TotalSeconds);
         using var reader = command.ExecuteReader();
         reader.Read();
         var total = reader.GetInt32(0);
         var plans = new PlanCounts(reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3), reader.GetInt32(4));
         var added = reader.GetInt32(5);
-        var recent = reader.GetInt32(6);
-        var monthly = reader.GetInt32(7);
-        var pending = reader.GetInt32(8);
-        var first = DateOnly.ParseExact(reader.GetString(9), "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var monthly = reader.GetInt32(6);
+        var pending = reader.GetInt32(7);
+        var first = DateOnly.ParseExact(reader.GetString(8), "yyyy-MM-dd", CultureInfo.InvariantCulture);
         reader.Close();
         var cohort = ReadCohort(command, today, first);
         var days = ReadDays(command, from, to, first, now);
         transaction.Commit();
-        return new(now, today, added, recent, monthly, pending, total, plans, first, cohort, days);
+        return new(now, today, added, live.OnlineUsers, live.Active5m, monthly, pending, total, plans, first, cohort, days);
     }
 
     private static SignupCohort ReadCohort(SqliteCommand command, DateOnly today, DateOnly first)

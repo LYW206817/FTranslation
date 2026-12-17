@@ -239,6 +239,15 @@ public sealed class AccountApiClient
             response, body => body.ToDevice(), cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>仅凭登录令牌发送空心跳；收到 204 才算成功，传输失败或旧服务不支持时返回 false。</summary>
+    public async Task<bool> HeartbeatAsync(string accessToken, CancellationToken cancellationToken)
+    {
+        // 服务端从已认证的会话取身份和接收时间，不需要客户端时钟、设备指纹或使用记录。
+        var (response, _) = await SendAsync(HttpMethod.Post, "api/v1/account/heartbeat",
+            accessToken, null, cancellationToken).ConfigureAwait(false);
+        using (response) return response?.StatusCode == HttpStatusCode.NoContent;
+    }
+
     /// <summary>尽力而为：退出登录失败绝不能阻塞本地令牌清除。</summary>
     public async Task<AccountApiResult<bool>> LogoutAsync(string accessToken, CancellationToken cancellationToken)
     {

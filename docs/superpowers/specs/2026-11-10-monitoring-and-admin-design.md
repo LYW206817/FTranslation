@@ -84,6 +84,10 @@
 
 运营概览按北京时间汇总注册、短窗与每日记账活跃、有效权益、成熟注册队列和已核实订单收款。与原有 /metrics 和 UTC 用量独立。字段、缺失语义、收款确认的可选分类和回退方式见[指标与埋点清单](2026-12-17-admin-metrics.md)。
 
+#### `GET /api/v1/admin/presence`
+
+与概览共享 `asOfUnix`、`onlineUsers`、`active5m` 的计算规则。前者人数依据已认证桌面端 `POST /api/v1/account/heartbeat` 的两分钟有效心跳，后者依据五分钟网关记账，两者可以独立为零。管理页只读取聚合；客户端不调用管理端点。详见[在线口径与生命周期](2026-12-17-admin-metrics.md#六v222-增量在线与记账活跃)。
+
 #### `GET /api/v1/admin/accounts?query=&plan=&effectivePlan=&limit=&offset=`
 
 - `query` 为邮箱前缀匹配，不做通配符注入；`limit` 默认 50、上限 200；`offset` 用于翻页。

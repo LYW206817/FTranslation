@@ -3,6 +3,10 @@
 // 日期取自服务端，不把浏览器本地时区的午夜当成北京日界。
 let overviewRange = '';
 let overviewRequest = 0;
+const presenceIntervalMs = 30000;
+let presenceReady = false;
+let presenceTimer;
+let presenceController;
 const receiptReasons = {
   before_coverage: '早于完整记录起点',
   unclassified: '存在未分类确认单',
@@ -10,6 +14,8 @@ const receiptReasons = {
 };
 
 function resetOverview() {
+  presenceReady = false;
+  stopPresence();
   overviewRequest++;
   overviewRange = '';
   setHidden($('overview-data'), true);
@@ -17,6 +23,10 @@ function resetOverview() {
 }
 
 function bindOverview() {
+  document.addEventListener('visibilitychange', () => {
+    stopPresence();
+    if (canPollPresence()) pollPresence();
+  });
   $('trend-range').addEventListener('submit', (event) => {
     event.preventDefault();
     const from = $('trend-from').value;
@@ -42,6 +52,9 @@ function bindOverview() {
 }
 
 async function loadOverview(initial) {
+  // v222：慢查询中切回标签页会启动第二条轮询；只有最新概览渲染完才允许恢复。
+  presenceReady = false;
+  stopPresence();
   // 连续换日期或退出后，较旧的响应不能覆盖新的查询范围。
   const request = ++overviewRequest;
   const status = $('overview-status');
@@ -54,7 +67,7 @@ async function loadOverview(initial) {
     $('trend-from').value = days[0].day;
     $('trend-to').value = days.at(-1).day;
     const time = new Date(asOfUnix * 1000).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
-    status.textContent = `北京时间 ${today} ${time} 更新　·　账号指标不含已注销账号　·　活跃按网关记账账号去重`;
+    status.textContent = `概览更新于 ${today} ${time}（北京时间） · 账号指标不含已注销账号`;
     renderSnapshot(data);
     renderTiers(data);
     renderTrend(days);
@@ -62,6 +75,9 @@ async function loadOverview(initial) {
     renderCohort(data.cohort);
     setOrderBadge(data.pendingReview);
     setHidden($('overview-data'), false);
+    renderPresence(data);
+    presenceReady = Number.isInteger(data.onlineUsers);
+    if (canPollPresence()) presenceTimer = setTimeout(pollPresence, presenceIntervalMs);
   } catch (error) {
     if (request !== overviewRequest) return;
     setHidden($('overview-data'), true);
@@ -71,22 +87,65 @@ async function loadOverview(initial) {
   }
 }
 
+function canPollPresence() {
+  return presenceReady && state.token && state.view === 'overview' && !document.hidden;
+}
+
+function stopPresence() {
+  clearTimeout(presenceTimer);
+  presenceController?.abort();
+  $('presence-status').textContent = '';
+}
+
+// v222：轮询只查两项短窗人数，不能每次都重新扫描注册队列和 30 天用量。
+async function pollPresence() {
+  if (!canPollPresence()) return;
+  const controller = new AbortController();
+  presenceController = controller;
+  try {
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]);
+    const data = await api('/api/v1/admin/presence', { signal, cache: 'no-store' });
+    if (!controller.signal.aborted) renderPresence(data);
+  } catch {
+    // 失败不是无人在线；不保留陈旧人数，也不反复弹窗干扰订单操作。
+    if (!controller.signal.aborted) renderPresence(null);
+  } finally {
+    if (!controller.signal.aborted && canPollPresence()) {
+      presenceTimer = setTimeout(pollPresence, presenceIntervalMs);
+    }
+  }
+}
+
+function renderPresence(data) {
+  for (const key of ['onlineUsers', 'active5m']) {
+    $(key).textContent = Number.isInteger(data?.[key]) ? formatNumber(data[key]) : '暂不可用';
+  }
+  const time = data?.asOfUnix && new Date(data.asOfUnix * 1000)
+    .toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
+  $('presence-status').textContent = time && Number.isInteger(data.onlineUsers)
+    ? `在线与 5 分钟活跃 · ${time} 更新 · 每 30 秒刷新` : '在线数据暂不可用';
+}
+
 function renderSnapshot(data) {
   const stats = [
+    ['当前在线', data.onlineUsers, '2 分钟内有心跳的登录账号', 'M4 4h16v12H4zM12 16v4M8 20h8M8 10h2l1.5-3 2 6 1.5-3h2', 'onlineUsers'],
+    ['近 5 分钟活跃', data.active5m, '按网关记账账号去重', 'M2 12h5l3-8 4 16 3-8h5', 'active5m'],
     ['今日新增', data.todayNew, '按账号创建时间', 'M15 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M3 20v-1a5 5 0 0 1 5-5h5a5 5 0 0 1 5 5v1M19 5v6M16 8h6'],
-    ['近 5 分钟活跃', data.active5m, '当前在线暂不可用 · 无心跳', 'M2 12h5l3-8 4 16 3-8h5'],
     ['近 30 天活跃', data.active30d, '跨天、跨端按账号去重', 'M4 20V4M4 20h16M9 16v-5M14 16V6M19 16V9'],
-    ['待审核订单', data.pendingReview, '前往订单处理 ›', 'M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2M8 8h8M8 13h5M8 17h3'],
+    ['待审核订单', data.pendingReview, '前往订单处理 ›', 'M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2M8 8h8M8 13h5M8 17h3', 'pendingReview'],
   ];
-  $('snapshot').replaceChildren(...stats.map(([label, count, hint, path], i) => {
-    const node = create(i === 3 ? 'button' : 'div', 'stat');
-    if (i === 3) node.addEventListener('click', () => {
+  $('snapshot').replaceChildren(...stats.map(([label, count, hint, path, key]) => {
+    const orders = key === 'pendingReview';
+    const node = create(orders ? 'button' : 'div', 'stat');
+    if (orders) node.addEventListener('click', () => {
       selectOrderStatus('pending_review');
       showView('orders');
     });
     const icon = svgNode('svg', { viewBox: '0 0 24 24', 'aria-hidden': true });
     icon.append(svgNode('path', { d: path }));
-    node.append(icon, create('span', '', label), create('strong', '', formatNumber(count)), create('small', 'muted', hint));
+    const value = create('strong', '', count == null ? '暂不可用' : formatNumber(count));
+    if (key) value.id = key;
+    node.append(icon, create('span', '', label), value, create('small', 'muted', hint));
     return node;
   }));
 }
