@@ -5,7 +5,7 @@ const TOKEN_KEY = 'ft-admin-token';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const state = {
   token: sessionStorage.getItem(TOKEN_KEY) || '',
-  view: 'orders',
+  view: 'overview',
   usageDays: 7,
   accounts: { offset: 0, limit: 20, total: 0, query: '', plan: '' },
   orders: { status: 'pending_review', offset: 0, limit: 20, total: 0 },
@@ -31,6 +31,10 @@ function showLogin(message = '') {
   closeSelectMenu();
   closeDialog(null);
   state.token = '';
+  state.view = 'overview';
+  resetOverview();
+  accountRequest++;
+  $('accounts').replaceChildren();
   sessionStorage.removeItem(TOKEN_KEY);
   setHidden($('app'), true);
   setHidden($('login'), false);
@@ -296,8 +300,8 @@ function summary(label, value, hint) {
 
 const VIEW_META = {
   orders: { title: '订单处理', subtitle: '核对到账后直接开通，交易单号全局唯一' },
-  overview: { title: '概览', subtitle: '账号结构、用量与成本' },
-  accounts: { title: '账号', subtitle: '套餐、额度与设备状态' },
+  overview: { title: '运营概览', subtitle: '增长、订阅与网关用量' },
+  accounts: { title: '账号', subtitle: '按当前权益筛选 · 已过期的套餐归免费，禁用状态单独列出' },
   codes: { title: '激活码', subtitle: '生成、兑换与作废' },
   gateway: { title: '网关健康', subtitle: '请求、失败与数据库状态' },
 };
@@ -338,6 +342,10 @@ function openDialog(options) {
       options.confirmText || '确定');
     cancel.type = 'button';
     confirm.type = 'button';
+    if (options.validate) {
+      confirm.disabled = true;
+      $('dialog-body').onchange = () => { confirm.disabled = !options.validate(); };
+    }
 
     const previous = document.activeElement;
     // aria-modal 只是告知读屏，浏览器不会真的把背景隔开。对话框打开期间给两个
@@ -376,6 +384,7 @@ function openDialog(options) {
       document.removeEventListener('keydown', trapFocus, true);
       background.forEach((element, index) => { element.inert = previousInert[index]; });
       setHidden(backdrop, true);
+      $('dialog-body').onchange = null;
       $('dialog-body').replaceChildren();
       $('dialog-actions').replaceChildren();
       previous?.focus?.({ preventScroll: true });
@@ -399,18 +408,6 @@ function openDialog(options) {
 
 function closeDialog(value = null) {
   if (dialogClose) dialogClose(value);
-}
-
-async function loadMetrics() {
-  const data = await api('/api/v1/admin/metrics');
-  $('cards').replaceChildren(
-    card('账号总数', formatNumber(data.totalUsers), `30 天活跃 ${formatNumber(data.activeUsersLast30Days)}`),
-    card('免费', formatNumber(data.freeUsers)),
-    card('Lite', formatNumber(data.lightUsers)),
-    card('Pro', formatNumber(data.standardUsers)),
-    card('Max', formatNumber(data.maxUsers)),
-  );
-  $('overview-updated').textContent = `更新于 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
 }
 
 function renderUsageChart(byDay) {
@@ -499,18 +496,36 @@ async function loadUsage() {
   $('usage-sources').replaceChildren(table);
 }
 
+let accountRequest = 0;
 async function loadAccounts() {
   closeSelectMenu();
+  const request = ++accountRequest;
+  $('accounts-prev').disabled = $('accounts-next').disabled = true;
+  $('account-summary').textContent = $('accounts-page').textContent = '';
+  $('accounts').replaceChildren(create('p', 'muted', '正在查询账号…'));
   const params = new URLSearchParams({
     limit: String(state.accounts.limit),
     offset: String(state.accounts.offset),
   });
   if (state.accounts.query) params.set('query', state.accounts.query);
-  if (state.accounts.plan) params.set('plan', state.accounts.plan);
-  const data = await api(`/api/v1/admin/accounts?${params.toString()}`);
+  if (state.accounts.plan) params.set('effectivePlan', state.accounts.plan);
+  let data;
+  try {
+    data = await api(`/api/v1/admin/accounts?${params.toString()}`);
+  } catch (error) {
+    if (request !== accountRequest) return;
+    $('accounts').replaceChildren(create('p', 'error', '账号查询失败，请刷新重试'));
+    throw error;
+  }
+  if (request !== accountRequest) return;
+  // 改套餐可能把最后一行移出当前筛选，不能停在末页之后。
+  if (!data.items.length && state.accounts.offset > 0) {
+    state.accounts.offset = Math.max(0, Math.ceil(data.total / state.accounts.limit) - 1) * state.accounts.limit;
+    return loadAccounts();
+  }
 
   const head = create('tr');
-  ['邮箱', '套餐', '到期', '最后活跃', '本周期字符', '状态', '操作'].forEach((text) =>
+  ['邮箱', '有效套餐', '到期', '最近设备登记', '本周期字符', '状态', '操作'].forEach((text) =>
     head.append(create('th', '', text)));
   const thead = create('thead');
   thead.append(head);
@@ -524,15 +539,17 @@ async function loadAccounts() {
   } else {
     data.items.forEach((item) => {
       const row = create('tr');
-      const planText = item.effectivePlan && item.effectivePlan !== item.plan
-        ? `${planName(item.plan)}（现 ${planName(item.effectivePlan)}）`
-        : planName(item.plan);
+      const tier = labeledCell('有效套餐');
+      const label = create('div', 'cell-stack');
+      label.append(create('strong', '', planName(item.effectivePlan)));
+      if (item.effectivePlan !== item.plan) label.append(create('span', 'sub', `${planName(item.plan)} 已过期`));
+      tier.append(label);
       const emailCell = labeledCell('邮箱', 'account-email', item.email);
       emailCell.title = item.email;
       row.append(emailCell);
-      row.append(labeledCell('套餐', '', planText));
-      row.append(labeledCell('到期', '', formatTime(item.planExpiresAt)));
-      row.append(labeledCell('最后活跃', '', formatTime(item.lastSeenAt)));
+      row.append(tier);
+      row.append(labeledCell('到期', '', item.plan !== 'free' && item.planExpiresAt == null ? '永久' : beijingTime(item.planExpiresAt)));
+      row.append(labeledCell('最近设备登记', '', beijingTime(item.lastSeenAt)));
       row.append(labeledCell('本周期字符', '', formatNumber(item.monthlyChars)));
       const statusCell = labeledCell('状态');
       statusCell.append(create('span', item.disabled ? 'badge disabled' : 'badge ok', item.disabled ? '已禁用' : '正常'));
@@ -586,9 +603,14 @@ async function loadAccounts() {
 
   const page = Math.floor(state.accounts.offset / state.accounts.limit) + 1;
   const pages = Math.max(1, Math.ceil(data.total / state.accounts.limit));
+  $('account-summary').textContent = `共 ${formatNumber(data.total)} 个账号 · 含禁用账号 · 北京时间`;
   $('accounts-page').textContent = `第 ${page} / ${pages} 页 · 共 ${formatNumber(data.total)} 个`;
   $('accounts-prev').disabled = state.accounts.offset === 0;
   $('accounts-next').disabled = state.accounts.offset + state.accounts.limit >= data.total;
+}
+
+function beijingTime(unix) {
+  return unix ? new Date(unix * 1000).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '—';
 }
 
 async function changePlan(email, plan, rawDays, button) {
@@ -620,7 +642,7 @@ async function changePlan(email, plan, rawDays, button) {
       body: JSON.stringify({ plan, days }),
     });
     toast(`${email} 已改为 ${planName(plan)}`);
-    await Promise.all([loadAccounts(), loadMetrics()]);
+    await loadAccounts();
   } catch (error) {
     toast(error.message, true);
   } finally {
@@ -645,7 +667,7 @@ async function upgradeAccount(email, targetPlan, button) {
       body: JSON.stringify({ plan: targetPlan, days: null }),
     });
     toast(`${email} 已升级 ${planName(targetPlan)}，到期时间不变`);
-    await Promise.all([loadAccounts(), loadMetrics()]);
+    await loadAccounts();
   } catch (error) {
     toast(error.message, true);
   } finally {
@@ -669,12 +691,19 @@ async function toggleAccount(email, disable, button) {
       method: 'POST',
     });
     toast(`${email} 已${disable ? '禁用' : '解禁'}`);
-    await Promise.all([loadAccounts(), loadMetrics()]);
+    await loadAccounts();
   } catch (error) {
     toast(error.message, true);
   } finally {
     button.disabled = false;
   }
+}
+
+function selectOrderStatus(status) {
+  state.orders.status = status;
+  state.orders.offset = 0;
+  document.querySelectorAll('#order-tabs button').forEach(item =>
+    item.classList.toggle('active', item.dataset.status === status));
 }
 
 async function loadOrders() {
@@ -830,21 +859,28 @@ async function confirmOrder(item) {
     ['交易单号', item.paymentRef || '—'],
   ].forEach(([label, value]) => summary.append(create('dt', '', label), create('dd', '', value)));
 
-  const ok = await openDialog({
+  const classification = create('select', 'dialog-input');
+  classification.setAttribute('aria-label', '收款分类');
+  classification.append(new Option('请选择收款分类', ''), new Option('已核实足额到账 · 计入实收', 'paid'),
+    new Option('测试订单 · 不计入实收', 'test'));
+  const receipt = await openDialog({
     title: '确认到账并开通',
     body: [
-      create('p', 'muted', '确认这笔款项已到账后，账号套餐会立即开通。'),
+      create('p', 'muted', '请核对交易单号和实际到账金额。金额不符时请取消操作。'),
       summary,
-      create('p', 'dialog-warning', '确认后不可撤销；账号当前套餐与订单不一致时会被拒绝。'),
+      classification,
+      create('p', 'dialog-warning', '两种分类都会立即开通套餐，确认后不可撤销。'),
     ],
+    validate: () => Boolean(classification.value),
+    read: () => classification.value,
     confirmText: '确认开通',
   });
-  if (!ok) return;
+  if (!receipt) return;
 
   try {
-    await api(`/api/v1/admin/orders/${item.id}/confirm`, { method: 'POST' });
-    toast('已确认到账并开通');
-    await Promise.all([loadOrders(), loadOrdersBadge()]);
+    await api(`/api/v1/admin/orders/${item.id}/confirm?receipt=${receipt}`, { method: 'POST' });
+    toast(receipt === 'paid' ? '已确认到账并开通' : '测试订单已开通，不计入实收');
+    await loadView('orders');
   } catch (error) {
     // 账号在待审核期间被手工改过套餐时，直接确认旧订单会把用户降档。
     const message = error.message === 'order_plan_mismatch'
@@ -879,7 +915,7 @@ async function cancelOrder(item) {
       body: JSON.stringify({ reason: reason || 'admin_cancelled' }),
     });
     toast('订单已取消');
-    await Promise.all([loadOrders(), loadOrdersBadge()]);
+    await loadView('orders');
   } catch (error) {
     toast(error.message, true);
   }
@@ -1028,8 +1064,9 @@ async function loadDiagnostics() {
   $('diag-updated').textContent = `更新于 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
 }
 
-function showView(view) {
+function showView(view, initialOverview) {
   state.view = view;
+  document.querySelector('.workspace').scrollTop = 0;
   document.querySelectorAll('.nav-item').forEach((item) =>
     item.classList.toggle('active', item.dataset.view === view));
   document.querySelectorAll('.view').forEach((section) =>
@@ -1038,14 +1075,14 @@ function showView(view) {
   const meta = VIEW_META[view] || VIEW_META.orders;
   $('view-title').textContent = meta.title;
   $('view-subtitle').textContent = meta.subtitle;
-  return loadView(view);
+  return loadView(view, initialOverview);
 }
 
-function loadView(view) {
+function loadView(view, initialOverview) {
   // 每块视图独立加载：切到哪一块才拉哪一块的数据，不再登录后一次打六个接口。
   const loaders = {
-    orders: () => Promise.all([loadOrders(), loadOrdersBadge().catch(() => {})]),
-    overview: () => Promise.all([loadMetrics(), loadUsage()]),
+    orders: () => state.orders.status === 'pending_review' ? loadOrders() : Promise.all([loadOrders(), loadOrdersBadge()]),
+    overview: () => Promise.all([loadOverview(initialOverview), loadUsage()]),
     accounts: loadAccounts,
     codes: loadCodes,
     gateway: loadDiagnostics,
@@ -1058,18 +1095,20 @@ async function login(event) {
   const token = $('token-input').value.trim();
   if (!token) return;
   state.token = token;
+  let initial;
   try {
-    await api('/api/v1/admin/metrics');
+    initial = await api('/api/v1/admin/overview');
   } catch (error) {
     if (error.message !== 'admin_forbidden') showLogin(`连接失败：${error.message}`);
     return;
   }
   sessionStorage.setItem(TOKEN_KEY, token);
   showApp();
-  await showView(state.view);
+  await showView(state.view, initial);
 }
 
 function bind() {
+  bindOverview();
   $('login-form').addEventListener('submit', login);
   $('logout').addEventListener('click', () => showLogin());
   $('refresh').addEventListener('click', () => loadView(state.view));
@@ -1096,6 +1135,9 @@ function bind() {
       refresh(loadUsage);
     });
   });
+  $('account-plan').addEventListener('change', () => {
+    if (state.view === 'accounts') $('account-search').requestSubmit();
+  });
   $('account-search').addEventListener('submit', (event) => {
     event.preventDefault();
     state.accounts.query = $('account-query').value.trim();
@@ -1114,10 +1156,7 @@ function bind() {
   $('order-tabs').addEventListener('click', (event) => {
     const button = event.target.closest('button[data-status]');
     if (!button) return;
-    state.orders.status = button.dataset.status;
-    state.orders.offset = 0;
-    document.querySelectorAll('#order-tabs button').forEach((item) =>
-      item.classList.toggle('active', item === button));
+    selectOrderStatus(button.dataset.status);
     refresh(loadOrders);
   });
   $('orders-prev').addEventListener('click', () => {
@@ -1128,8 +1167,7 @@ function bind() {
     state.orders.offset += state.orders.limit;
     refresh(loadOrders);
   });
-  $('order-refresh').addEventListener('click', () =>
-    refresh(() => Promise.all([loadOrders(), loadOrdersBadge().catch(() => {})])));
+  $('order-refresh').addEventListener('click', () => loadView('orders'));
   $('code-form').addEventListener('submit', createCodes);
   $('code-status').addEventListener('change', () => {
     state.codes.status = $('code-status').value;

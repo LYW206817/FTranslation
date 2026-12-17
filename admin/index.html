@@ -8,6 +8,7 @@
   <link rel="icon" href="data:,">
   <title>FastTranslation 运营控制台</title>
   <link rel="stylesheet" href="./admin.css">
+  <link rel="stylesheet" href="./overview.css">
 </head>
 <body>
   <div id="login" class="login hidden">
@@ -39,14 +40,14 @@
       </div>
 
       <nav class="nav" aria-label="后台导航">
+        <button type="button" class="nav-item" data-view="overview">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z"/></svg>
+          <span>概览</span>
+        </button>
         <button type="button" class="nav-item" data-view="orders">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h6M9 9h6M9 13h4M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/></svg>
           <span>订单处理</span>
           <span id="orders-badge" class="nav-badge hidden">0</span>
-        </button>
-        <button type="button" class="nav-item" data-view="overview">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z"/></svg>
-          <span>概览</span>
         </button>
         <button type="button" class="nav-item" data-view="accounts">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 19v-1.5A3.5 3.5 0 0 0 12.5 14h-5A3.5 3.5 0 0 0 4 17.5V19M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM17 11a3 3 0 0 0 0-6M20 19v-1.5a3.5 3.5 0 0 0-2.6-3.4"/></svg>
@@ -70,8 +71,8 @@
 
     <header class="topbar">
       <div class="topbar-title">
-        <h1 id="view-title">订单处理</h1>
-        <p id="view-subtitle">核对到账后直接开通</p>
+        <h1 id="view-title">运营概览</h1>
+        <p id="view-subtitle"></p>
       </div>
       <div class="topbar-actions">
         <button id="refresh" type="button" class="ghost">刷新</button>
@@ -80,7 +81,7 @@
     </header>
 
     <main class="workspace">
-      <section class="view" data-view="orders">
+      <section class="view hidden" data-view="orders">
         <div class="view-toolbar">
           <div class="segmented" id="order-tabs" role="group" aria-label="订单状态">
             <button type="button" data-status="pending_review" class="active">待审核</button>
@@ -102,17 +103,71 @@
         </div>
       </section>
 
-      <section class="view hidden" data-view="overview">
-        <div class="section-head">
-          <h2>账号概览</h2>
-          <span id="overview-updated" class="muted"></span>
+      <section class="view" data-view="overview">
+        <div id="overview-status" class="muted" role="status"></div>
+        <div id="overview-data" class="hidden">
+          <div class="snapshot panel" id="snapshot"></div>
+          <div class="insights">
+            <div class="panel trend">
+              <div class="section-head">
+                <h2>增长与活跃</h2>
+                <form id="trend-range">
+                  <input type="date" id="trend-from" aria-label="开始日期" min="1970-01-01" required>
+                  <span>至</span>
+                  <input type="date" id="trend-to" aria-label="结束日期" min="1970-01-01" required>
+                  <button type="submit" class="primary">查询</button>
+                  <button type="button" id="trend-reset" class="ghost">近 14 天</button>
+                </form>
+              </div>
+              <div class="trend-key">
+                <span class="new-mark">新增账号</span>
+                <span class="active-mark">日活账号</span>
+                <span id="trend-total" class="muted"></span>
+              </div>
+              <div id="trend-chart"></div>
+              <details class="daily">
+                <summary>每日明细 · 新增、活跃与订单实收</summary>
+                <div class="daily-scroll">
+                  <table>
+                    <thead><tr><th>北京日期</th><th>新增</th><th>日活</th><th>实收 (CNY)</th></tr></thead>
+                    <tbody id="trend-table"></tbody>
+                  </table>
+                </div>
+              </details>
+            </div>
+            <div class="panel tier-panel">
+              <div class="section-head">
+                <h2>当前有效套餐</h2>
+                <button type="button" class="link" data-tier="">全部账号 ›</button>
+              </div>
+              <div id="tier-summary"></div>
+              <div id="tier-list"></div>
+              <div class="muted">含禁用账号 · 过期归免费，赠送按生效档位</div>
+            </div>
+          </div>
+          <div class="insights">
+            <div class="panel">
+              <div class="section-head">
+                <h2>订阅订单收款</h2>
+                <span class="muted" id="receipt-period"></span>
+              </div>
+              <div id="receipts"></div>
+              <div class="muted" id="receipt-note"></div>
+            </div>
+            <div class="panel">
+              <div class="section-head">
+                <h2>7 日首付转化</h2>
+                <span class="muted">最近 7 个观察期已满的注册日</span>
+              </div>
+              <div id="cohort"></div>
+            </div>
+          </div>
         </div>
-        <div id="cards" class="cards"></div>
 
         <div class="grid-2">
           <div class="panel">
             <div class="section-head">
-              <h2>用量</h2>
+              <h2>用量与预算 · UTC</h2>
               <div class="segmented" role="group" aria-label="用量窗口">
                 <button type="button" data-days="7" class="active">7 天</button>
                 <button type="button" data-days="30">30 天</button>
@@ -122,7 +177,7 @@
             <div id="usage-chart" class="chart"></div>
           </div>
           <div class="panel">
-            <div class="section-head"><h2>来源</h2></div>
+            <div class="section-head"><h2>用量来源 · UTC</h2></div>
             <div id="usage-sources" class="table-wrap"></div>
           </div>
         </div>
@@ -132,15 +187,16 @@
         <div class="view-toolbar">
           <form id="account-search" class="inline-form">
             <input id="account-query" type="search" placeholder="搜索邮箱前缀" autocomplete="off">
-            <select id="account-plan" aria-label="套餐筛选">
-              <option value="">全部套餐</option>
+            <select id="account-plan" aria-label="有效套餐筛选">
+              <option value="">全部有效档位</option>
               <option value="free">免费</option>
               <option value="light">Lite</option>
               <option value="standard">Pro</option>
               <option value="max">Max</option>
             </select>
-            <button type="submit">搜索</button>
+            <button type="submit" class="primary">搜索</button>
           </form>
+          <span id="account-summary" class="muted" role="status"></span>
         </div>
 
         <div class="panel">
@@ -216,6 +272,7 @@
 
   <div id="toast" class="toast hidden" role="status"></div>
   <noscript><div class="login"><div class="login-card">运营后台需要启用 JavaScript。</div></div></noscript>
+  <script src="./overview.js"></script>
   <script src="./admin.js"></script>
 </body>
 </html>

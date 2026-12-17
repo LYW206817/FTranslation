@@ -31,6 +31,9 @@ public sealed record AdminAccountRow(
 /// </summary>
 public sealed class AccountStore(ServerDatabase database)
 {
+    // v221: 概览和分页须在聚合前按 Entitlement.EffectiveTier 折算；NULL 表示无到期时间，到期当秒即归免费。
+    internal const string EffectivePlanSql = "CASE WHEN u.plan_expires_at <= $now THEN 0 ELSE u.plan END";
+
     public UserRecord? FindUserByEmail(string email)
     {
         using var connection = database.Open();
@@ -1023,33 +1026,37 @@ public sealed class AccountStore(ServerDatabase database)
     public (IReadOnlyList<AdminAccountRow> Items, int Total) ReadAccountPage(
         string? query,
         PlanTier? plan,
+        PlanTier? effectivePlan,
         int limit,
-        int offset)
+        int offset,
+        long now)
     {
+        // 分页期间可能有人改套餐或注册；延迟事务让总数、明细与周期用量读同一快照，不抢写锁。
+        using var connection = database.Open();
+        using var transaction = connection.BeginTransaction(deferred: true);
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         var filters = new List<string>();
-        var prefix = string.Empty;
         if (!string.IsNullOrWhiteSpace(query))
         {
             filters.Add("u.email LIKE $prefix ESCAPE '\\'");
-            prefix = EscapeLike(query.Trim()) + "%";
+            command.Parameters.AddWithValue("$prefix", EscapeLike(query.Trim()) + "%");
         }
-        if (plan is not null)
+        if (plan is { } stored)
         {
             filters.Add("u.plan = $plan");
+            command.Parameters.AddWithValue("$plan", (int)stored);
+        }
+        if (effectivePlan is { } effective)
+        {
+            filters.Add($"{EffectivePlanSql} = $effective");
+            command.Parameters.AddWithValue("$effective", (int)effective);
+            command.Parameters.AddWithValue("$now", now);
         }
         var where = filters.Count == 0 ? string.Empty : "WHERE " + string.Join(" AND ", filters);
+        command.CommandText = $"SELECT COUNT(*) FROM users u {where}";
+        var total = Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
 
-        using var connection = database.Open();
-
-        int total;
-        using (var count = connection.CreateCommand())
-        {
-            count.CommandText = $"SELECT COUNT(*) FROM users u {where}";
-            AddAccountFilters(count, prefix, plan);
-            total = Convert.ToInt32(count.ExecuteScalar(), CultureInfo.InvariantCulture);
-        }
-
-        using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT u.email, u.plan, u.plan_expires_at, u.disabled, u.created_at,
                    COALESCE((SELECT MAX(d.last_seen_at) FROM devices d WHERE d.user_id = u.id), 0),
@@ -1059,11 +1066,17 @@ public sealed class AccountStore(ServerDatabase database)
             ORDER BY u.created_at DESC, u.email ASC
             LIMIT $limit OFFSET $offset
             """;
-        AddAccountFilters(command, prefix, plan);
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
 
-        var rows = new List<(AdminAccountRow Row, Guid Id, long Anchor)>();
+        var rows = ReadAccountRows(command, now);
+        transaction.Commit();
+        return (rows, total);
+    }
+
+    private static List<AdminAccountRow> ReadAccountRows(SqliteCommand command, long now)
+    {
+        var rows = new List<(AdminAccountRow Row, string Id, long Anchor)>();
         using (var reader = command.ExecuteReader())
         {
             while (reader.Read())
@@ -1077,39 +1090,29 @@ public sealed class AccountStore(ServerDatabase database)
                         reader.GetInt64(4),
                         reader.GetInt64(5),
                         0),
-                    Guid.Parse(reader.GetString(7)),
+                    reader.GetString(7),
                     reader.GetInt64(6)));
             }
         }
 
-        // 每个账号的「本周期字符」按各自的锚点算；一页最多 50 行，逐行查一次
+        // 每个账号的「本周期字符」按各自的锚点算；一页最多 200 行，逐行查一次
         // 比在 SQLite 里复刻 AddMonths 的月末夹取逻辑更不容易出错。
+        command.Parameters.Clear();
+        command.CommandText = "SELECT chars FROM usage_monthly WHERE user_id = $userId AND month = $month";
+        var userId = command.Parameters.Add("$userId", SqliteType.Text);
+        var month = command.Parameters.Add("$month", SqliteType.Text);
         var items = new List<AdminAccountRow>(rows.Count);
         foreach (var (row, id, anchor) in rows)
         {
-            using var usage = connection.CreateCommand();
-            usage.CommandText = "SELECT chars FROM usage_monthly WHERE user_id = $userId AND month = $month";
-            usage.Parameters.AddWithValue("$userId", id.ToString("D"));
-            usage.Parameters.AddWithValue("$month", QuotaCycle.Key(anchor, database.NowUnix));
-            var chars = usage.ExecuteScalar() is { } value
+            userId.Value = id;
+            month.Value = QuotaCycle.Key(anchor, now);
+            var chars = command.ExecuteScalar() is { } value
                 ? Convert.ToInt32(value, CultureInfo.InvariantCulture)
                 : 0;
             items.Add(row with { MonthlyChars = chars });
         }
 
-        return (items, total);
-    }
-
-    private static void AddAccountFilters(SqliteCommand command, string prefix, PlanTier? plan)
-    {
-        if (!string.IsNullOrEmpty(prefix))
-        {
-            command.Parameters.AddWithValue("$prefix", prefix);
-        }
-        if (plan is { } tier)
-        {
-            command.Parameters.AddWithValue("$plan", (int)tier);
-        }
+        return items;
     }
 
     private static string EscapeLike(string value) =>

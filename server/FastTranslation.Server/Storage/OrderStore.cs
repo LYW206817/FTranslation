@@ -208,7 +208,8 @@ public sealed class OrderStore(ServerDatabase database)
     /// 若运营在待审核期间已经手工改过套餐，这里必须拒绝：ExtendPlan 会把 users.plan
     /// 覆盖成订单档位，确认一张旧的低档订单等于把用户静默降档。
     /// </summary>
-    public ConfirmResult Confirm(Guid id, long now)
+    /// <param name="receipt">仅人工确认时可标记足额实收 paid 或测试 test，旧调用未提供时保持未知。</param>
+    public ConfirmResult Confirm(Guid id, long now, string? receipt = null)
     {
         using var connection = database.Open();
         using var transaction = connection.BeginTransaction();
@@ -248,10 +249,11 @@ public sealed class OrderStore(ServerDatabase database)
         {
             update.Transaction = transaction;
             update.CommandText = """
-                UPDATE orders SET status = $fulfilled, confirmed_at = $now
+                UPDATE orders SET status = $fulfilled, confirmed_at = $now, receipt_kind = $receipt
                 WHERE id = $id AND status = $pendingReview
                 """;
             update.Parameters.AddWithValue("$fulfilled", OrderStatus.Fulfilled);
+            update.Parameters.AddWithValue("$receipt", (object?)receipt ?? DBNull.Value);
             update.Parameters.AddWithValue("$now", now);
             update.Parameters.AddWithValue("$id", id.ToString("D"));
             update.Parameters.AddWithValue("$pendingReview", OrderStatus.PendingReview);

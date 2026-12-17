@@ -1,7 +1,10 @@
 using System.Text;
+using FastTranslation.Server.Storage;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace FastTranslation.Server.Tests;
 
@@ -25,6 +28,9 @@ public class ServerFactory : WebApplicationFactory<Program>
 
     public const string AdminToken = "test-admin-token";
 
+    /// <summary>可选的数据库时钟，让跨日、到期和观察期测试无需等待真实时间。</summary>
+    public TimeProvider? Clock { get; init; }
+
     /// <summary>默认放宽管理限流，避免同一测试类的 admin 调用互相挤掉；限流测试单独覆写。</summary>
     protected virtual int AdminRequestsPerMinute => 1000;
 
@@ -38,6 +44,10 @@ public class ServerFactory : WebApplicationFactory<Program>
         File.WriteAllBytes(_alipayQrPath, Convert.FromBase64String(OnePixelPng));
 
         builder.UseEnvironment("Development");
+        if (Clock is not null)
+        {
+            builder.ConfigureTestServices(services => services.AddSingleton(new ServerDatabase(_databasePath, Clock)));
+        }
         builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Server:DatabasePath"] = _databasePath,

@@ -56,12 +56,17 @@ public static class OrderAdminEndpoints
 
     private static IResult Confirm(
         Guid id,
+        [FromQuery] string? receipt,
         OrderStore orders,
         ServerDatabase database,
         ILoggerFactory loggers)
     {
+        if (receipt is not (null or "paid" or "test"))
+        {
+            return Results.BadRequest(new ErrorResponse("receipt_invalid"));
+        }
         if (orders.Find(id) is null) return Results.NotFound(new ErrorResponse("order_missing"));
-        var result = orders.Confirm(id, database.NowUnix);
+        var result = orders.Confirm(id, database.NowUnix, receipt);
         if (result == OrderStore.ConfirmResult.PlanMismatch)
         {
             return Results.Conflict(new ErrorResponse("order_plan_mismatch"));

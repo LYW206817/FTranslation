@@ -72,6 +72,7 @@ public sealed class ServerDatabase
         EnsureColumn(connection, "usage_events", "cost_micros", "INTEGER NOT NULL DEFAULT 0");
         InitializeDailyCosts(connection);
         InitializeOrderPaymentReferences(connection);
+        InitializeOrderReceipts(connection);
 
         // v129: 额度闸门「先读后写」在多请求并发时会各自读到同一个旧用量，全部放行。
         // reserved 是已放行但尚未记账的在途请求占用；检查与占用在一条条件 UPDATE 里
@@ -280,6 +281,40 @@ public sealed class ServerDatabase
         transaction.Commit();
     }
 
+    private void InitializeOrderReceipts(SqliteConnection connection)
+    {
+        // v221：历史确认没有区分实收和测试，不能从订单标价推断。只承诺启用后首个完整北京日起的日账。
+        EnsureColumn(connection, "orders", "receipt_kind", "TEXT CHECK (receipt_kind IN ('paid', 'test'))");
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        // 只在首次确认的状态迁移上累加，和开通同成同败。旧服务回退后仍会触发，未分类日不能显示为零。
+        command.CommandText = """
+            CREATE TABLE IF NOT EXISTS order_receipt_coverage (
+                id INTEGER PRIMARY KEY CHECK (id = 1), first_day TEXT NOT NULL
+            );
+            INSERT OR IGNORE INTO order_receipt_coverage (id, first_day)
+            VALUES (1, date($now, 'unixepoch', '+8 hours', '+1 day'));
+            CREATE TABLE IF NOT EXISTS order_receipt_daily (
+                day TEXT PRIMARY KEY NOT NULL, paid_cents INTEGER NOT NULL, unknown_count INTEGER NOT NULL
+            );
+            CREATE TRIGGER IF NOT EXISTS record_order_receipt AFTER UPDATE OF status ON orders
+            WHEN OLD.status = 'pending_review' AND NEW.status = 'fulfilled'
+            BEGIN
+                INSERT INTO order_receipt_daily (day, paid_cents, unknown_count)
+                VALUES (date(NEW.confirmed_at, 'unixepoch', '+8 hours'),
+                        CASE WHEN NEW.receipt_kind = 'paid' AND NEW.amount_cents > 0 THEN NEW.amount_cents ELSE 0 END,
+                        NEW.receipt_kind IS NULL)
+                ON CONFLICT(day) DO UPDATE SET
+                    paid_cents = paid_cents + excluded.paid_cents,
+                    unknown_count = unknown_count + excluded.unknown_count;
+            END;
+            """;
+        command.Parameters.AddWithValue("$now", NowUnix);
+        command.ExecuteNonQuery();
+        transaction.Commit();
+    }
+
     /// <summary>仅当表存在且尚未包含该列时才添加。</summary>
     private static void EnsureColumn(SqliteConnection connection, string table, string column, string definition)
     {
@@ -332,6 +367,7 @@ public sealed class ServerDatabase
             display_name  TEXT NOT NULL DEFAULT '',
             quota_anchor_at INTEGER NOT NULL DEFAULT 0
         );
+        CREATE INDEX IF NOT EXISTS ix_users_created_at ON users(created_at);
 
         CREATE TABLE IF NOT EXISTS devices (
             id            TEXT PRIMARY KEY,

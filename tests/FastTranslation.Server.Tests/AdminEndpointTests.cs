@@ -149,6 +149,57 @@ public class AdminEndpointTests : IClassFixture<ServerFactory>
     }
 
     [Fact]
+    public async Task Admin_accounts_filters_current_entitlements_before_counting_and_paging()
+    {
+        var clock = new ManualTimeProvider(1_800_000_000);
+        using var factory = new ServerFactory { Clock = clock };
+        using var client = factory.CreateClient();
+        var store = factory.Services.GetRequiredService<AccountStore>();
+        var basic = store.CreateUser("tier-a@example.com", "fake-hash", PlanTier.Free);
+        var expired = store.CreateUser("tier-b@example.com", "fake-hash", PlanTier.Standard, clock.Unix);
+        var active = store.CreateUser("tier-c@example.com", "fake-hash", PlanTier.Standard, clock.Unix + 1);
+        var gift = store.CreateUser("tier-d@example.com", "fake-hash", PlanTier.Light);
+        store.SetDisabled(gift.Id, true);
+        store.CreateUser("outside@example.com", "fake-hash", PlanTier.Free);
+
+        async Task<AdminAccountPageResponse> PageAsync(string filter)
+        {
+            using var response = await AdminAsync(client, HttpMethod.Get, $"/api/v1/admin/accounts?query=tier-&{filter}");
+            response.EnsureSuccessStatusCode();
+            return Assert.IsType<AdminAccountPageResponse>(await response.Content.ReadFromJsonAsync<AdminAccountPageResponse>());
+        }
+
+        var first = await PageAsync("effectivePlan=free&limit=1");
+        var second = await PageAsync("effectivePlan=free&limit=1&offset=1");
+        Assert.Equal(2, first.Total);
+        Assert.Equal(2, second.Total);
+        Assert.Equal(basic.Email, Assert.Single(first.Items).Email);
+        var downgraded = Assert.Single(second.Items);
+        Assert.Equal(expired.Email, downgraded.Email);
+        Assert.Equal("standard", downgraded.Plan);
+        Assert.Equal("free", downgraded.EffectivePlan);
+        Assert.Equal(2, (await PageAsync("plan=standard")).Total);
+        Assert.Equal(expired.Email, Assert.Single((await PageAsync("plan=standard&effectivePlan=free")).Items).Email);
+        Assert.Equal(active.Email, Assert.Single((await PageAsync("effectivePlan=standard")).Items).Email);
+        var permanent = Assert.Single((await PageAsync("effectivePlan=light")).Items);
+        Assert.Equal(gift.Email, permanent.Email);
+        Assert.True(permanent.Disabled);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(0, (await PageAsync("effectivePlan=standard")).Total);
+    }
+
+    [Fact]
+    public async Task Admin_accounts_requires_admin_token_before_validating_effective_plan()
+    {
+        const string path = "/api/v1/admin/accounts?effectivePlan=invalid";
+        using var denied = await _client.GetAsync(path);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        using var invalid = await AdminAsync(_client, HttpMethod.Get, path);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Equal("plan_invalid", (await invalid.Content.ReadFromJsonAsync<ErrorResponse>())?.Error);
+    }
+
+    [Fact]
     public async Task Admin_disable_blocks_existing_tokens_and_enable_restores_login()
     {
         var email = UniqueEmail();
@@ -277,7 +328,7 @@ public class AdminEndpointTests : IClassFixture<ServerFactory>
         using var client = factory.CreateClient();
 
         Assert.Equal(HttpStatusCode.OK,
-            (await AdminAsync(client, HttpMethod.Get, "/api/v1/admin/metrics")).StatusCode);
+            (await AdminAsync(client, HttpMethod.Get, "/api/v1/admin/overview")).StatusCode);
         Assert.Equal(HttpStatusCode.TooManyRequests,
             (await AdminAsync(client, HttpMethod.Get, "/api/v1/admin/metrics")).StatusCode);
     }

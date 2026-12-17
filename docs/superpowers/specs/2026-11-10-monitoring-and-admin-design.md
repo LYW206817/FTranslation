@@ -80,10 +80,15 @@
 
 从供应商账单确认实际费用后，提交 `{"costMicros":0}` 或相应微元整数。零表示确认未产生费用。成功返回 200 `{"message":"gateway_charge_resolved"}`。重复提交相同金额不重复入账，重复提交不同金额、单号未知或该笔尚在发送时返回 409 `reconciliation_conflict`。缺少金额、负数或高于 `2147483647` 微元返回 400 `cost_invalid`。有费用时追加到请求发起日的匿名账本，个人用量、请求数和字符数均不追加。
 
-#### `GET /api/v1/admin/accounts?query=&plan=&limit=&offset=`
+#### `GET /api/v1/admin/overview?from=&to=`
+
+运营概览按北京时间汇总注册、短窗与每日记账活跃、有效权益、成熟注册队列和已核实订单收款。与原有 /metrics 和 UTC 用量独立。字段、缺失语义、收款确认的可选分类和回退方式见[指标与埋点清单](2026-12-17-admin-metrics.md)。
+
+#### `GET /api/v1/admin/accounts?query=&plan=&effectivePlan=&limit=&offset=`
 
 - `query` 为邮箱前缀匹配，不做通配符注入；`limit` 默认 50、上限 200；`offset` 用于翻页。
 - `plan` 可选，按存储套餐过滤（`free` / `light` / `standard` / `max`；显示名分别是免费 / Lite / Pro / Max）。
+- `effectivePlan` 取值相同，但按查询时生效的档位过滤；两者同时传入取交集。管理页默认用后者，过期归免费，永久授权按原档，含禁用账号。先过滤再计数和分页。
 
 ```json
 {
@@ -105,7 +110,7 @@
 
 - `effectivePlan` 已把过期付费折算回 `free`；`plan` 保留数据库里的原始值。
 - `lastSeenAt` 取该账号设备的最大 `last_seen_at`；`monthlyChars` 取该账号当前个人周期的 `usage_monthly`。周期从账号开通日（免费档为注册日，付费档为首次激活日）起算，每满一个自然月归零；有效期内续费或升级不移动周期起点。
-- 按 `created_at DESC` 排序。
+- 按 `created_at DESC, email ASC` 排序。
 
 #### `POST /api/v1/admin/accounts/{email}/disable` / `enable`
 
@@ -158,11 +163,11 @@
 
 ## 5. 页面
 
-- 页面是纯静态文件：`admin/index.html`、`admin.css`、`admin.js`，无构建步骤、无第三方脚本。
+- 页面是纯静态文件：`admin/index.html`、`admin.css`、`admin.js`、`overview.css`、`overview.js`，无构建步骤、无第三方脚本。
 - 由 Caddy 从独立目录提供；与 `/api/v1/admin/*` 同源。
 - 功能：
   - token 登录与退出（`sessionStorage`）；
-  - 账号卡片与用量卡片；
+  - 默认展示运营概览，套餐分布可进入相应账号列表，待审核数可进入订单处理；
   - 最近 7/30 天按日用量；
   - 账号搜索、分页、套餐变更、禁用/启用；
   - 激活码列表、生成、作废。

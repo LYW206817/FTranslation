@@ -258,6 +258,7 @@ public static class AdminEndpoints
         var group = app.MapGroup("/api/v1/admin").WithTags("admin")
             .RequireRateLimiting(RateLimiting.AdminPolicy);
         group.MapGet("/metrics", Metrics).AddEndpointFilter(RequireAdminToken);
+        group.MapGet("/overview", AdminOverview.Get).AddEndpointFilter(RequireAdminToken);
         group.MapGet("/usage", Usage).AddEndpointFilter(RequireAdminToken);
         group.MapGet("/gateway/reconciliation", PendingGatewayCharges).AddEndpointFilter(RequireAdminToken);
         group.MapPost("/gateway/reconciliation/{id:guid}/resolve", ResolveGatewayCharge).AddEndpointFilter(RequireAdminToken);
@@ -353,25 +354,22 @@ public static class AdminEndpoints
     private static IResult Accounts(
         [FromQuery] string? query,
         [FromQuery] string? plan,
+        [FromQuery] string? effectivePlan,
         [FromQuery] int? limit,
         [FromQuery] int? offset,
         AccountStore store,
         ServerDatabase database)
     {
-        PlanTier? filter = null;
-        if (!string.IsNullOrWhiteSpace(plan))
+        // v221: plan 保留原存储档语义；同一秒判断过滤条件和返回的权益，避免跨过到期点时互相矛盾。
+        if (!TryPlanFilter(plan, out var stored) || !TryPlanFilter(effectivePlan, out var effective))
         {
-            if (!Plans.TryParse(plan, out var parsed))
-            {
-                return Results.BadRequest(new ErrorResponse("plan_invalid"));
-            }
-            filter = parsed;
+            return Results.BadRequest(new ErrorResponse("plan_invalid"));
         }
 
         var take = limit is > 0 ? Math.Min(limit.Value, 200) : 50;
         var skip = offset is > 0 ? offset.Value : 0;
-        var (items, total) = store.ReadAccountPage(query, filter, take, skip);
         var now = database.NowUnix;
+        var (items, total) = store.ReadAccountPage(query, stored, effective, take, skip, now);
         return Results.Ok(new AdminAccountPageResponse(
             items.Select(item => new AdminAccountDto(
                 item.Email,
@@ -385,6 +383,15 @@ public static class AdminEndpoints
             total,
             take,
             skip));
+    }
+
+    private static bool TryPlanFilter(string? value, out PlanTier? filter)
+    {
+        filter = null;
+        if (string.IsNullOrWhiteSpace(value)) return true;
+        if (!Plans.TryParse(value, out var tier)) return false;
+        filter = tier;
+        return true;
     }
 
     private static IResult Disable(string email, AccountStore store, ILoggerFactory loggerFactory) =>
