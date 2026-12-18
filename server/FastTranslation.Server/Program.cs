@@ -49,6 +49,7 @@ builder.Services.AddSingleton(sp => new DashScopeGateway(sp.GetRequiredService<G
 
 builder.Services.AddSingleton<AccountStore>();
 builder.Services.AddSingleton<SessionPresence>();
+builder.Services.AddSingleton<AdminPresenceFeed>();
 builder.Services.AddSingleton<GatewaySettlementStore>();
 builder.Services.AddSingleton<OrderStore>();
 builder.Services.AddSingleton<RedeemStore>();

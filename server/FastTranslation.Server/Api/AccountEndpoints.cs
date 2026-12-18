@@ -268,6 +268,10 @@ public static class AdminEndpoints
         group.MapGet("/presence", AdminOverview.Presence)
             .RequireRateLimiting(RateLimiting.AdminPresencePolicy)
             .AddEndpointFilter(RequireAdminToken);
+        group.MapGet("/presence/stream", (HttpContext context, AdminPresenceFeed feed, IHostApplicationLifetime host) =>
+                feed.ServeAsync(context, host.ApplicationStopping))
+            .RequireRateLimiting(RateLimiting.AdminPresenceStreamPolicy)
+            .AddEndpointFilter(RequireAdminToken);
         group.MapGet("/usage", Usage).AddEndpointFilter(RequireAdminToken);
         group.MapGet("/gateway/reconciliation", PendingGatewayCharges).AddEndpointFilter(RequireAdminToken);
         group.MapPost("/gateway/reconciliation/{id:guid}/resolve", ResolveGatewayCharge).AddEndpointFilter(RequireAdminToken);

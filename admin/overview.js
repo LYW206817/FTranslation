@@ -3,13 +3,14 @@
 // 日期取自服务端，不把浏览器本地时区的午夜当成北京日界。
 let overviewRange = '';
 let overviewRequest = 0;
-// v224：心跳确认后原来还要等近半分钟。用 4 秒间隔兼顾可见延迟和服务端查询成本。
-const presenceIntervalMs = 4000;
+const presenceConnectDelayMs = 4000;
 const presenceMaxRetryMs = 30000;
+const presenceIdleTimeoutMs = 12000;
+const presenceMaxFrameChars = 4096;
 const presenceLock = 'ft-admin-presence-v1';
 let presenceReady = false;
 let presenceController;
-let presenceDelayMs = presenceIntervalMs;
+let presenceDelayMs = presenceConnectDelayMs;
 let presenceRetryAt = 0;
 const receiptReasons = {
   before_coverage: '早于完整记录起点',
@@ -20,7 +21,7 @@ const receiptReasons = {
 function resetOverview() {
   presenceReady = false;
   stopPresence();
-  presenceDelayMs = presenceIntervalMs;
+  presenceDelayMs = presenceConnectDelayMs;
   presenceRetryAt = 0;
   overviewRequest++;
   overviewRange = '';
@@ -111,7 +112,8 @@ async function startPresence() {
   presenceController = controller;
   const { signal } = controller;
   try {
-    // v225：锁只用于人数轮询。只有已获服务端授权的同令牌概览知道订阅名；不传输或存储令牌。
+    // 同组窗口共享这一条人数连接；订阅名仅由已获授权的页面计算，不传输或存储令牌。
+    if (!globalThis.TextDecoderStream || !navigator.locks) throw new Error('Presence streaming is unavailable.');
     const key = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(presenceLock + ':' + state.token));
     if (signal.aborted) return;
     const name = Array.from(new Uint8Array(key), (byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -122,7 +124,7 @@ async function startPresence() {
       if (data.forbidden === true) showLogin('令牌无效或后台未开启');
       else acceptPresence(data);
     };
-    await navigator.locks.request(presenceLock, { signal }, () => pollPresence(channel, signal));
+    await navigator.locks.request(presenceLock, { signal }, () => followPresence(channel, signal));
   } catch {
     if (signal.aborted) return;
     // 缺协调能力时宁可保留手动刷新，也不让每个窗口重新打满接口。
@@ -131,30 +133,77 @@ async function startPresence() {
   }
 }
 
-async function pollPresence(channel, signal) {
+async function followPresence(channel, signal) {
   while (!signal.aborted && canPollPresence()) {
-    // 交接也至少等 4 秒，上一窗口即使取消，服务器仍可能已记一次限额。
-    await waitForPresence(Math.max(presenceIntervalMs, presenceRetryAt - performance.now()), signal);
+    // v226：切页和交接也稍候再连接，不用刚释放的窗口反复消耗建立连接的额度。
+    await waitForPresence(Math.max(presenceConnectDelayMs, presenceRetryAt - performance.now()), signal);
     if (signal.aborted || !canPollPresence()) return;
-    let data = null;
     try {
-      data = await api('/api/v1/admin/presence', {
-        signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
-        cache: 'no-store',
-        onForbidden: () => channel.postMessage({ forbidden: true }),
-      });
-    } catch {
-      // 限流或断网不是无人在线；让所有窗口显示缺数并共享退避。
+      await readPresenceStream(channel, signal);
+    } catch (error) {
+      if (signal.aborted) return;
+      if (error.status === 404) {
+        // 旧服务端没有事件流；只留手动刷新，避免恢复到跨浏览器各自轮询。
+        channel.postMessage({ manual: true });
+        acceptPresence({ manual: true });
+        return;
+      }
     }
     if (signal.aborted) return;
-    const onlineUsers = Number.isInteger(data?.onlineUsers) ? data.onlineUsers : null;
-    const active5m = Number.isInteger(data?.active5m) ? data.active5m : null;
-    const asOfUnix = Number.isInteger(data?.asOfUnix) ? data.asOfUnix : null;
-    const retryMs = (onlineUsers === null || active5m === null || !asOfUnix)
-      ? Math.min(presenceDelayMs * 2, presenceMaxRetryMs) : 0;
-    const snapshot = { onlineUsers, active5m, asOfUnix, retryMs };
+    // 断流或静默过久不是无人在线；所有窗口一起标记暂不可用，共享重连退避。
+    const snapshot = { retryMs: Math.min(presenceDelayMs * 2, presenceMaxRetryMs) };
     acceptPresence(snapshot);
     channel.postMessage(snapshot);
+  }
+}
+
+async function readPresenceStream(channel, signal) {
+  const controller = new AbortController();
+  const combined = AbortSignal.any([signal, controller.signal]);
+  let reader;
+  let timer;
+  const resetTimeout = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), presenceIdleTimeoutMs);
+  };
+  try {
+    resetTimeout();
+    // 用 fetch 保留已有授权请求头，不把令牌放进 EventSource 的 URL。
+    const response = await api('/api/v1/admin/presence/stream', {
+      headers: { Accept: 'text/event-stream' },
+      signal: combined,
+      stream: true,
+      cache: 'no-store',
+      onForbidden: () => channel.postMessage({ forbidden: true }),
+    });
+    if (!response.headers.get('Content-Type')?.startsWith('text/event-stream') || !response.body) {
+      throw new Error('Invalid presence stream response.');
+    }
+    reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pending = '';
+    while (!combined.aborted) {
+      const { value, done } = await reader.read();
+      if (done || combined.aborted) return;
+      const frames = (pending + value).split(/\r?\n\r?\n/);
+      pending = frames.pop();
+      if (pending.length > presenceMaxFrameChars) throw new Error('Presence frame too large.');
+      for (const frame of frames) {
+        if (frame.length > presenceMaxFrameChars) throw new Error('Presence frame too large.');
+        // 服务端每个事件只发一行紧凑 JSON；一个事件可以跨多个网络分片。
+        const payload = frame.split(/\r?\n/).find((line) => line.startsWith('data:'));
+        if (!payload) continue;
+        const { onlineUsers, active5m, asOfUnix } = JSON.parse(payload.slice(5));
+        if (![onlineUsers, active5m, asOfUnix].every(Number.isInteger)) throw new Error('Invalid presence snapshot.');
+        const snapshot = { onlineUsers, active5m, asOfUnix };
+        resetTimeout();
+        acceptPresence(snapshot);
+        channel.postMessage(snapshot);
+      }
+    }
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+    reader?.releaseLock();
   }
 }
 
@@ -173,7 +222,12 @@ function waitForPresence(ms, signal) {
 }
 
 function acceptPresence(data) {
-  presenceDelayMs = data.retryMs || presenceIntervalMs;
+  if (data.manual) {
+    stopPresence();
+    $('presence-status').textContent = '人数不自动刷新 · 请使用刷新按钮';
+    return;
+  }
+  presenceDelayMs = data.retryMs || presenceConnectDelayMs;
   presenceRetryAt = performance.now() + presenceDelayMs;
   renderPresence(data);
 }
@@ -191,7 +245,7 @@ function renderPresence(data) {
   } else if (data.asOfUnix && keys.every((key) => Number.isInteger(data[key]))) {
     const time = new Date(data.asOfUnix * 1000)
       .toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
-    status.textContent = `在线与 5 分钟活跃 · ${time} 更新 · 每 ${presenceIntervalMs / 1000} 秒刷新`;
+    status.textContent = `在线与 5 分钟活跃 · ${time} 更新 · 实时同步`;
   } else {
     status.textContent = '在线数据暂不可用';
   }

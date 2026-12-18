@@ -55,7 +55,7 @@ function refresh(task) {
   });
 }
 
-async function api(path, { onForbidden, ...options } = {}) {
+async function api(path, { onForbidden, stream, ...options } = {}) {
   const headers = new Headers(options.headers || {});
   headers.set('X-Admin-Token', state.token);
   if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
@@ -68,9 +68,13 @@ async function api(path, { onForbidden, ...options } = {}) {
     showLogin('令牌无效或后台未开启');
     throw new Error('admin_forbidden');
   }
+  // 事件流逐帧读取，不能等到连接关闭才解码整个响应。
+  if (stream && response.ok) return response;
   const data = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error((data && data.error) || `HTTP ${response.status}`);
+    const error = new Error((data && data.error) || `HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
   }
   return data;
 }

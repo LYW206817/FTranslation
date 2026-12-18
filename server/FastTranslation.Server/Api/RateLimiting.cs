@@ -12,6 +12,7 @@ public static class RateLimiting
     public const string AuthPolicy = "auth";
     public const string AdminPolicy = "admin";
     public const string AdminPresencePolicy = "admin-presence";
+    public const string AdminPresenceStreamPolicy = "admin-presence-stream";
 
     public static IServiceCollection AddRateLimitingPolicies(this IServiceCollection services)
     {
@@ -28,6 +29,7 @@ public static class RateLimiting
             options.AddPolicy(AdminPolicy, AdminPartition);
             // v225：自动人数轮询仍按 IP 限流，但不能用掉查询账号和处理订单的额度。
             options.AddPolicy(AdminPresencePolicy, AdminPartition);
+            options.AddPolicy(AdminPresenceStreamPolicy, AdminPartition);
         });
     }
 

@@ -13,6 +13,7 @@ public sealed class PresenceTests : IDisposable
 {
     private const string Heartbeat = "/api/v1/account/heartbeat";
     private const string Presence = "/api/v1/admin/presence";
+    private const string PresenceStream = Presence + "/stream";
     private const string Email = "presence@example.com";
     private readonly ManualTimeProvider _clock = new(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
     private readonly ServerFactory _factory;
@@ -46,6 +47,76 @@ public sealed class PresenceTests : IDisposable
         using var denied = await _client.GetAsync(Presence);
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         await AssertCountsAsync(0, 0);
+    }
+
+    [Fact]
+    public async Task Presence_stream_requires_admin_access()
+    {
+        using var response = await _client.GetAsync(PresenceStream);
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Two_admin_connections_receive_a_new_heartbeat_without_another_request()
+    {
+        var user = await RegisterAsync();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(9));
+        using var left = await OpenStreamAsync(_admin, deadline.Token);
+        using var right = await OpenStreamAsync(_admin, deadline.Token);
+        Assert.Equal("text/event-stream", left.Content.Headers.ContentType?.MediaType);
+        Assert.True(left.Headers.CacheControl?.NoStore);
+        using var first = new StreamReader(await left.Content.ReadAsStreamAsync(deadline.Token));
+        using var second = new StreamReader(await right.Content.ReadAsStreamAsync(deadline.Token));
+        Assert.Equal(0, await ReadOnlineAsync(first, deadline.Token));
+        Assert.Equal(0, await ReadOnlineAsync(second, deadline.Token));
+
+        await BeatAsync(user);
+        await Task.WhenAll(WaitForOnlineAsync(first, deadline.Token), WaitForOnlineAsync(second, deadline.Token));
+    }
+
+    [Fact]
+    public async Task Stream_reconnects_are_limited_without_using_account_or_order_quota()
+    {
+        using var factory = new LimitedAdminFactory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(AdminEndpoints.HeaderName, ServerFactory.AdminToken);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(7));
+        using var stream = await OpenStreamAsync(client, deadline.Token);
+        using var tooMany = await client.GetAsync(PresenceStream, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+        using var accounts = await client.GetAsync("/api/v1/admin/accounts", deadline.Token);
+        using var orders = await client.GetAsync("/api/v1/admin/orders", deadline.Token);
+        using var legacy = await client.GetAsync(Presence, deadline.Token);
+        Assert.Equal(HttpStatusCode.TooManyRequests, tooMany.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, accounts.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, orders.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, legacy.StatusCode);
+    }
+
+    [Fact]
+    public async Task Closing_a_presence_stream_releases_capacity_for_another_subscriber()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var streams = new List<HttpResponseMessage>();
+        try
+        {
+            for (var slot = 0; slot < 16; slot++)
+                streams.Add(await OpenStreamAsync(_admin, deadline.Token));
+
+            using var excess = await _admin.GetAsync(PresenceStream, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            Assert.Equal(HttpStatusCode.TooManyRequests, excess.StatusCode);
+            streams[0].Dispose();
+            while (true)
+            {
+                using var retry = await _admin.GetAsync(PresenceStream, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+                if (retry.IsSuccessStatusCode) break;
+                Assert.Equal(HttpStatusCode.TooManyRequests, retry.StatusCode);
+                await Task.Delay(50, deadline.Token);
+            }
+        }
+        finally
+        {
+            foreach (var stream in streams) stream.Dispose();
+        }
     }
 
     [Fact]
@@ -151,5 +222,39 @@ public sealed class PresenceTests : IDisposable
             Assert.Equal(active, snapshot.GetProperty("active5m").GetInt32());
             if (path == Presence) Assert.Equal(3, snapshot.EnumerateObject().Count());
         }
+    }
+
+    private static async Task<HttpResponseMessage> OpenStreamAsync(HttpClient client, CancellationToken cancellationToken)
+    {
+        var response = await client.GetAsync(PresenceStream, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (response.IsSuccessStatusCode) return response;
+        var code = response.StatusCode;
+        response.Dispose();
+        throw new HttpRequestException($"Expected presence stream but received {code}.", null, code);
+    }
+
+    private static async Task<int> ReadOnlineAsync(StreamReader reader, CancellationToken cancellationToken)
+    {
+        while (await reader.ReadLineAsync(cancellationToken) is { } line)
+        {
+            if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
+            using var eventData = JsonDocument.Parse(line[5..]);
+            Assert.Equal(3, eventData.RootElement.EnumerateObject().Count());
+            Assert.Equal(0, eventData.RootElement.GetProperty("active5m").GetInt32());
+            return eventData.RootElement.GetProperty("onlineUsers").GetInt32();
+        }
+        throw new EndOfStreamException("Presence stream ended before a snapshot arrived.");
+    }
+
+    private static async Task WaitForOnlineAsync(StreamReader reader, CancellationToken cancellationToken)
+    {
+        while (await ReadOnlineAsync(reader, cancellationToken) != 1)
+        {
+        }
+    }
+
+    private sealed class LimitedAdminFactory : ServerFactory
+    {
+        protected override int AdminRequestsPerMinute => 1;
     }
 }
