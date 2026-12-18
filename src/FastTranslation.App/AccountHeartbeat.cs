@@ -1,5 +1,6 @@
 using System.IO;
 using System.Security.Cryptography;
+using System.Windows.Threading;
 using FastTranslation.Core.Account;
 
 namespace FastTranslation.App;
@@ -39,30 +40,58 @@ internal sealed class AccountHeartbeat(AccountCoordinator account, AccountApiCli
 
     private async Task RunAsync(long generation, CancellationToken cancellationToken)
     {
-        // 首次立即上报，后续串行等待，网络慢也不会并发发送。断网或旧服务器拒绝只等下一分钟。
-        using var timer = new PeriodicTimer(Interval);
         try
         {
-            do
+            while (!cancellationToken.IsCancellationRequested && generation == account.SessionGeneration)
             {
+                string? token;
                 try
                 {
                     // 复用账号续签锁，不给一次性令牌轮换另套短超时。等待期间可能已切号。
-                    var token = await account.GetAccessTokenAsync(cancellationToken);
-                    if (generation != account.SessionGeneration || cancellationToken.IsCancellationRequested) return;
-                    if (token is not null) await client.HeartbeatAsync(token, cancellationToken);
+                    token = await account.GetAccessTokenAsync(cancellationToken);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
                 {
                     // 续签保存到本机失败不能打断桌面业务，诊断只留异常类别。
                     App.Trace($"account heartbeat: {ex.GetType().Name}");
+                    token = null;
                 }
+                if (generation != account.SessionGeneration || cancellationToken.IsCancellationRequested) return;
+
+                // v223: 周期定时器在长挂起后可能紧接着再触发一次。只从本轮发送起等待一次，
+                // 不补发错过的周期；先等请求完成再进入下一轮，既不并发，也不累加网络耗时。
+                var next = WaitForNextAsync(cancellationToken);
+                if (token is not null) await client.HeartbeatAsync(token, cancellationToken);
+                await next;
             }
-            while (await timer.WaitForNextTickAsync(cancellationToken));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // 登出、切号或应用退出，取消等待即结束，不发送会吊销其他设备的登出请求。
+        }
+    }
+
+    private static async Task WaitForNextAsync(CancellationToken cancellationToken)
+    {
+        // 长挂起后线程池延时任务实测可能晚数秒。用托盘也在运行的窗口消息循环接收
+        // 到期通知；先停表再放行，避免网络等待或恢复期间再积压一个 Tick。
+        var due = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timer = new DispatcherTimer { Interval = Interval };
+        void OnTick(object? sender, EventArgs args)
+        {
+            timer.Stop();
+            due.TrySetResult();
+        }
+        timer.Tick += OnTick;
+        timer.Start();
+        try
+        {
+            await due.Task.WaitAsync(cancellationToken);
+        }
+        finally
+        {
+            timer.Stop();
+            timer.Tick -= OnTick;
         }
     }
 }
