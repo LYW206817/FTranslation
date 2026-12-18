@@ -10,6 +10,7 @@ internal sealed class AccountHeartbeat(AccountCoordinator account, AccountApiCli
 {
     private static readonly TimeSpan Interval = TimeSpan.FromMinutes(1);
     private CancellationTokenSource? _running;
+    private Task _loop = Task.CompletedTask;
     private long _generation;
     private bool _disposed;
 
@@ -22,13 +23,20 @@ internal sealed class AccountHeartbeat(AccountCoordinator account, AccountApiCli
         _generation = generation;
         if (!account.IsSignedIn) return;
         _running = new CancellationTokenSource();
-        _ = RunAsync(generation, _running.Token);
+        _loop = RunAsync(generation, _running.Token);
     }
 
     public void Dispose()
     {
         _disposed = true;
         Stop();
+    }
+
+    /// <summary>正常退出时停掉心跳，等待已在途的续签完成并保存，之后才能关闭账号连接。</summary>
+    public Task StopForExitAsync()
+    {
+        Dispose();
+        return _loop;
     }
 
     private void Stop()
@@ -47,8 +55,7 @@ internal sealed class AccountHeartbeat(AccountCoordinator account, AccountApiCli
                 string? token;
                 try
                 {
-                    // 复用账号续签锁，不给一次性令牌轮换另套短超时。等待期间可能已切号。
-                    token = await account.GetAccessTokenAsync(cancellationToken);
+                    token = await account.GetHeartbeatAccessTokenAsync(cancellationToken);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
                 {

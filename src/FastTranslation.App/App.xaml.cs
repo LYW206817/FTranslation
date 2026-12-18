@@ -1703,6 +1703,7 @@ public partial class App : Application, IResultPresenter
 
     private void ShowMainWindow()
     {
+        if (_reallyExiting) return;
         if (Environment.GetEnvironmentVariable("FT_UITEST") is null)
         {
             if (!_startupResolved)
@@ -1976,6 +1977,7 @@ public partial class App : Application, IResultPresenter
     /// <summary>应用内每个目的地现在都是单窗口的一个页面了（设计 D13）。</summary>
     private void ShowPage(MainPageId page)
     {
+        if (_reallyExiting) return;
         if (Environment.GetEnvironmentVariable("FT_UITEST") is null)
         {
             if (!_startupResolved)
@@ -2077,7 +2079,7 @@ public partial class App : Application, IResultPresenter
 
     private void RequestSpeechSession(bool resume)
     {
-        if (!_startupResolved || _speechCoordinator is not null || _speechStarting is not null
+        if (_reallyExiting || !_startupResolved || _speechCoordinator is not null || _speechStarting is not null
             || _imageCoordinator is { IsPicking: true }) return;
         if (_account is not { IsSignedIn: true } account)
         {
@@ -2548,6 +2550,7 @@ public partial class App : Application, IResultPresenter
 
     private void ExitApp()
     {
+        if (_reallyExiting) return;
         _reallyExiting = true;
         _toolbar?.Dispose();
         _card?.Dispose();
@@ -2562,15 +2565,6 @@ public partial class App : Application, IResultPresenter
         _capture?.Dispose();
         _hotkey?.Dispose();
         if (_account is not null) _account.Changed -= OnAccountChanged;
-        _heartbeat?.Dispose();
-        _accountClient = null;
-        _accountHttp?.Dispose();
-        _accountHttp = null;
-        // 不 Dispose 文档链路：它的组合 provider 包着与划词链路共用的那个 ownProvider，
-        // Dispose 会顺着把用户 Key 的 provider 也关掉，而进程正要退出，没必要冒这个风险。
-        _documentProvider = null;
-        _gatewayHttp?.Dispose();
-        _gatewayHttp = null;
         // UpdateCoordinator 持有 DispatcherTimer 与 HttpClient；进程退出前显式收掉，
         // 否则计时器可能在窗口已关闭后再触发一次检查。
         _updates?.Dispose();
@@ -2579,6 +2573,36 @@ public partial class App : Application, IResultPresenter
         // ObjectDisposedException；后台线程随进程退出即可。
         _gatewayProbeCts.Cancel();
         _tray?.Dispose();
+        _tray = null;
+        // 续签等待只保留消息泵；窗口和托盘不再接受新操作，避免退出期间重新开启采集。
+        foreach (var window in Windows.OfType<Window>().ToArray())
+        {
+            window.IsEnabled = false;
+            if (window.IsVisible) window.Hide();
+        }
+        _ = FinishExitAsync();
+    }
+
+    private async Task FinishExitAsync()
+    {
+        // 已发的续签仍使用账号客户端原有超时；不阻塞 Dispatcher，否则无法处理应答并持久化新令牌。
+        try
+        {
+            if (_heartbeat is { } heartbeat) await heartbeat.StopForExitAsync().ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Trace($"heartbeat cleanup: {ex.GetType().Name}");
+        }
+
+        _accountClient = null;
+        _accountHttp?.Dispose();
+        _accountHttp = null;
+        // 不 Dispose 文档链路：它的组合 provider 包着与划词链路共用的那个 ownProvider，
+        // Dispose 会顺着把用户 Key 的 provider 也关掉，而进程正要退出，没必要冒这个风险。
+        _documentProvider = null;
+        _gatewayHttp?.Dispose();
+        _gatewayHttp = null;
         var auth = _authWindow;
         _authWindow = null;
         auth?.CloseProgrammatically();

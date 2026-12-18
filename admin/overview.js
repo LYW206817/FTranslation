@@ -26,7 +26,6 @@ function resetOverview() {
   overviewRequest++;
   overviewRange = '';
   setHidden($('overview-data'), true);
-  setOrderBadge(0);
 }
 
 function bindOverview() {
@@ -66,11 +65,12 @@ async function loadOverview(initial) {
   stopPresence();
   // 连续换日期或退出后，较旧的响应不能覆盖新的查询范围。
   const request = ++overviewRequest;
+  const badgeRequest = initial?.badgeRequest ?? ++orderBadgeRequest;
   const status = $('overview-status');
   $('presence-status').textContent = '';
   status.textContent = '正在更新概览…';
   try {
-    const data = initial || await api('/api/v1/admin/overview' + overviewRange);
+    const data = initial?.data ?? await api('/api/v1/admin/overview' + overviewRange);
     if (request !== overviewRequest) return;
     const { days, today, asOfUnix } = data;
     $('trend-from').max = $('trend-to').max = today;
@@ -83,7 +83,7 @@ async function loadOverview(initial) {
     renderTrend(days);
     renderReceipts(days, data.firstReceiptDay);
     renderCohort(data.cohort);
-    setOrderBadge(data.pendingReview);
+    setOrderBadge(data.pendingReview, badgeRequest);
     setHidden($('overview-data'), false);
     presenceReady = Number.isInteger(data.onlineUsers);
     renderPresence(data);
@@ -108,12 +108,17 @@ function stopPresence() {
 
 async function startPresence() {
   if (!canPollPresence() || presenceController) return;
+  // 缺少共享连接所需的能力才降为手动刷新；不让每个标签页独自请求。
+  if (!globalThis.AbortController || !globalThis.TextDecoderStream || !globalThis.BroadcastChannel
+      || !globalThis.crypto?.subtle || !navigator.locks?.request) {
+    acceptPresence({ manual: true });
+    return;
+  }
   const controller = new AbortController();
   presenceController = controller;
   const { signal } = controller;
   try {
     // 同组窗口共享这一条人数连接；订阅名仅由已获授权的页面计算，不传输或存储令牌。
-    if (!globalThis.TextDecoderStream || !navigator.locks) throw new Error('Presence streaming is unavailable.');
     const key = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(presenceLock + ':' + state.token));
     if (signal.aborted) return;
     const name = Array.from(new Uint8Array(key), (byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -128,8 +133,7 @@ async function startPresence() {
   } catch {
     if (signal.aborted) return;
     // 缺协调能力时宁可保留手动刷新，也不让每个窗口重新打满接口。
-    stopPresence();
-    $('presence-status').textContent = '人数不自动刷新 · 请使用刷新按钮';
+    acceptPresence({ manual: true });
   }
 }
 
@@ -158,8 +162,11 @@ async function followPresence(channel, signal) {
 }
 
 async function readPresenceStream(channel, signal) {
+  if (signal.aborted) return;
   const controller = new AbortController();
-  const combined = AbortSignal.any([signal, controller.signal]);
+  // 较旧浏览器仍能共享事件流。页面离开和空闲超时都取消本次请求，不依赖较新的 AbortSignal.any。
+  const abort = () => controller.abort();
+  signal.addEventListener('abort', abort, { once: true });
   let reader;
   let timer;
   const resetTimeout = () => {
@@ -171,7 +178,7 @@ async function readPresenceStream(channel, signal) {
     // 用 fetch 保留已有授权请求头，不把令牌放进 EventSource 的 URL。
     const response = await api('/api/v1/admin/presence/stream', {
       headers: { Accept: 'text/event-stream' },
-      signal: combined,
+      signal: controller.signal,
       stream: true,
       cache: 'no-store',
       onForbidden: () => channel.postMessage({ forbidden: true }),
@@ -181,9 +188,9 @@ async function readPresenceStream(channel, signal) {
     }
     reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let pending = '';
-    while (!combined.aborted) {
+    while (!controller.signal.aborted) {
       const { value, done } = await reader.read();
-      if (done || combined.aborted) return;
+      if (done || controller.signal.aborted) return;
       const frames = (pending + value).split(/\r?\n\r?\n/);
       pending = frames.pop();
       if (pending.length > presenceMaxFrameChars) throw new Error('Presence frame too large.');
@@ -201,6 +208,7 @@ async function readPresenceStream(channel, signal) {
       }
     }
   } finally {
+    signal.removeEventListener('abort', abort);
     clearTimeout(timer);
     controller.abort();
     reader?.releaseLock();

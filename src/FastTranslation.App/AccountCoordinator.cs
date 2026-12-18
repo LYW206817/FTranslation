@@ -55,7 +55,14 @@ public sealed class AccountCoordinator
     /// 提供给不属于本类的调用（翻译网关）的 access token。令牌距过期不足一分钟时先行轮换：
     /// 否则一个死在 401 上的网关请求，会让每次翻译白搭一整个往返。
     /// </summary>
-    public async Task<string?> GetAccessTokenAsync(CancellationToken cancellationToken)
+    public Task<string?> GetAccessTokenAsync(CancellationToken cancellationToken) =>
+        GetAccessTokenAsync(finishRefresh: false, cancellationToken);
+
+    /// <summary>退出可取消等待续签锁，但已发出的心跳续签必须等到结果落盘。</summary>
+    internal Task<string?> GetHeartbeatAccessTokenAsync(CancellationToken cancellationToken) =>
+        GetAccessTokenAsync(finishRefresh: true, cancellationToken);
+
+    private async Task<string?> GetAccessTokenAsync(bool finishRefresh, CancellationToken cancellationToken)
     {
         if (_session is not { } session) return null;
         var cutOff = DateTimeOffset.UtcNow.AddMinutes(1);
@@ -67,7 +74,9 @@ public sealed class AccountCoordinator
             var current = _session;
             if (current is null) return null;
             if (current.ExpiresAt > cutOff) return current.AccessToken;
-            await RefreshAsync(current, cancellationToken).ConfigureAwait(true);
+            cancellationToken.ThrowIfCancellationRequested();
+            // 服务端可能已作废旧 refresh token；后台心跳只取消排队，不取消已发出的轮换。
+            await RefreshAsync(current, finishRefresh ? CancellationToken.None : cancellationToken).ConfigureAwait(true);
             return _session?.AccessToken;
         }
         finally
@@ -118,6 +127,7 @@ public sealed class AccountCoordinator
     private async Task<AccountError?> RefreshAsync(AccountSession current, CancellationToken cancellationToken)
     {
         var generation = SessionGeneration;
+        var savedRefreshToken = _session?.RefreshToken;
         var result = await _client.RefreshAsync(current.RefreshToken, cancellationToken).ConfigureAwait(true);
         // v210: 等网络期间可能已经登出或切号（SetSession 换身份时代次 +1）。
         // 旧结果不能复活旧会话，也不能把新账号清掉。
@@ -125,6 +135,8 @@ public sealed class AccountCoordinator
         {
             return result.Succeeded ? null : result.Error;
         }
+        // 同一个账号改密或重新登录也会换凭证；不要让旧回包覆盖新令牌或清空会话。
+        if (!string.Equals(_session?.RefreshToken, savedRefreshToken, StringComparison.Ordinal)) return null;
         if (result.Succeeded)
         {
             Apply(result.Value!);

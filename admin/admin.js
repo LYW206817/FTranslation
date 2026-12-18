@@ -12,6 +12,11 @@ const state = {
   codes: { status: 'open', offset: 0, limit: 20, total: 0 },
 };
 
+let authRequest = 0;
+let ordersRequest = 0;
+let orderBadgeRequest = 0;
+let orderBadgeApplied = 0;
+
 const $ = (id) => document.getElementById(id);
 
 function setHidden(element, hidden) {
@@ -28,11 +33,14 @@ function toast(message, isError = false) {
 }
 
 function showLogin(message = '') {
+  authRequest++;
   closeSelectMenu();
   closeDialog(null);
   state.token = '';
   state.view = 'overview';
   resetOverview();
+  ordersRequest++;
+  setOrderBadge(0, ++orderBadgeRequest);
   accountRequest++;
   $('accounts').replaceChildren();
   sessionStorage.removeItem(TOKEN_KEY);
@@ -56,6 +64,7 @@ function refresh(task) {
 }
 
 async function api(path, { onForbidden, stream, ...options } = {}) {
+  const requestAuth = authRequest;
   const headers = new Headers(options.headers || {});
   headers.set('X-Admin-Token', state.token);
   if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
@@ -64,8 +73,10 @@ async function api(path, { onForbidden, stream, ...options } = {}) {
   if (response.status === 403) {
     // 轮询窗口先通知同组窗口，再关闭自己的订阅；其他接口不进入该通道。
     if (options.signal?.aborted) throw options.signal.reason;
-    onForbidden?.();
-    showLogin('令牌无效或后台未开启');
+    if (requestAuth === authRequest) {
+      onForbidden?.();
+      showLogin('令牌无效或后台未开启');
+    }
     throw new Error('admin_forbidden');
   }
   // 事件流逐帧读取，不能等到连接关闭才解码整个响应。
@@ -715,32 +726,29 @@ function selectOrderStatus(status) {
 
 async function loadOrders() {
   closeSelectMenu();
-  const params = new URLSearchParams({
-    status: state.orders.status,
-    limit: String(state.orders.limit),
-    offset: String(state.orders.offset),
-  });
+  const { status, limit, offset } = state.orders;
+  const request = ++ordersRequest;
+  const badgeRequest = status === 'pending_review' ? ++orderBadgeRequest : null;
+  const params = new URLSearchParams({ status, limit: String(limit), offset: String(offset) });
   const data = await api(`/api/v1/admin/orders?${params.toString()}`);
+  if (badgeRequest !== null) setOrderBadge(data.total, badgeRequest);
+  if (request !== ordersRequest) return;
 
   if (data.items.length === 0) {
     $('orders').replaceChildren(emptyState(
       '暂无订单',
-      state.orders.status === 'pending_review'
+      status === 'pending_review'
         ? '新的付款提交后会出现在这里。'
         : '换一个状态看看，或等待新的订单。'));
   } else {
     $('orders').replaceChildren(renderOrdersTable(data.items));
   }
 
-  const page = Math.floor(state.orders.offset / state.orders.limit) + 1;
-  const pages = Math.max(1, Math.ceil(data.total / state.orders.limit));
+  const page = Math.floor(offset / limit) + 1;
+  const pages = Math.max(1, Math.ceil(data.total / limit));
   $('orders-page').textContent = `第 ${page} / ${pages} 页 · 共 ${formatNumber(data.total)} 笔`;
-  $('orders-prev').disabled = state.orders.offset === 0;
-  $('orders-next').disabled = state.orders.offset + state.orders.limit >= data.total;
-
-  if (state.orders.status === 'pending_review') {
-    setOrderBadge(data.total);
-  }
+  $('orders-prev').disabled = offset === 0;
+  $('orders-next').disabled = offset + limit >= data.total;
 }
 
 function renderOrdersTable(items) {
@@ -841,7 +849,10 @@ function renderOrdersTable(items) {
   return table;
 }
 
-function setOrderBadge(total) {
+function setOrderBadge(total, request) {
+  // 概览、订单表和独立计数共用一个版本。旧请求晚到也不能覆盖已显示的较新快照。
+  if (!Number.isInteger(total) || request <= orderBadgeApplied) return;
+  orderBadgeApplied = request;
   const badge = $('orders-badge');
   if (!badge) return;
   badge.textContent = total > 99 ? '99+' : String(total);
@@ -849,8 +860,9 @@ function setOrderBadge(total) {
 }
 
 async function loadOrdersBadge() {
+  const request = ++orderBadgeRequest;
   const data = await api('/api/v1/admin/orders?status=pending_review&limit=1');
-  setOrderBadge(data.total);
+  setOrderBadge(data.total, request);
 }
 
 function orderStatusText(status) {
@@ -884,11 +896,15 @@ async function confirmOrder(item) {
   });
   if (!receipt) return;
 
+  const requestAuth = authRequest;
+
   try {
     await api(`/api/v1/admin/orders/${item.id}/confirm?receipt=${receipt}`, { method: 'POST' });
+    if (requestAuth !== authRequest) return;
     toast(receipt === 'paid' ? '已确认到账并开通' : '测试订单已开通，不计入实收');
     await loadView('orders');
   } catch (error) {
+    if (requestAuth !== authRequest) return;
     // 账号在待审核期间被手工改过套餐时，直接确认旧订单会把用户降档。
     const message = error.message === 'order_plan_mismatch'
       ? '账号当前套餐与订单档位不一致：先改回订单档位，或取消订单改走补差价流程'
@@ -916,14 +932,18 @@ async function cancelOrder(item) {
   });
   if (reason === null) return;
 
+  const requestAuth = authRequest;
+
   try {
     await api(`/api/v1/admin/orders/${item.id}/cancel`, {
       method: 'POST',
       body: JSON.stringify({ reason: reason || 'admin_cancelled' }),
     });
+    if (requestAuth !== authRequest) return;
     toast('订单已取消');
     await loadView('orders');
   } catch (error) {
+    if (requestAuth !== authRequest) return;
     toast(error.message, true);
   }
 }
@@ -1103,16 +1123,20 @@ async function login(event) {
   const token = $('token-input').value.trim();
   if (!token) return;
   state.token = token;
-  let initial;
+  // 登录代次只随认证动作改变，后台旧请求不能用角标刷新的序号作废一次合法登录。
+  const requestAuth = ++authRequest;
+  const badgeRequest = ++orderBadgeRequest;
+  let data;
   try {
-    initial = await api('/api/v1/admin/overview');
+    data = await api('/api/v1/admin/overview');
   } catch (error) {
-    if (error.message !== 'admin_forbidden') showLogin(`连接失败：${error.message}`);
+    if (requestAuth === authRequest && error.message !== 'admin_forbidden') showLogin(`连接失败：${error.message}`);
     return;
   }
+  if (requestAuth !== authRequest) return;
   sessionStorage.setItem(TOKEN_KEY, token);
   showApp();
-  await showView(state.view, initial);
+  await showView(state.view, { data, badgeRequest });
 }
 
 function bind() {
