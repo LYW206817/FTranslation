@@ -3,7 +3,11 @@
 // 日期取自服务端，不把浏览器本地时区的午夜当成北京日界。
 let overviewRange = '';
 let overviewRequest = 0;
-const presenceIntervalMs = 30000;
+// v224：心跳确认后原来还要等近半分钟。轮询与手动操作共用管理限额，间隔 4 秒给其他操作留出余量。
+const presenceIntervalMs = 4000;
+const presenceMaxRetryMs = 30000;
+let presenceDelayMs = presenceIntervalMs;
+let presenceDueAt = 0;
 let presenceReady = false;
 let presenceTimer;
 let presenceController;
@@ -25,7 +29,7 @@ function resetOverview() {
 function bindOverview() {
   document.addEventListener('visibilitychange', () => {
     stopPresence();
-    if (canPollPresence()) pollPresence();
+    schedulePresence();
   });
   $('trend-range').addEventListener('submit', (event) => {
     event.preventDefault();
@@ -58,6 +62,7 @@ async function loadOverview(initial) {
   // 连续换日期或退出后，较旧的响应不能覆盖新的查询范围。
   const request = ++overviewRequest;
   const status = $('overview-status');
+  $('presence-status').textContent = '';
   status.textContent = '正在更新概览…';
   try {
     const data = initial || await api('/api/v1/admin/overview' + overviewRange);
@@ -75,9 +80,9 @@ async function loadOverview(initial) {
     renderCohort(data.cohort);
     setOrderBadge(data.pendingReview);
     setHidden($('overview-data'), false);
-    renderPresence(data);
     presenceReady = Number.isInteger(data.onlineUsers);
-    if (canPollPresence()) presenceTimer = setTimeout(pollPresence, presenceIntervalMs);
+    presenceDelayMs = presenceIntervalMs;
+    updatePresence(data);
   } catch (error) {
     if (request !== overviewRequest) return;
     setHidden($('overview-data'), true);
@@ -94,7 +99,12 @@ function canPollPresence() {
 function stopPresence() {
   clearTimeout(presenceTimer);
   presenceController?.abort();
-  $('presence-status').textContent = '';
+}
+
+function schedulePresence() {
+  // 快速切换标签不应绕过刷新间隔或失败退避；长时间隐藏后只补一次。
+  if (!canPollPresence()) return;
+  presenceTimer = setTimeout(pollPresence, Math.max(0, presenceDueAt - performance.now()));
 }
 
 // v222：轮询只查两项短窗人数，不能每次都重新扫描注册队列和 30 天用量。
@@ -102,28 +112,43 @@ async function pollPresence() {
   if (!canPollPresence()) return;
   const controller = new AbortController();
   presenceController = controller;
+  // 即使切走时取消了请求，服务端也可能已经计入限额。
+  presenceDueAt = performance.now() + presenceIntervalMs;
+  let data;
   try {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]);
-    const data = await api('/api/v1/admin/presence', { signal, cache: 'no-store' });
-    if (!controller.signal.aborted) renderPresence(data);
+    data = await api('/api/v1/admin/presence', { signal, cache: 'no-store' });
   } catch {
-    // 失败不是无人在线；不保留陈旧人数，也不反复弹窗干扰订单操作。
-    if (!controller.signal.aborted) renderPresence(null);
-  } finally {
-    if (!controller.signal.aborted && canPollPresence()) {
-      presenceTimer = setTimeout(pollPresence, presenceIntervalMs);
-    }
+    // 限流、断网和超时不代表无人在线；统一显示缺数并退避，不反复弹窗。
+    data = null;
   }
+  if (!controller.signal.aborted) updatePresence(data);
 }
 
-function renderPresence(data) {
-  for (const key of ['onlineUsers', 'active5m']) {
-    $(key).textContent = Number.isInteger(data?.[key]) ? formatNumber(data[key]) : '暂不可用';
+function updatePresence(data) {
+  const keys = ['onlineUsers', 'active5m'];
+  for (const key of keys) {
+    const node = $(key);
+    const value = Number.isInteger(data?.[key]) ? formatNumber(data[key]) : '暂不可用';
+    if (node.textContent !== value) node.textContent = value;
   }
-  const time = data?.asOfUnix && new Date(data.asOfUnix * 1000)
-    .toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
-  $('presence-status').textContent = time && Number.isInteger(data.onlineUsers)
-    ? `在线与 5 分钟活跃 · ${time} 更新 · 每 30 秒刷新` : '在线数据暂不可用';
+  const status = $('presence-status');
+  if (!presenceReady) {
+    status.textContent = '在线数据暂不可用';
+    return;
+  }
+  if (data?.asOfUnix && keys.every((key) => Number.isInteger(data[key]))) {
+    const time = new Date(data.asOfUnix * 1000)
+      .toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
+    presenceDelayMs = presenceIntervalMs;
+    status.textContent = `在线与 5 分钟活跃 · ${time} 更新 · 每 ${presenceIntervalMs / 1000} 秒刷新`;
+  } else {
+    presenceDelayMs = Math.min(presenceDelayMs * 2, presenceMaxRetryMs);
+    status.textContent = `人数刷新失败 · ${presenceDelayMs / 1000} 秒后重试`;
+  }
+  // 从响应完成再计时，慢请求也不会与下一轮重叠。
+  presenceDueAt = performance.now() + presenceDelayMs;
+  schedulePresence();
 }
 
 function renderSnapshot(data) {
