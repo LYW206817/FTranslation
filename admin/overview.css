@@ -1,15 +1,39 @@
 /* 主面板的日期只改变增长趋势和收款；快照、固定注册队列与 UTC 用量各有自己的时间说明。 */
 .view[data-view="overview"] {
   --teal: #087f79;
-  --purple: #7650cc;
-  --sky: #447ee9;
-  --soft-shadow: 0 2px 5px rgba(22, 46, 85, .035);
+  --purple: var(--prism-violet);
+  --chart-blue: #5a82ea;
   font-variant-numeric: tabular-nums;
 }
-.view[data-view="overview"] .panel { box-shadow: var(--soft-shadow); padding: 20px 22px; }
+.view[data-view="overview"] .panel { padding: 20px 22px; }
 #overview-data { display: grid; gap: 16px; }
+.overview-meta { gap: 6px 16px; }
 #overview-status { line-height: 1.7; }
-.snapshot { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+#presence-status:not(:empty) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border: 1px solid #e0ddf3;
+  border-radius: 100px;
+  background: rgb(255 255 255 / 68%);
+  color: #4f3b83;
+}
+#presence-status:not(:empty)::before {
+  content: "";
+  flex: 0 0 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--prism-violet);
+}
+.snapshot {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  background:
+    radial-gradient(ellipse at 0 0, #edf3ff, transparent 63%),
+    radial-gradient(ellipse at 100% 0, #f5efff, transparent 56%),
+    var(--panel);
+}
 .stat {
   position: relative;
   padding: 0 20px;
@@ -17,13 +41,15 @@
   border: 0;
   border-radius: 0;
   font-weight: 500;
+  background: transparent;
 }
+.stat > span { display: block; padding-right: 34px; }
 .stat:first-child { padding-left: 0; }
 .stat + .stat { border-left: 1px solid var(--line); }
 .stat strong, #tier-summary strong, #cohort strong {
   display: block;
-  font-size: 30px;
-  font-weight: 650;
+  font-size: 32px;
+  font-weight: 720;
   line-height: 1.3;
   margin: 5px 0;
   letter-spacing: -.6px;
@@ -45,9 +71,9 @@
 }
 .stat:first-child svg { color: var(--teal); background: #def7f3; }
 .stat:first-child strong { color: var(--teal); }
-.stat:nth-child(4) svg { color: var(--purple); background: #f2edff; }
+.stat:nth-child(2) svg, .stat:nth-child(4) svg { color: var(--purple); background: #f2edff; }
 .stat:last-child svg { color: var(--warn); background: var(--warn-soft); right: 0; }
-.stat:last-child small, .link { color: var(--accent); }
+.stat:last-child small, .link { color: var(--accent-ink); }
 button.stat:hover small, .link:hover { text-decoration: underline; }
 .insights { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(320px, 1fr); gap: 16px; }
 .link { padding: 3px; font-size: 13px; border: 0; }
@@ -58,16 +84,16 @@ button.stat:hover small, .link:hover { text-decoration: underline; }
 #trend-total { margin-left: auto; }
 .new-mark::before, .active-mark::before, #tier-list button > span:first-child::before {
   content: ""; display: inline-block; vertical-align: 1px; width: 9px; height: 9px;
-  border-radius: 2px; margin-right: 7px; background: var(--sky);
+  border-radius: 2px; margin-right: 7px; background: var(--chart-blue);
 }
-.active-mark::before { background: var(--teal); border-radius: 50%; }
+.active-mark::before { background: var(--purple); border-radius: 50%; }
 #trend-chart { overflow-x: auto; min-height: 206px; display: flex; align-items: center; }
 #trend-chart .muted { margin: auto; }
 #trend-chart svg { display: block; flex: 1 0 520px; width: 100%; max-height: 246px; }
 #trend-chart line { stroke: var(--line); stroke-dasharray: 4 4; }
-#trend-chart rect { fill: var(--sky); }
-#trend-chart polyline { stroke: var(--teal); fill: none; stroke-width: 2.6; stroke-linejoin: round; }
-#trend-chart circle { stroke: var(--teal); fill: var(--panel); stroke-width: 2; }
+#trend-chart rect { fill: var(--chart-blue); }
+#trend-chart polyline { stroke: var(--purple); fill: none; stroke-width: 2.6; stroke-linejoin: round; }
+#trend-chart circle { stroke: var(--purple); fill: var(--panel); stroke-width: 2; }
 #trend-chart text { fill: var(--muted); font-size: 12px; }
 #trend-chart .targets rect { fill: transparent; }
 #trend-chart .targets rect:hover { fill: var(--accent); opacity: .06; }
@@ -117,13 +143,14 @@ button.stat:hover small, .link:hover { text-decoration: underline; }
   .insights { grid-template-columns: minmax(0, 1fr); }
   #tier-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; }
   .stat svg { display: none; }
+  .stat > span { padding-right: 0; }
 }
 @media (max-width: 1000px) {
   .stat { padding: 0 9px; }
   .stat strong { overflow-wrap: anywhere; }
 }
 @media (max-width: 760px) {
-  .snapshot { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 0; }
+  .snapshot { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px 0; }
   .stat:nth-child(3) { padding-left: 0; border: 0; }
   .stat:last-child {
     grid-column: 1 / -1;

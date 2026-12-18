@@ -5,36 +5,40 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <link rel="icon" href="data:,">
-  <title>FastTranslation 运营控制台</title>
+  <meta name="theme-color" content="#F8F7FF">
+  <link rel="icon" href="./assets/brand-icon.png">
+  <title>Fast Translation 运营控制台</title>
   <link rel="stylesheet" href="./admin.css">
   <link rel="stylesheet" href="./overview.css">
 </head>
 <body>
   <div id="login" class="login hidden">
-    <form id="login-form" class="login-card" autocomplete="off">
-      <div class="login-brand">
-        <span class="logo">FT</span>
-        <div>
-          <div class="brand">FastTranslation</div>
-          <div class="muted">运营控制台</div>
+    <div class="login-layout">
+      <div class="login-intro">
+        <div class="login-brand">
+          <img class="logo" src="./assets/brand-icon.png" width="44" height="44" alt="">
+          <div class="brand">Fast Translation</div>
         </div>
+        <p class="login-display">运营，<br><span>一目了然。</span></p>
+        <p class="login-copy">账号、订单与网关状态，在同一个控制台查看。</p>
       </div>
-      <h1>登录后台</h1>
-      <p class="muted">粘贴管理令牌进入。令牌只保存在本标签页的 sessionStorage，关闭标签即清除。</p>
-      <label for="token-input">X-Admin-Token</label>
-      <input id="token-input" type="password" autocomplete="off" spellcheck="false" required>
-      <button type="submit" class="primary">进入控制台</button>
-      <p id="login-error" class="error" role="alert"></p>
-    </form>
+      <form id="login-form" class="login-card" autocomplete="off">
+        <h1>登录控制台</h1>
+        <p class="login-help" id="login-help">管理令牌只保存在当前标签页，关闭后清除。</p>
+        <label for="token-input">管理令牌</label>
+        <input id="token-input" type="password" autocomplete="off" spellcheck="false" aria-describedby="login-help" required>
+        <button type="submit" class="primary">进入控制台</button>
+        <p id="login-error" class="error" role="alert"></p>
+      </form>
+    </div>
   </div>
 
   <div id="app" class="app hidden">
     <aside class="sidebar">
       <div class="sidebar-brand">
-        <span class="logo">FT</span>
+        <img class="logo" src="./assets/brand-icon.png" width="38" height="38" alt="">
         <div class="sidebar-brand-text">
-          <strong>FastTranslation</strong>
+          <strong>Fast Translation</strong>
           <span>运营控制台</span>
         </div>
       </div>
@@ -75,7 +79,10 @@
         <p id="view-subtitle"></p>
       </div>
       <div class="topbar-actions">
-        <button id="refresh" type="button" class="ghost">刷新</button>
+        <button id="refresh" type="button" class="refresh-button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5m10.6 0A7.6 7.6 0 0 0 6.4 6.4m-2 5.6a7.6 7.6 0 0 0 13.2 5.6"/></svg>
+          <span>刷新</span>
+        </button>
         <button id="logout" type="button" class="ghost">退出</button>
       </div>
     </header>
@@ -104,7 +111,7 @@
       </section>
 
       <section class="view" data-view="overview">
-        <div class="view-toolbar muted">
+        <div class="view-toolbar overview-meta muted">
           <span id="overview-status" role="status"></span>
           <span id="presence-status"></span>
         </div>
