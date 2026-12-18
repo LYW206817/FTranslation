@@ -3,14 +3,14 @@
 // 日期取自服务端，不把浏览器本地时区的午夜当成北京日界。
 let overviewRange = '';
 let overviewRequest = 0;
-// v224：心跳确认后原来还要等近半分钟。轮询与手动操作共用管理限额，间隔 4 秒给其他操作留出余量。
+// v224：心跳确认后原来还要等近半分钟。用 4 秒间隔兼顾可见延迟和服务端查询成本。
 const presenceIntervalMs = 4000;
 const presenceMaxRetryMs = 30000;
-let presenceDelayMs = presenceIntervalMs;
-let presenceDueAt = 0;
+const presenceLock = 'ft-admin-presence-v1';
 let presenceReady = false;
-let presenceTimer;
 let presenceController;
+let presenceDelayMs = presenceIntervalMs;
+let presenceRetryAt = 0;
 const receiptReasons = {
   before_coverage: '早于完整记录起点',
   unclassified: '存在未分类确认单',
@@ -20,6 +20,8 @@ const receiptReasons = {
 function resetOverview() {
   presenceReady = false;
   stopPresence();
+  presenceDelayMs = presenceIntervalMs;
+  presenceRetryAt = 0;
   overviewRequest++;
   overviewRange = '';
   setHidden($('overview-data'), true);
@@ -28,9 +30,11 @@ function resetOverview() {
 
 function bindOverview() {
   document.addEventListener('visibilitychange', () => {
-    stopPresence();
-    schedulePresence();
+    if (document.hidden) stopPresence();
+    else startPresence();
   });
+  window.addEventListener('pagehide', stopPresence);
+  window.addEventListener('pageshow', startPresence);
   $('trend-range').addEventListener('submit', (event) => {
     event.preventDefault();
     const from = $('trend-from').value;
@@ -81,8 +85,8 @@ async function loadOverview(initial) {
     setOrderBadge(data.pendingReview);
     setHidden($('overview-data'), false);
     presenceReady = Number.isInteger(data.onlineUsers);
-    presenceDelayMs = presenceIntervalMs;
-    updatePresence(data);
+    renderPresence(data);
+    startPresence();
   } catch (error) {
     if (request !== overviewRequest) return;
     setHidden($('overview-data'), true);
@@ -97,35 +101,84 @@ function canPollPresence() {
 }
 
 function stopPresence() {
-  clearTimeout(presenceTimer);
   presenceController?.abort();
+  presenceController = undefined;
 }
 
-function schedulePresence() {
-  // 快速切换标签不应绕过刷新间隔或失败退避；长时间隐藏后只补一次。
-  if (!canPollPresence()) return;
-  presenceTimer = setTimeout(pollPresence, Math.max(0, presenceDueAt - performance.now()));
-}
-
-// v222：轮询只查两项短窗人数，不能每次都重新扫描注册队列和 30 天用量。
-async function pollPresence() {
-  if (!canPollPresence()) return;
+async function startPresence() {
+  if (!canPollPresence() || presenceController) return;
   const controller = new AbortController();
   presenceController = controller;
-  // 即使切走时取消了请求，服务端也可能已经计入限额。
-  presenceDueAt = performance.now() + presenceIntervalMs;
-  let data;
+  const { signal } = controller;
   try {
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]);
-    data = await api('/api/v1/admin/presence', { signal, cache: 'no-store' });
+    // v225：锁只用于人数轮询。只有已获服务端授权的同令牌概览知道订阅名；不传输或存储令牌。
+    const key = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(presenceLock + ':' + state.token));
+    if (signal.aborted) return;
+    const name = Array.from(new Uint8Array(key), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    const channel = new BroadcastChannel(presenceLock + ':' + name);
+    signal.addEventListener('abort', () => channel.close(), { once: true });
+    channel.onmessage = ({ data }) => {
+      if (signal.aborted || !canPollPresence()) return;
+      if (data.forbidden === true) showLogin('令牌无效或后台未开启');
+      else acceptPresence(data);
+    };
+    await navigator.locks.request(presenceLock, { signal }, () => pollPresence(channel, signal));
   } catch {
-    // 限流、断网和超时不代表无人在线；统一显示缺数并退避，不反复弹窗。
-    data = null;
+    if (signal.aborted) return;
+    // 缺协调能力时宁可保留手动刷新，也不让每个窗口重新打满接口。
+    stopPresence();
+    $('presence-status').textContent = '人数不自动刷新 · 请使用刷新按钮';
   }
-  if (!controller.signal.aborted) updatePresence(data);
 }
 
-function updatePresence(data) {
+async function pollPresence(channel, signal) {
+  while (!signal.aborted && canPollPresence()) {
+    // 交接也至少等 4 秒，上一窗口即使取消，服务器仍可能已记一次限额。
+    await waitForPresence(Math.max(presenceIntervalMs, presenceRetryAt - performance.now()), signal);
+    if (signal.aborted || !canPollPresence()) return;
+    let data = null;
+    try {
+      data = await api('/api/v1/admin/presence', {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+        cache: 'no-store',
+        onForbidden: () => channel.postMessage({ forbidden: true }),
+      });
+    } catch {
+      // 限流或断网不是无人在线；让所有窗口显示缺数并共享退避。
+    }
+    if (signal.aborted) return;
+    const onlineUsers = Number.isInteger(data?.onlineUsers) ? data.onlineUsers : null;
+    const active5m = Number.isInteger(data?.active5m) ? data.active5m : null;
+    const asOfUnix = Number.isInteger(data?.asOfUnix) ? data.asOfUnix : null;
+    const retryMs = (onlineUsers === null || active5m === null || !asOfUnix)
+      ? Math.min(presenceDelayMs * 2, presenceMaxRetryMs) : 0;
+    const snapshot = { onlineUsers, active5m, asOfUnix, retryMs };
+    acceptPresence(snapshot);
+    channel.postMessage(snapshot);
+  }
+}
+
+function waitForPresence(ms, signal) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', cancel);
+      resolve();
+    }, ms);
+    function cancel() {
+      clearTimeout(timer);
+      resolve();
+    }
+    signal.addEventListener('abort', cancel, { once: true });
+  });
+}
+
+function acceptPresence(data) {
+  presenceDelayMs = data.retryMs || presenceIntervalMs;
+  presenceRetryAt = performance.now() + presenceDelayMs;
+  renderPresence(data);
+}
+
+function renderPresence(data) {
   const keys = ['onlineUsers', 'active5m'];
   for (const key of keys) {
     const node = $(key);
@@ -133,22 +186,15 @@ function updatePresence(data) {
     if (node.textContent !== value) node.textContent = value;
   }
   const status = $('presence-status');
-  if (!presenceReady) {
-    status.textContent = '在线数据暂不可用';
-    return;
-  }
-  if (data?.asOfUnix && keys.every((key) => Number.isInteger(data[key]))) {
+  if (data.retryMs) {
+    status.textContent = `人数刷新失败 · ${data.retryMs / 1000} 秒后重试`;
+  } else if (data.asOfUnix && keys.every((key) => Number.isInteger(data[key]))) {
     const time = new Date(data.asOfUnix * 1000)
       .toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
-    presenceDelayMs = presenceIntervalMs;
     status.textContent = `在线与 5 分钟活跃 · ${time} 更新 · 每 ${presenceIntervalMs / 1000} 秒刷新`;
   } else {
-    presenceDelayMs = Math.min(presenceDelayMs * 2, presenceMaxRetryMs);
-    status.textContent = `人数刷新失败 · ${presenceDelayMs / 1000} 秒后重试`;
+    status.textContent = '在线数据暂不可用';
   }
-  // 从响应完成再计时，慢请求也不会与下一轮重叠。
-  presenceDueAt = performance.now() + presenceDelayMs;
-  schedulePresence();
 }
 
 function renderSnapshot(data) {

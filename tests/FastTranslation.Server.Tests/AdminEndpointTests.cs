@@ -333,6 +333,25 @@ public class AdminEndpointTests : IClassFixture<ServerFactory>
             (await AdminAsync(client, HttpMethod.Get, "/api/v1/admin/metrics")).StatusCode);
     }
 
+    [Theory]
+    [InlineData("/api/v1/admin/accounts")]
+    [InlineData("/api/v1/admin/orders?status=pending_review")]
+    public async Task Presence_has_a_bounded_limit_independent_of_admin_actions(string path)
+    {
+        using var factory = new AdminRateLimitFactory();
+        using var client = factory.CreateClient();
+
+        using var snapshot = await AdminAsync(client, HttpMethod.Get, "/api/v1/admin/presence");
+        using var excessPoll = await AdminAsync(client, HttpMethod.Get, "/api/v1/admin/presence");
+        using var action = await AdminAsync(client, HttpMethod.Get, path);
+        using var excessAction = await AdminAsync(client, HttpMethod.Get, "/api/v1/admin/overview");
+
+        Assert.Equal(HttpStatusCode.OK, snapshot.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, excessPoll.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, action.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, excessAction.StatusCode);
+    }
+
     private sealed class AdminRateLimitFactory : ServerFactory
     {
         protected override int AdminRequestsPerMinute => 1;

@@ -265,7 +265,9 @@ public static class AdminEndpoints
             .RequireRateLimiting(RateLimiting.AdminPolicy);
         group.MapGet("/metrics", Metrics).AddEndpointFilter(RequireAdminToken);
         group.MapGet("/overview", AdminOverview.Get).AddEndpointFilter(RequireAdminToken);
-        group.MapGet("/presence", AdminOverview.Presence).AddEndpointFilter(RequireAdminToken);
+        group.MapGet("/presence", AdminOverview.Presence)
+            .RequireRateLimiting(RateLimiting.AdminPresencePolicy)
+            .AddEndpointFilter(RequireAdminToken);
         group.MapGet("/usage", Usage).AddEndpointFilter(RequireAdminToken);
         group.MapGet("/gateway/reconciliation", PendingGatewayCharges).AddEndpointFilter(RequireAdminToken);
         group.MapPost("/gateway/reconciliation/{id:guid}/resolve", ResolveGatewayCharge).AddEndpointFilter(RequireAdminToken);

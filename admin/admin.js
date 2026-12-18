@@ -55,13 +55,16 @@ function refresh(task) {
   });
 }
 
-async function api(path, options = {}) {
+async function api(path, { onForbidden, ...options } = {}) {
   const headers = new Headers(options.headers || {});
   headers.set('X-Admin-Token', state.token);
   if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   const response = await fetch(path, { ...options, headers });
   // 403 是管理面统一关闭或令牌错误；回到登录页，避免每个调用点各写一遍。
   if (response.status === 403) {
+    // 轮询窗口先通知同组窗口，再关闭自己的订阅；其他接口不进入该通道。
+    if (options.signal?.aborted) throw options.signal.reason;
+    onForbidden?.();
     showLogin('令牌无效或后台未开启');
     throw new Error('admin_forbidden');
   }

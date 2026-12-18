@@ -11,6 +11,7 @@ public static class RateLimiting
 {
     public const string AuthPolicy = "auth";
     public const string AdminPolicy = "admin";
+    public const string AdminPresencePolicy = "admin-presence";
 
     public static IServiceCollection AddRateLimitingPolicies(this IServiceCollection services)
     {
@@ -24,12 +25,16 @@ public static class RateLimiting
                 return IpPartition(context, configured > 0 ? configured : 20);
             });
 
-            options.AddPolicy(AdminPolicy, context =>
-            {
-                var configured = context.RequestServices.GetRequiredService<ServerOptions>().AdminRequestsPerMinute;
-                return IpPartition(context, configured > 0 ? configured : 20);
-            });
+            options.AddPolicy(AdminPolicy, AdminPartition);
+            // v225：自动人数轮询仍按 IP 限流，但不能用掉查询账号和处理订单的额度。
+            options.AddPolicy(AdminPresencePolicy, AdminPartition);
         });
+    }
+
+    private static RateLimitPartition<string> AdminPartition(HttpContext context)
+    {
+        var configured = context.RequestServices.GetRequiredService<ServerOptions>().AdminRequestsPerMinute;
+        return IpPartition(context, configured > 0 ? configured : 20);
     }
 
     private static RateLimitPartition<string> IpPartition(HttpContext context, int permitLimit)

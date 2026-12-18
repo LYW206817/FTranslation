@@ -18,7 +18,7 @@
 ## 2. 认证与暴露面
 
 - 所有 `/api/v1/admin/*` 端点要求请求头 `X-Admin-Token`。服务端用常量时间比较；`Server:AdminToken` 为空时管理面整体关闭（返回 403 `admin_forbidden`）。
-- 管理端点按客户端 IP 限流，超限返回 429；限额可配置，默认值见服务端配置。
+- 管理端点按客户端 IP 限流，超限返回 429；限额可配置，默认值见服务端配置。短窗人数轮询使用同样上限独立计数，不挤占人工管理操作额度，见[在线与记账活跃](2026-12-17-admin-metrics.md#六v222-增量在线与记账活跃)。
 - 管理页面与 API 同源。页面本身不包含 token；操作员在页面里粘贴 token 后存 `sessionStorage`，关闭标签即清除。token 不进 URL、不写 `localStorage`。
 - 页面路径 `/admin` 不链接进公开站点，`robots.txt` 禁止抓取，响应带 `noindex`。
 - Basic Auth 为可选项，默认关闭；开启时只保护 `/admin*` 页面路径，不保护 `/api/v1/admin/*`，所以 `curl` 调 API 仍只需要 `X-Admin-Token`。
