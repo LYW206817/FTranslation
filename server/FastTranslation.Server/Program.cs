@@ -43,6 +43,7 @@ builder.Services.AddSingleton<GatewayRequestCapacity>();
 builder.Services.AddSingleton<GatewayUserCapacity>();
 builder.Services.AddSingleton<GatewayBudgetGuard>();
 builder.Services.AddSingleton<SpeechSessionLimiter>();
+builder.Services.AddSingleton<ILiveTranslationConnector, LiveTranslationConnector>();
 builder.Services.AddSingleton<GatewayDiagnostics>();
 builder.Services.AddSingleton(sp => new DashScopeGateway(sp.GetRequiredService<GatewayOptions>(),
     stopping: sp.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping));

@@ -42,11 +42,19 @@ public partial class MainWindow : Window
     private ReviewPage? _reviewPage;
     private DocumentPage? _documentPage;
     private SpeechPage? _speechPage;
+    private bool _speechTargetLocked;
     private string? _speechState;
     private bool _speechStateIsError;
 
     // 额度提示由 App 取数后转发，页面自己不碰账号
     public void SetSpeechQuota(string text) => _speechPage?.SetQuota(text);
+
+    /// <summary>工具条也可以先于语音页启动会话，懒加载时要补上锁定状态。</summary>
+    public void SetSpeechTargetLocked(bool locked)
+    {
+        _speechTargetLocked = locked;
+        _speechPage?.SetTargetLocked(locked);
+    }
 
     /// <summary>
     /// 语音会话状态由 App 推进来。页面是懒构造的：会话可能在用户还没打开语音页时
@@ -354,6 +362,7 @@ public partial class MainWindow : Window
     {
         if (_speechPage is not null) return _speechPage;
         var page = new SpeechPage(_settings, _settingsService);
+        page.SetTargetLocked(_speechTargetLocked);
         page.SpeechStartRequested += () => SpeechRequested?.Invoke();
         if (_speechState is not null) page.SetState(_speechState, _speechStateIsError);
         _speechPage = page;

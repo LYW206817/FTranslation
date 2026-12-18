@@ -118,6 +118,9 @@ public sealed class SpeechOptions
     /// <summary>实时 ASR 模型。POC 已实证 qwen-audio-3.1-asr-flash-streaming 可用。</summary>
     public string Model { get; set; } = "qwen-audio-3.1-asr-flash-streaming";
 
+    /// <summary>独立开关，未配置同传的部署仍只提供标准语音翻译。</summary>
+    public LiveTranslationOptions LiveTranslation { get; set; } = new();
+
     /// <summary>额度折算:一秒音频折成多少字符(与文本翻译同池子,只是换算口径)。
     /// v109: 20→50。20 字符/秒只覆盖 ASR 成本的 26%~73%，50 覆盖 65%~181%；
     /// 客户端 FastTranslation.Core/Speech/SpeechQuotaGate.CharsPerSecond 是同值镜像,必须一起改。</summary>
@@ -140,4 +143,33 @@ public sealed class SpeechOptions
     /// <summary>语音独立日预算(微元)。默认 2 元/日≈2.3 小时:全站 5 元桶只够 5.8 小时
     /// 且语音烧完会把文本翻译一起 429,所以单独一个桶,先撞预算是刻意的。</summary>
     public long DailyBudgetMicros { get; set; } = 2_000_000;
+}
+
+/// <summary>同传的音频和文本各有费率，不套用普通文本模型的默认价。</summary>
+public sealed class LiveTranslationOptions
+{
+    internal const string Model = "qwen3.8-livetranslate-flash-realtime";
+    internal const int AudioTokensPerSecond = 7;
+    // 译文长度随语速变化。仅在闸门做预留，结算以累计用量为准。
+    private const int EstimatedTextTokensPerSecond = 8;
+
+    public bool Enabled { get; set; }
+    public decimal AudioInputPerMillionTokens { get; set; }
+    public decimal TextOutputPerMillionTokens { get; set; }
+
+    internal Uri? Endpoint(string workspace)
+    {
+        // 工作空间只允许占一个 DNS 标签，绝不能通过拼接把上游密钥发到别的主机。
+        if (!Enabled || AudioInputPerMillionTokens <= 0 || TextOutputPerMillionTokens <= 0
+            || workspace.Length is 0 or > 63 || workspace[0] == '-' || workspace[^1] == '-'
+            || workspace.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-')) return null;
+        return new Uri($"wss://{workspace}.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime?model={Model}");
+    }
+
+    internal long EstimateMicros(int seconds) =>
+        CostMicros((long)seconds * AudioTokensPerSecond, (long)seconds * EstimatedTextTokensPerSecond);
+
+    // 元/百万 Token 与微元/Token 数值相同；对累计金额取整，避免每个片段各进一位。
+    internal long CostMicros(long audio, long text) =>
+        (long)decimal.Ceiling(audio * AudioInputPerMillionTokens + text * TextOutputPerMillionTokens);
 }

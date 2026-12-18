@@ -12,52 +12,44 @@
     <!-- 标题整宽在页顶；语音页在效果图里是整宽单列，所以 Columns=1 -->
     <StackPanel MaxWidth="1440" Margin="{StaticResource PagePadding}" HorizontalAlignment="Center">
       <StackPanel Margin="0,0,0,14">
-        <TextBlock Text="语音翻译" Style="{StaticResource PageTitle}"/>
-        <TextBlock Style="{StaticResource PageSub}" Text="把电脑里正在播放的声音实时转成双语字幕。"/>
+        <TextBlock Text="实时同传" Style="{StaticResource PageTitle}"/>
+        <TextBlock Style="{StaticResource PageSub}" Text="自动识别电脑正在播放的语种，实时显示原文和译文，不播放译音。"/>
       </StackPanel>
       <local:CardBoard Columns="1">
 
         <Border Style="{StaticResource Card}">
           <StackPanel>
-            <TextBlock Style="{StaticResource CardTitle}" Text="开始"/>
-            <StackPanel Orientation="Horizontal">
-              <Button x:Name="StartButton" Content="开始语音翻译" Style="{StaticResource PrimaryButton}"
+            <WrapPanel>
+              <Button x:Name="StartButton" Content="开始实时同传" Style="{StaticResource PrimaryButton}"
                       Padding="20,6" Click="Start_Click"/>
-              <TextBlock x:Name="StateText" Text="未开始" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="12"
+              <TextBlock x:Name="StateText" Text="未开始" Margin="12,0,0,0" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12"
                          Foreground="{DynamicResource TextMutedBrush}"/>
-            </StackPanel>
+            </WrapPanel>
             <TextBlock x:Name="QuotaText" Style="{StaticResource Hint}"/>
             <TextBlock Style="{StaticResource Hint}"
-                       Text="开启后，电脑里正在播放的声音（会议、视频、通话）会被实时转成字幕并翻译。采集的是系统回环声音；音频会经服务端转发给识别接口，服务端不保存音频，只记录本次会话的用量。"/>
+                       Text="只采集电脑正在播放的声音，不使用麦克风。音频经服务端转发给模型，服务端不保存音频，只记录用量。"/>
           </StackPanel>
         </Border>
 
         <Border Style="{StaticResource Card}">
           <StackPanel>
             <TextBlock Style="{StaticResource CardTitle}" Text="设置"/>
-            <Grid Margin="0,4,0,0">
+            <WrapPanel Margin="0,4,0,8">
+              <TextBlock Text="翻译方向" Style="{StaticResource FieldLabel}" Width="120" VerticalAlignment="Center"/>
+              <TextBlock Text="自动识别" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+              <TextBlock Text="→" Margin="14,0" Foreground="{DynamicResource BrandTextBrush}" VerticalAlignment="Center"/>
+              <local:FtComboBox x:Name="LiveTargetCombo" Width="200" SelectedValuePath="Tag"
+                                AutomationProperties.Name="实时同传目标语言" TextSearch.TextPath="Content"
+                                SelectionChanged="LiveTargetCombo_SelectionChanged"/>
+            </WrapPanel>
+            <Grid Height="40">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="120"/>
                 <ColumnDefinition Width="*"/>
               </Grid.ColumnDefinitions>
-              <Grid.RowDefinitions>
-                <RowDefinition Height="40"/>
-                <RowDefinition Height="40"/>
-                <RowDefinition Height="40"/>
-              </Grid.RowDefinitions>
-              <TextBlock Text="翻译成" Style="{StaticResource FieldLabel}" VerticalAlignment="Center"/>
-              <local:FtComboBox x:Name="TargetCombo" Grid.Column="1" Width="200"
-                                AutomationProperties.Name="翻译成"
-                                HorizontalAlignment="Left"
-                                SelectionChanged="TargetCombo_SelectionChanged"/>
-              <TextBlock Grid.Row="1" Text="显示原文" Style="{StaticResource FieldLabel}"
+              <TextBlock Text="字幕条数" Style="{StaticResource FieldLabel}"
                          VerticalAlignment="Center"/>
-              <CheckBox x:Name="ShowSourceToggle" Grid.Row="1" Grid.Column="1"
-                        Style="{StaticResource ToggleSwitch}" HorizontalAlignment="Left"
-                        Checked="ShowSource_Changed" Unchecked="ShowSource_Changed"/>
-              <TextBlock Grid.Row="2" Text="字幕条数" Style="{StaticResource FieldLabel}"
-                         VerticalAlignment="Center"/>
-              <local:FtComboBox x:Name="MaxSentencesCombo" Grid.Row="2" Grid.Column="1" Width="120"
+              <local:FtComboBox x:Name="MaxSentencesCombo" Grid.Column="1" Width="120"
                                 AutomationProperties.Name="字幕条数"
                                 HorizontalAlignment="Left"
                                 SelectionChanged="MaxSentences_SelectionChanged"/>

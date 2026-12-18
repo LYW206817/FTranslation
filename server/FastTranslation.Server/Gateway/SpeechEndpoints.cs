@@ -14,6 +14,7 @@ namespace FastTranslation.Server.Gateway;
 /// </summary>
 public static class SpeechEndpoints
 {
+    private const string LivePath = "/v1/asr/live";
     private static readonly TimeSpan SessionCheckInterval = TimeSpan.FromSeconds(5);
 
     public static void MapSpeechEndpoints(this IEndpointRouteBuilder app)
@@ -21,12 +22,15 @@ public static class SpeechEndpoints
         app.Map("/v1/asr", SpeechAsync)
             .RequireAuthorization()
             .WithTags("gateway");
+        app.Map(LivePath, SpeechAsync)
+            .RequireAuthorization()
+            .WithTags("gateway");
     }
 
     private static async Task SpeechAsync(HttpContext context, ClaimsPrincipal principal,
         AccountStore store, ServerDatabase database, GatewayOptions gateway, GatewayRateLimiter limiter,
         SpeechSessionLimiter sessions, GatewayBudgetGuard budget, GatewayDiagnostics diagnostics,
-        IHostApplicationLifetime appLifetime)
+        IHostApplicationLifetime appLifetime, ILiveTranslationConnector liveConnector)
     {
         diagnostics.RecordSpeechRequest();
 
@@ -35,6 +39,18 @@ public static class SpeechEndpoints
             diagnostics.RecordSpeechFailure("speech_disabled");
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             await context.Response.WriteAsJsonAsync(new ErrorResponse("speech_disabled"));
+            return;
+        }
+
+        // 独立路径让旧网关明确拒绝同传，不会默默建一条付费 ASR 连接。
+        var live = gateway.Speech.LiveTranslation;
+        var isLive = context.Request.Path.StartsWithSegments(LivePath);
+        var endpoint = isLive ? live.Endpoint(gateway.Speech.WorkspaceId) : null;
+        if (isLive && endpoint is null)
+        {
+            diagnostics.RecordSpeechFailure("live_translation_disabled");
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            await context.Response.WriteAsJsonAsync(new ErrorResponse("live_translation_disabled"));
             return;
         }
 
@@ -81,6 +97,12 @@ public static class SpeechEndpoints
         var remaining = Math.Min(decision.RemainingMonthly, decision.RemainingDaily ?? int.MaxValue);
         var sessionSeconds = SpeechQuota.SessionSeconds(remaining, gateway.Speech.QuotaCharsPerSecond,
             gateway.Speech.MinSeconds, gateway.Speech.MaxSecondsPerSession);
+        if (isLive && gateway.Speech.DailyBudgetMicros > 0)
+        {
+            // 同传按两种模态预留。不能因为最长会话的预估高于日预算而让每次短会话也被拒。
+            var available = gateway.Speech.DailyBudgetMicros - store.ReadTodayCostMicros(GatewayBuckets.Speech);
+            sessionSeconds = (int)Math.Clamp(available / live.EstimateMicros(1), gateway.Speech.MinSeconds, sessionSeconds);
+        }
 
         // 整场会话的最大额度一次占用：只预检最小会话的话，并发的文本请求可以在这条
         // 会话讲完之前把剩余额度花掉，语音结束时记账就会超发。实耗由中继按秒记账，
@@ -97,9 +119,25 @@ public static class SpeechEndpoints
             return;
         }
 
-        var estimatedCostMicros = Pricing.EstimateSpeechCostMicros(gateway.Speech.Model, sessionSeconds);
+        var estimatedCostMicros = isLive ? live.EstimateMicros(sessionSeconds)
+            : Pricing.EstimateSpeechCostMicros(gateway.Speech.Model, sessionSeconds);
         var budgetHeld = false;
         var sessionEntered = false;
+        var released = false;
+        void ReleaseSession()
+        {
+            // v224：同传的 finished 是「可立即重开」的承诺。若先发确认再释放名额，
+            // 第二轮预检会撞上第一轮的 429。正常收尾和外层异常清理顺序执行，只退一次。
+            if (released) return;
+            released = true;
+            try { store.ReleaseQuota(quotaId); }
+            finally
+            {
+                if (sessionEntered) sessions.Exit(userId);
+                if (budgetHeld) budget.Release(GatewayBuckets.Speech, estimatedCostMicros);
+            }
+        }
+
         try
         {
             budgetHeld = budget.TryReserve(GatewayBuckets.Speech, gateway.Speech.DailyBudgetMicros, estimatedCostMicros);
@@ -129,7 +167,6 @@ public static class SpeechEndpoints
             }
 
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
-            var speechGateway = new DashScopeSpeechGateway(gateway.Speech, gateway.ApiKey);
             // v210: Kestrel 停机不会主动取消已升级的连接（要等满 ShutdownTimeout，默认 30 秒），
             // 而 systemd 20 秒就 SIGKILL——不联动 ApplicationStopping 的话，正在语音时重启
             // 会跳过收尾：上游收不到 finish-task，尾段用量也不结算。
@@ -138,8 +175,18 @@ public static class SpeechEndpoints
             var authorizer = WatchSessionAsync(store, diagnostics, userId, principal.GetSessionId(), connectionLifetime);
             try
             {
-                await speechGateway.RelayAsync(socket, userId, deviceId, store, database, sessionSeconds,
-                    quotaId, connectionLifetime.Token);
+                if (endpoint is not null)
+                {
+                    var relay = new DashScopeLiveTranslationGateway(gateway.Speech, liveConnector, endpoint, gateway.ApiKey);
+                    await relay.RelayAsync(socket, userId, deviceId, store, database, sessionSeconds,
+                        quotaId, ReleaseSession, connectionLifetime.Token);
+                }
+                else
+                {
+                    var speechGateway = new DashScopeSpeechGateway(gateway.Speech, gateway.ApiKey);
+                    await speechGateway.RelayAsync(socket, userId, deviceId, store, database, sessionSeconds,
+                        quotaId, connectionLifetime.Token);
+                }
             }
             finally
             {
@@ -155,12 +202,7 @@ public static class SpeechEndpoints
         }
         finally
         {
-            try { store.ReleaseQuota(quotaId); }
-            finally
-            {
-                if (sessionEntered) sessions.Exit(userId);
-                if (budgetHeld) budget.Release(GatewayBuckets.Speech, estimatedCostMicros);
-            }
+            ReleaseSession();
         }
     }
 

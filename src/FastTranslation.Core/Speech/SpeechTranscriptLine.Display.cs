@@ -1,0 +1,158 @@
+namespace FastTranslation.Core.Speech;
+
+/// <summary>界面的一组字幕。单语时只填主行，不改动上游原文或译文。</summary>
+public readonly record struct CaptionText(string Secondary, string Primary);
+
+public sealed partial record SpeechTranscriptLine
+{
+    internal string? LiveLanguage { get; init; }
+    internal CaptionStart[] Boundaries { get; init; } = [];
+
+    /// <summary>当前片的字幕；异语种保留两路文字。</summary>
+    public CaptionText MovieText()
+    {
+        var source = CurrentSource;
+        var target = CurrentTarget;
+        return Pair(source, target, LiveLanguage is not null && IsSameLanguage(source, target, LiveLanguage));
+    }
+
+    /// <summary>全文只在单语、双语发生切换时分组，保留整段划选。cut 为清空后可见的首对起点。</summary>
+    public IEnumerable<CaptionText> HistoryText(CaptionStart cut = default)
+    {
+        // v227：同一发言里能先说中文再说日语。只判断整句会把前半段显示两遍，或丢掉后半段的原文。
+        var group = cut;
+        var start = cut;
+        bool? single = null;
+        for (var i = 0; i <= Boundaries.Length; i++)
+        {
+            var end = i < Boundaries.Length ? Boundaries[i] : new CaptionStart(Source.Length, Target.Length);
+            if (end.Source < start.Source || end.Target < start.Target || end == start) continue;
+
+            var merge = LiveLanguage is not null
+                && IsSameLanguage(Source[start.Source..end.Source], Target[start.Target..end.Target], LiveLanguage);
+            if (single.HasValue && single != merge)
+            {
+                yield return Block(group, start, single.Value);
+                group = start;
+            }
+            single = merge;
+            start = end;
+        }
+        if (single.HasValue) yield return Block(group, start, single.Value);
+
+        CaptionText Block(CaptionStart from, CaptionStart to, bool merged) =>
+            Pair(Source[from.Source..to.Source], Target[from.Target..to.Target], merged);
+    }
+
+    private static CaptionText Pair(string source, string target, bool merged)
+    {
+        // 模型可能把同语种译文改写为另一种说法。始终保留原话，避免迟来的译文替换正在读的字。
+        if (merged) return new("", source);
+        var hide = string.Equals(source.Trim(), target.Trim(), StringComparison.Ordinal);
+        return new(hide ? "" : source, target);
+    }
+
+    private static bool IsSameLanguage(string source, string target, string language)
+    {
+        if (string.IsNullOrWhiteSpace(source)) return false;
+        if (string.Equals(source.Trim(), target.Trim(), StringComparison.OrdinalIgnoreCase)) return true;
+
+        // 3.8 不支持 same_language_skip_options。只认当前片的可靠证据，不能把夹在外语里的汉字当成中文整句。
+        if (HasTargetScript(source, language)) return true;
+
+        // 共享字母表的语种不能靠字形合并。短句或未覆盖的语种，只有两路文字本身相符才折叠。
+        if (language is "en" or "es" or "fr" or "de" or "it" or "pt")
+        {
+            var detected = SourceLanguageDetector.Detect(source);
+            if (detected.IsConfident && detected.Code == language) return true;
+        }
+        // 不能把小数点、范围符等当作句末标点去掉，两个不同数值仍需分别展示。
+        if (string.IsNullOrWhiteSpace(target) || source.Any(char.IsDigit) || target.Any(char.IsDigit)) return false;
+        static string Words(string text) => string.Concat(text.Where(c => !char.IsPunctuation(c) && !char.IsWhiteSpace(c)));
+        var words = Words(source);
+        return words.Any(char.IsLetter) && string.Equals(words, Words(target), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool HasTargetScript(string source, string language)
+    {
+        if (language == "zh") return IsChineseCue(source);
+        // 只列出在同传目录中有区分度的文字。日、韩允许夹用汉字，但单凭汉字不判为日、韩。
+        var matched = false;
+        foreach (var c in source)
+        {
+            if (!char.IsLetter(c)) continue;
+            if (language is "ja" or "ko" && c is >= '\u3400' and <= '\u9fff') continue;
+            matched = language switch
+            {
+                "ja" => c is >= '\u3040' and <= '\u30ff' or >= '\uff66' and <= '\uff9f',
+                "ko" => c is >= '\uac00' and <= '\ud7af',
+                "th" => c is >= '\u0e00' and <= '\u0e7f',
+                "el" => c is >= '\u0370' and <= '\u03ff',
+                "he" => c is >= '\u0590' and <= '\u05ff',
+                "bn" => c is >= '\u0980' and <= '\u09ff',
+                "pa" => c is >= '\u0a00' and <= '\u0a7f',
+                "gu" => c is >= '\u0a80' and <= '\u0aff',
+                "kn" => c is >= '\u0c80' and <= '\u0cff',
+                "ml" => c is >= '\u0d00' and <= '\u0d7f',
+                _ => false
+            };
+            if (!matched) return false;
+        }
+        return matched;
+    }
+
+    private static bool IsChineseCue(string source)
+    {
+        // v227：切回中文时，一处游离的假名会把整段又拆成双行。至少四个汉字且有两种
+        // 不同的简体中文常用字才采信中文；纯日文汉字词加一个助词不够。这里只判展示，不修写原话。
+        const int MinHanWithKana = 4;
+        const string ChineseMarkers = "这个们从还没吗让请给说对应该为并过总讲话语谁";
+        int han = 0;
+        char marker = default;
+        bool distinct = false, kana = false;
+        foreach (var c in source)
+        {
+            if (!char.IsLetter(c)) continue;
+            if (!kana && c is >= '\u3041' and <= '\u3096')
+            {
+                kana = true;
+                continue;
+            }
+            if (c is < '\u3400' or > '\u9fff') return false;
+            han++;
+            if (!ChineseMarkers.Contains(c)) continue;
+            distinct |= marker != default && marker != c;
+            marker = c;
+        }
+        return han > 0 && (!kana || han >= MinHanWithKana && distinct);
+    }
+
+    internal static CaptionStart[] TrackBoundaries(SpeechTranscriptLine? previous, string source, string target, CaptionStart cue)
+    {
+        if (cue == default) return [];
+        if (previous is null || previous.Cue == default) return [cue];
+
+        // 正常追加仅在切片时分配；终稿改写时，不能把旧字符偏移硬套在新的句子上。
+        var old = previous.Cue;
+        if (cue == old
+            && source.AsSpan().StartsWith(previous.Source.AsSpan(0, old.Source), StringComparison.Ordinal)
+            && target.AsSpan().StartsWith(previous.Target.AsSpan(0, old.Target), StringComparison.Ordinal))
+            return previous.Boundaries;
+        // 前片的终稿补字也会让起点变大。必须确认是完整追加，否则会凭空多出一个片段。
+        if (cue.Source > old.Source && cue.Target > old.Target
+            && source.StartsWith(previous.Source, StringComparison.Ordinal)
+            && target.StartsWith(previous.Target, StringComparison.Ordinal))
+            return [.. previous.Boundaries, cue];
+        if (previous.Boundaries.Length < 2) return [cue];
+        var kept = new List<CaptionStart>();
+        foreach (var boundary in previous.Boundaries.AsSpan(..^1))
+        {
+            if (boundary.Relocate(previous, source, target) is not { } moved
+                || moved.Source >= cue.Source || moved.Target >= cue.Target) continue;
+            if (kept.Count == 0 || moved.Source > kept[^1].Source && moved.Target > kept[^1].Target)
+                kept.Add(moved);
+        }
+        kept.Add(cue);
+        return kept.ToArray();
+    }
+}

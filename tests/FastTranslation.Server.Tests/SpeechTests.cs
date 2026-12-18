@@ -70,7 +70,7 @@ public class SpeechEndpointTests : IClassFixture<SpeechGatewayFactory>, IClassFi
         _hugeQuota = hugeQuota;
     }
 
-    private static async Task<HttpClient> SignedInAsync(WebApplicationFactory<Program> factory, PlanTier plan)
+    internal static async Task<HttpClient> SignedInAsync(WebApplicationFactory<Program> factory, PlanTier plan)
     {
         var client = factory.CreateClient();
         var email = $"speech-{Guid.NewGuid():N}@example.com";
@@ -97,6 +97,23 @@ public class SpeechEndpointTests : IClassFixture<SpeechGatewayFactory>, IClassFi
     {
         var response = await _factory.CreateClient().GetAsync("/v1/asr");
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Live_translation_requires_authentication_even_when_disabled()
+    {
+        using var client = _factory.CreateClient();
+        using var response = await client.GetAsync("/v1/asr/live");
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Live_translation_is_opt_in_and_never_falls_back_to_recognition()
+    {
+        using var client = await SignedInAsync(_factory, PlanTier.Free);
+        using var response = await client.GetAsync("/v1/asr/live");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Contains("live_translation_disabled", await response.Content.ReadAsStringAsync());
     }
 
     [Fact]
@@ -276,7 +293,8 @@ public sealed class FakeWebSocket : WebSocket
         var count = Math.Min(frame.Payload.Length, buffer.Count);
         if (count > 0)
         {
-            Array.Copy(frame.Payload, buffer.Array!, count);
+            // 增量接收会从上一个分片末尾写起，测试替身也必须遵守 ArraySegment 的偏移。
+            frame.Payload.AsSpan(0, count).CopyTo(buffer.AsSpan());
         }
         return new WebSocketReceiveResult(count, frame.Type, frame.EndOfMessage);
     }

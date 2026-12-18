@@ -18,6 +18,39 @@ public class AudioResamplerTests
     }
 
     [Fact]
+    public void Live_speech_lifts_quiet_input_without_inserting_samples_or_changing_standard_audio()
+    {
+        var live = new AudioResampler(48000, 2, boostQuietSpeech: true);
+        var standard = new AudioResampler(48000, 2);
+        var input = Constant(480, 2, -0.05f);
+        var output = new byte[live.MaxOutputBytes(input.Length)];
+        Assert.Equal(320, live.Process(input, output));
+        Assert.Equal(-6553, Pcm16(output, 0));
+        Assert.Equal(-6553, Pcm16(output, 159));
+        Assert.Equal(320, standard.Process(input, output));
+        Assert.Equal(-1638, Pcm16(output, 0));
+    }
+
+    [Fact]
+    public void Live_peaks_are_protected_immediately_then_gain_recovers_across_blocks()
+    {
+        var live = new AudioResampler(16000, 1, boostQuietSpeech: true);
+        var output = new byte[32000];
+        Assert.Equal(8, live.Process([0f, 0.5f, -0.95f, 0.05f, 0.05f], output));
+        Assert.Equal(0, Pcm16(output, 0));
+        Assert.Equal(26214, Pcm16(output, 1));
+        Assert.Equal(-31129, Pcm16(output, 2));
+        Assert.InRange(Pcm16(output, 3), 1638, 1639);
+        Assert.Equal(32000, live.Process(Constant(16000, 1, 0.05f), output));
+        Assert.InRange(Pcm16(output, 0), 1638, 1639);
+        Assert.InRange(Pcm16(output, 15999), 3270, 3285);
+        Assert.Equal(2, live.Flush(output));
+        Assert.InRange(Pcm16(output, 0), 3270, 3285);
+        Assert.Equal(2, live.Process([0.05f, 0.05f], output));
+        Assert.Equal(6553, Pcm16(output, 0));
+    }
+
+    [Fact]
     public void Resamples_48k_stereo_to_16k_mono()
     {
         var resampler = new AudioResampler(48000, 2);

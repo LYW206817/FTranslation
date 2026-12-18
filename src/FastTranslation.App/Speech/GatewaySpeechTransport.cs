@@ -1,26 +1,29 @@
-using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.WebSockets;
 using System.Text;
+using System.Text.Json;
 using FastTranslation.Core.Speech;
 
 namespace FastTranslation.App.Speech;
 
 /// <summary>
-/// 对自建网关 /v1/asr 的 WebSocket 传输,只说设计 §6.1 的 5 种帧。
+/// 对自建网关的实时同传 WebSocket 传输。
 /// DashScope 的头与 payload 全留在服务端,这里换供应商不用动。
 /// </summary>
 public sealed class GatewaySpeechTransport : ISpeechTransport
 {
+    private const int MaxMessageBytes = 128 * 1024;
+    private static readonly TimeSpan TailTimeout = TimeSpan.FromSeconds(4);
     private readonly Func<Task<string?>> _accessToken;
     private readonly Uri _gatewayBaseUri;
     private readonly string _deviceFingerprint;
     private readonly HttpClient? _sharedClient;
     private readonly CancellationTokenSource _closed = new();
     private ClientWebSocket? _socket;
+    private Task _receiving = Task.CompletedTask;
 
     /// <param name="sharedClient">可选的共享 HttpClient(应用就一个);传了就不在每次会话里新建。
     /// 复用是为了不再每条会话漏一个连接池对象——预检是每次开始的固定动作(v81)。</param>
@@ -39,12 +42,14 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
 
     public async Task ConnectAsync(SpeechSessionOptions options, CancellationToken ct = default)
     {
+        // v222：重连预检期间旧接收循环仍可能交回字幕，先撤掉它的身份，再释放旧连接。
+        Interlocked.Exchange(ref _socket, null)?.Dispose();
         var token = await _accessToken().ConfigureAwait(false)
             ?? throw new InvalidOperationException("speech requires sign-in");
         // 升级前先发一次普通 GET:网关把 401/403/429/503 以普通 HTTP 状态给出,
         // 400(非 WS 请求)才是闸门全过的绿灯——额度类失败在这里就能拿到明确文案,
         // 不用等 WS 握手莫名其妙地失败
-        var asr = AsrUri();
+        var asr = LiveUri();
         var probeUri = new UriBuilder(asr) { Scheme = asr.Scheme == "wss" ? "https" : "http" }.Uri;
         // 预检自己限时 10 秒:共享 HttpClient 的 Timeout 是 45 秒,不能让它拖着开始会话
         using var probeTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -74,7 +79,7 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
         socket.Options.SetRequestHeader("X-FT-Device", _deviceFingerprint);
         try
         {
-            await socket.ConnectAsync(AsrUri(), ct).ConfigureAwait(false);
+            await socket.ConnectAsync(asr, ct).ConfigureAwait(false);
         }
         catch
         {
@@ -83,10 +88,8 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
             throw;
         }
         _socket = socket;
-        _ = PumpAsync(socket);
-        // 只报采样率:识别语种交给 ASR 自动判断。把「译成哪种语言」当 language_hints 发过去,
-        // 会让英文音频被硬按中文识别——曾经就是这样错的(v81 修)。
-        var start = "{\"type\":\"start\",\"sampleRate\":" + options.SourceRate.ToString(CultureInfo.InvariantCulture) + "}";
+        _receiving = PumpAsync(socket);
+        var start = JsonSerializer.Serialize(new { type = "start", sampleRate = options.SourceRate, targetLanguage = options.LiveTargetLanguage });
         await SendTextAsync(socket, start, ct).ConfigureAwait(false);
     }
 
@@ -104,8 +107,10 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
         try
         {
             await SendTextAsync(socket, "{\"type\":\"stop\"}", ct).ConfigureAwait(false);
-            await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None)
-                .WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+            // v224：CloseAsync 会抢走接收循环的尾句。由唯一的接收者读到 finished，再回关闭帧。
+            await _receiving.WaitAsync(TailTimeout, ct).ConfigureAwait(false);
+            if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is WebSocketException or TimeoutException or InvalidOperationException)
         {
@@ -126,20 +131,19 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
         return ValueTask.CompletedTask;
     }
 
-    private Uri AsrUri()
+    private Uri LiveUri()
     {
         var scheme = _gatewayBaseUri.Scheme == "https" ? "wss" : "ws";
-        // v94: 传进来的 base 已经带 /v1（App 的 GatewayBaseUrl() = host + "/v1"，与 /v1/image、
-        // /v1/ocr 同口径），这里再拼一次 /v1 会打出不存在的 /v1/v1/asr：预检拿到 404 而不是
-        // 闸门全过的 400，会话在连接阶段就被判死。服务端注册的是 app.Map("/v1/asr")。
-        var path = _gatewayBaseUri.AbsolutePath.TrimEnd('/') + "/asr";
+        // base 已含 /v1，不能再拼一次。新客户端从不请求旧 ASR 路径。
+        var path = _gatewayBaseUri.AbsolutePath.TrimEnd('/') + "/asr/live";
         return new UriBuilder(_gatewayBaseUri) { Scheme = scheme, Path = path }.Uri;
     }
 
     // 把网关在升级前给的状态码翻译成用户能懂的话;400 之外都视为拒绝
     private static async Task<string> DescribeRefusalAsync(HttpResponseMessage response)
     {
-        if (response.StatusCode == HttpStatusCode.ServiceUnavailable) return "语音服务暂未开启";
+        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.ServiceUnavailable)
+            return "实时同传暂不可用，请稍后重试；若使用自建网关，请更新并启用实时同传。";
         if (response.StatusCode == HttpStatusCode.Forbidden) return "账号状态异常，请重新登录";
         if (response.StatusCode == HttpStatusCode.Unauthorized) return "登录已过期，请重新登录";
         if (response.StatusCode == HttpStatusCode.TooManyRequests)
@@ -172,19 +176,31 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
                     result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), _closed.Token).ConfigureAwait(false);
                     if (result.MessageType == WebSocketMessageType.Close)
                         return;
+                    if (message.Length + result.Count > MaxMessageBytes || result.MessageType != WebSocketMessageType.Text)
+                    {
+                        if (ReferenceEquals(Volatile.Read(ref _socket), socket))
+                            Received?.Invoke(new(SpeechTransportKind.Error, Message: "语音服务返回了异常数据，请重新开始。"));
+                        return;
+                    }
                     message.Write(buffer, 0, result.Count);
                 }
                 while (!result.EndOfMessage);
 
-                if (result.MessageType == WebSocketMessageType.Text
-                    && TryParseEvent(Encoding.UTF8.GetString(message.ToArray()), out var e))
+                if (TryParseEvent(message.GetBuffer().AsMemory(0, (int)message.Length), out var e))
                 {
+                    if (!ReferenceEquals(Volatile.Read(ref _socket), socket)) return;
                     Received?.Invoke(e);
+                    if (e.Kind is SpeechTransportKind.Error or SpeechTransportKind.Finished) return;
                 }
             }
         }
         catch (OperationCanceledException)
         {
+            // 结束会话时由 _closed 取消接收。
+        }
+        catch (ObjectDisposedException) when (_closed.IsCancellationRequested || !ReferenceEquals(Volatile.Read(ref _socket), socket))
+        {
+            // 已被重连替换的套接字不再向本轮报告错误。
         }
         catch (WebSocketException)
         {
@@ -198,12 +214,12 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
         await socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
     }
 
-    private static bool TryParseEvent(string json, out SpeechTransportEvent e)
+    private static bool TryParseEvent(ReadOnlyMemory<byte> json, out SpeechTransportEvent e)
     {
         e = new SpeechTransportEvent(SpeechTransportKind.Error);
         try
         {
-            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             if (root.ValueKind != System.Text.Json.JsonValueKind.Object
                 || !root.TryGetProperty("type", out var type)
@@ -215,16 +231,30 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
             switch (type.GetString())
             {
                 case "ready":
-                    e = new SpeechTransportEvent(SpeechTransportKind.Ready);
+                    // 旧网关不回传目标；显式发来的非法值不能被误判为旧版。
+                    string? language = null;
+                    if (root.TryGetProperty("targetLanguage", out var confirmed))
+                        language = confirmed.ValueKind == JsonValueKind.String ? confirmed.GetString() : "";
+                    e = new SpeechTransportEvent(SpeechTransportKind.Ready, TargetLanguage: language);
                     return true;
-                case "sentence":
+                case "finished":
+                    e = new SpeechTransportEvent(SpeechTransportKind.Finished);
+                    return true;
+                case "caption":
                 {
-                    var id = root.TryGetProperty("id", out var idEl) && idEl.ValueKind == System.Text.Json.JsonValueKind.Number
-                        ? idEl.GetInt32() : 0;
-                    var text = root.TryGetProperty("text", out var textEl) && textEl.ValueKind == System.Text.Json.JsonValueKind.String
-                        ? textEl.GetString() ?? "" : "";
-                    var final = root.TryGetProperty("final", out var finalEl) && finalEl.ValueKind == System.Text.Json.JsonValueKind.True;
-                    e = new SpeechTransportEvent(SpeechTransportKind.Sentence, id, text, final);
+                    if (!root.TryGetProperty("id", out var number) || number.ValueKind != JsonValueKind.Number
+                        || !number.TryGetInt32(out var id) || id < 0
+                        || !root.TryGetProperty("text", out var source) || source.ValueKind != JsonValueKind.String
+                        || !root.TryGetProperty("target", out var target) || target.ValueKind != JsonValueKind.String)
+                        return false;
+                    // 只有一侧的提示不足以配对，旧网关仍可按整条显示。
+                    var cue = root.TryGetProperty("sourceStart", out var a) && a.ValueKind == JsonValueKind.Number
+                        && a.TryGetInt32(out var sourceStart) && root.TryGetProperty("targetStart", out var b)
+                        && b.ValueKind == JsonValueKind.Number && b.TryGetInt32(out var targetStart)
+                        ? new CaptionStart(sourceStart, targetStart) : default;
+                    e = new(SpeechTransportKind.Caption, id, source.GetString() ?? "",
+                        root.TryGetProperty("final", out var done) && done.ValueKind == JsonValueKind.True,
+                        Target: target.GetString() ?? "", Cue: cue);
                     return true;
                 }
                 case "usage":

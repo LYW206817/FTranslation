@@ -15,7 +15,7 @@ public sealed partial class SpeechPage : UserControl
     private readonly SettingsService _settingsService;
     private bool _loading;
 
-    /// <summary>「开始语音翻译」被点；会话的组装、额度预检与采集都在 App 层做。</summary>
+    /// <summary>「开始实时同传」被点；会话的组装、额度预检与采集都在 App 层做。</summary>
     public event Action? SpeechStartRequested;
 
     public SpeechPage(Func<AppSettings> settings, SettingsService settingsService)
@@ -24,14 +24,21 @@ public sealed partial class SpeechPage : UserControl
         _settings = settings;
         _settingsService = settingsService;
         _loading = true;
-        LoadLanguages();
-        ShowSourceToggle.IsChecked = _settings().SpeechShowSource;
+        foreach (var (code, name) in LanguageCatalog.LiveTranslationTargets)
+            LiveTargetCombo.Items.Add(new ComboBoxItem { Content = name, Tag = code });
+        LiveTargetCombo.SelectedValue = _settings().SpeechLiveTargetLanguage;
         MaxSentencesCombo.ItemsSource = new[] { 100, 200, 500 };
         MaxSentencesCombo.SelectedItem = _settings().SpeechMaxSentences is 100 or 200 or 500
             ? _settings().SpeechMaxSentences
             : 200;
         HotkeyBox.Text = _settings().SpeechHotkey;
         _loading = false;
+    }
+
+    internal void SetTargetLocked(bool locked)
+    {
+        // 暂停后会重新连接，但仍属于同一轮；不可悄悄把后半段改成另一种语言。
+        LiveTargetCombo.IsEnabled = !locked;
     }
 
     /// <summary>
@@ -51,46 +58,12 @@ public sealed partial class SpeechPage : UserControl
     // 额度提示由 App 异步取数后推进来,页面自己不碰账号
     public void SetQuota(string text) => QuotaText.Text = text;
 
-    private void LoadLanguages()
-    {
-        // 语音的源语言永远由识别决定，这里选的只是译成哪种；「自动」=目标语言跟语言对自动配对
-        TargetCombo.Items.Add(new ComboBoxItem { Content = "自动（中英互译）", Tag = "auto" });
-        foreach (var language in LanguageCatalog.Languages)
-        {
-            TargetCombo.Items.Add(new ComboBoxItem { Content = language.DisplayName, Tag = language.Code });
-        }
-
-        SelectTag(_settings().SpeechTargetLanguage);
-    }
-
-    private void SelectTag(string tag)
-    {
-        for (var i = 0; i < TargetCombo.Items.Count; i++)
-        {
-            if (TargetCombo.Items[i] is ComboBoxItem item && (string)item.Tag == tag)
-            {
-                TargetCombo.SelectedIndex = i;
-                return;
-            }
-        }
-    }
-
-    private string TargetLanguage =>
-        TargetCombo.SelectedItem is ComboBoxItem item && item.Tag is string code ? code : "auto";
-
     private void Start_Click(object sender, RoutedEventArgs e) => SpeechStartRequested?.Invoke();
 
-    private void TargetCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void LiveTargetCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_loading) return;
-        _settings().SpeechTargetLanguage = TargetLanguage;
-        _settingsService.Save(_settings());
-    }
-
-    private void ShowSource_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_loading) return;
-        _settings().SpeechShowSource = ShowSourceToggle.IsChecked == true;
+        if (_loading || LiveTargetCombo.SelectedValue is not string code) return;
+        _settings().SpeechLiveTargetLanguage = code;
         _settingsService.Save(_settings());
     }
 

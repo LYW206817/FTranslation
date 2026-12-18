@@ -4,6 +4,11 @@ namespace FastTranslation.Core;
 
 public sealed class AppSettings
 {
+    /// <summary>字幕和全文可选的最小字号百分比。</summary>
+    public const int MinSpeechFontScale = 80;
+    /// <summary>字幕和全文可选的最大字号百分比。</summary>
+    public const int MaxSpeechFontScale = 180;
+
     public string TargetLanguage { get; set; } = "auto";
     public string SourceLanguage { get; set; } = "auto";
     public string Model { get; set; } = "qwen-mt-flash";
@@ -36,12 +41,28 @@ public sealed class AppSettings
     // 每次重选语言和目录是纯粹的重复劳动。缺字段时 JSON 反序列化直接用默认值，无需迁移。
     public string DocumentTargetLanguage { get; set; } = "en";
     public string DocumentLastFolder { get; set; } = "";
-    // 语音翻译(Task 19):热键独立于取词/截图;目标语言用 auto 时源文是什么就译成什么,
-    // 与取词翻译的 TargetLanguage 分开记,避免划词习惯被语音场景改掉。
+    // 同传目标与取词翻译独立；旧配置缺少同传目标或值不可用时保持默认译为中文。
     public string SpeechHotkey { get; set; } = "Ctrl+Alt+V";
-    public string SpeechTargetLanguage { get; set; } = "auto";
-    public bool SpeechShowSource { get; set; } = true;
+    public string SpeechLiveTargetLanguage
+    {
+        get;
+        set => field = Speech.LiveTargetCodes.IsSupported(value) ? value : Speech.LiveTargetCodes.Default;
+    } = Speech.LiveTargetCodes.Default;
     public int SpeechMaxSentences { get; set; } = 200;
+
+    /// <summary>语音浮窗的背景透明度百分比，0 表示不透明，100 表示透明。</summary>
+    public int SpeechBackgroundTransparency
+    {
+        get;
+        set => field = Math.Clamp(value, 0, 100);
+    } = 14;
+
+    /// <summary>字幕和全文共用的字号缩放百分比，100 表示各自的默认字号。</summary>
+    public int SpeechFontScale
+    {
+        get;
+        set => field = Math.Clamp(value, MinSpeechFontScale, MaxSpeechFontScale);
+    } = 100;
 
     public static AppSettings Default() => new();
 }

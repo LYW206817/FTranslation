@@ -6,6 +6,8 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="FastTranslation.Server.Tests" />
+    <!-- 只共享同传协议的语种码，不为这一张表引入客户端依赖。 -->
+    <Compile Include="..\..\src\FastTranslation.Core\Speech\LiveTargetCodes.cs" Link="Gateway\LiveTargetCodes.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />

@@ -5,16 +5,22 @@ namespace FastTranslation.Core.Audio;
 /// </summary>
 public sealed class AudioResampler
 {
+    private const float MaxSpeechGain = 4f;
+    private const float SpeechHeadroom = 0.8f;
+    private const float GainRecoveryPerSample = 1f / 16000;
     // 相位以 1/16000 输入帧为单位累加：第 k 个输出样本恒对应输入位置 k*sourceRate/16000，
     // 有理数增量无累积漂移（44100Hz 这类非整倍率长会话也不偏移）。
     private readonly int _srcRate;
     private readonly int _ch;
+    private readonly bool _boostQuietSpeech;
+    private float _speechGain = MaxSpeechGain;
     private float[] _buf = [];
     private int _head;   // 缓冲内第一个有效采样下标
     private int _tail;   // 缓冲内有效采样结束下标（不含）
     private long _acc;
 
-    public AudioResampler(int sourceRate, int sourceChannels)
+    /// <summary>按输入采样率及声道数重采样；仅实时同传选择增强偏弱的回环信号。</summary>
+    public AudioResampler(int sourceRate, int sourceChannels, bool boostQuietSpeech = false)
     {
         if (sourceRate <= 0)
         {
@@ -28,6 +34,7 @@ public sealed class AudioResampler
 
         _srcRate = sourceRate;
         _ch = sourceChannels;
+        _boostQuietSpeech = boostQuietSpeech;
     }
 
     /// <summary>
@@ -57,6 +64,7 @@ public sealed class AudioResampler
         _head = 0;
         _tail = 0;
         _acc = 0;
+        _speechGain = MaxSpeechGain;
         return written;
     }
 
@@ -105,6 +113,7 @@ public sealed class AudioResampler
             float a = MonoAt((int)frame);
             float b = frame + 1 < frames ? MonoAt((int)frame + 1) : a;
             float value = a + (b - a) * (frac / 16000f);
+            if (_boostQuietSpeech) value = LevelSpeech(value);
             short pcm = (short)Math.Round(Math.Clamp(value, -1f, 1f) * 32767f);
             output[written] = (byte)pcm;
             output[written + 1] = (byte)((uint)pcm >> 8);
@@ -119,6 +128,16 @@ public sealed class AudioResampler
         }
 
         return written;
+    }
+
+    private float LevelSpeech(float sample)
+    {
+        // v228：低音量回环的弱人声在换语种时可能很晚才出字。只提升送往模型的采样，不攒帧、不改时长。
+        // 峰值到来立即回退，原本就响的采样不衰减；按输出时间缓慢恢复，避免音节之间反复抬升底噪。
+        var gain = Math.Min(MaxSpeechGain, _speechGain + GainRecoveryPerSample);
+        var peak = Math.Abs(sample);
+        _speechGain = peak * gain > SpeechHeadroom ? Math.Max(1f, SpeechHeadroom / peak) : gain;
+        return sample * _speechGain;
     }
 
     private float MonoAt(int frame)

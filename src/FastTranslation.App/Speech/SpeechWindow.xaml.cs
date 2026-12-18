@@ -17,8 +17,6 @@ namespace FastTranslation.App.Speech;
 /// </summary>
 public sealed partial class SpeechWindow : Window
 {
-    private const double BottomInset = 80;
-
     private readonly ObservableCollection<SpeechLineRow> _lines = new();
     private readonly DispatcherTimer _timer;
     private (SpeechLineRow Original, SpeechLineRow Updated)? _pendingLine;
@@ -27,7 +25,13 @@ public sealed partial class SpeechWindow : Window
     private TimeSpan _countedElapsed;
     private long _countedUsageChars;
     private long _sessionUsageChars;
+    private long _committedSessionChars;
     private int _sentenceIdOffset;
+    private int _clearedThrough = -1;
+    private CaptionStart _lastEnd;
+    private CaptionStart _clearedEnd;
+    private (CaptionStart Cut, SpeechTranscriptLine Line)? _afterClear;
+    private int _lastId = -1;
     private bool _running;
     private bool _paused;
 
@@ -50,22 +54,28 @@ public sealed partial class SpeechWindow : Window
     /// <summary>是否停在「已暂停」态：热键/托盘在这期间按「语音翻译」要接上继续，而不是当全新会话。</summary>
     public bool IsPaused => _paused;
 
+    /// <summary>同传目标随本轮会话固定，暂停后继续仍用原目标。</summary>
+    public string LiveTargetLanguage { get; private set; } = LanguageCatalog.ChineseCode;
+
     public SpeechWindow()
     {
         InitializeComponent();
         LineList.ItemsSource = _lines;
         _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += (_, _) => UpdateElapsed();
+        InitializeLayout();
     }
 
     /// <summary>准备新会话时先显示浮窗，并保留上轮字幕直到连接成功。</summary>
-    public void PrepareSession()
+    public void PrepareSession(string liveTargetLanguage = LanguageCatalog.ChineseCode)
     {
+        LiveTargetLanguage = liveTargetLanguage;
         LiveDot.Fill = (Brush)FindResource("TextMutedBrush");
-        StateText.Text = "正在准备语音会话…";
+        StateText.Text = "正在连接实时同传…";
         SetStopButtonRunning(false);
         PauseButton.IsEnabled = false;
         RestartButton.IsEnabled = false;
+        RefreshView();
         if (!IsVisible) ShowWithoutActivation();
     }
 
@@ -76,11 +86,13 @@ public sealed partial class SpeechWindow : Window
         PauseButton.IsEnabled = _paused;
         RestartButton.IsEnabled = !_paused;
         RestartButton.Visibility = _paused ? Visibility.Collapsed : Visibility.Visible;
+        RefreshView();
     }
 
     /// <summary>开始全新的一轮会话：字幕、计时、用量全部归零，亮状态点。</summary>
     public void BeginSession()
     {
+        _lastId = -1;
         ClearLines();
         _sentenceIdOffset = 0;
         _countedElapsed = TimeSpan.Zero;
@@ -92,8 +104,8 @@ public sealed partial class SpeechWindow : Window
     /// <summary>从「已暂停」接回采集：字幕与累计的时长/用量都保留，只有本轮会话从零开始计。</summary>
     public void ResumeSession()
     {
-        // 继续会建立新连接，句子编号从头开始。给新行加偏移，避免覆盖暂停前保留的字幕。
-        _sentenceIdOffset = _lines.Count == 0 ? 0 : _lines.Max(row => row.SentenceId);
+        // v222：从 0 起的第一句也必须排在暂停前的末句之后。清空过显示时仍保留编号边界。
+        _sentenceIdOffset = _lastId + 1;
         StartCounting();
     }
 
@@ -104,13 +116,14 @@ public sealed partial class SpeechWindow : Window
         _sessionUsageChars = 0;
         _startedAt = DateTimeOffset.Now;
         LiveDot.Fill = (Brush)FindResource("BrandBrush");
-        StateText.Text = "语音翻译 · 采集中";
+        StateText.Text = $"实时同传 · 译为{LanguageCatalog.LiveTranslationTargets[LiveTargetLanguage]} · 采集中";
         SetStopButtonRunning(true);
         PauseButton.Content = "暂停";
         PauseButton.IsEnabled = true;
         RestartButton.Visibility = Visibility.Collapsed;
         _timer.Start();
         UpdateElapsed();
+        RefreshView();
         if (!IsVisible) ShowWithoutActivation();
     }
 
@@ -127,6 +140,7 @@ public sealed partial class SpeechWindow : Window
         // 暂停态没有会话可「结束」，那颗按钮回到关闭的语义；要接着讲是点「继续」
         SetStopButtonRunning(false);
         UpdateElapsed();
+        RefreshView();
     }
 
     /// <summary>
@@ -148,19 +162,14 @@ public sealed partial class SpeechWindow : Window
     }
 
     /// <summary>会话真的结束（正常或失败）：停计时、灰状态点、可再点一次关闭窗口。暂停不走这里。</summary>
-    public void EndSession(string? error, int dropped = 0)
+    public void EndSession(string? error)
     {
         CommitCounters();
         _running = false;
         _paused = false;
         _timer.Stop();
         LiveDot.Fill = (Brush)FindResource("TextMutedBrush");
-        // 被丢弃的句子必须说出来：否则用户只看到字幕少了几个词，以为模型漏译
-        StateText.Text = !string.IsNullOrEmpty(error)
-            ? error
-            : dropped > 0
-                ? $"已结束（{dropped} 句因处理不过来被丢弃）"
-                : "已结束";
+        StateText.Text = string.IsNullOrEmpty(error) ? "已结束" : error;
         SetStopButtonRunning(false);
         PauseButton.IsEnabled = false;
         PauseButton.Content = "暂停";
@@ -168,6 +177,7 @@ public sealed partial class SpeechWindow : Window
         RestartButton.IsEnabled = true;
         UsageText.Text = "";
         UpdateElapsed();
+        RefreshView();
     }
 
     // 每暂停/结束一次就是一条新的 WS 会话，服务端 usage 从 0 重计：累计值必须由窗口自己保住，
@@ -176,22 +186,36 @@ public sealed partial class SpeechWindow : Window
     {
         if (_running) _countedElapsed += DateTimeOffset.Now - _startedAt;
         _countedUsageChars += _sessionUsageChars;
+        _committedSessionChars = _sessionUsageChars;
         _sessionUsageChars = 0;
     }
 
     /// <summary>字幕行写入（新增或按 SentenceId 原地刷新），并裁到 MaxSentences 行。</summary>
-    public void ShowLine(SpeechTranscriptLine line, bool showSource, int maxSentences)
+    public void ShowLine(SpeechTranscriptLine line, int maxSentences)
     {
         line = line with { SentenceId = line.SentenceId + _sentenceIdOffset };
+        if (line.SentenceId < _clearedThrough) return;
+        var cut = default(CaptionStart);
+        if (line.SentenceId == _clearedThrough && !TryLocateAfterClear(line, out cut)) return;
+        if (line.SentenceId >= _lastId)
+        {
+            _lastId = line.SentenceId;
+            _lastEnd = new(line.Source.Length, line.Target.Length);
+        }
         _maxSentences = maxSentences;
         var selected = SelectedCaption();
         FlushPendingLine(selected);
         var index = FindLine(line.SentenceId);
-        var row = SpeechLineRow.From(line, showSource);
+        var row = new SpeechLineRow(line, cut);
+        // 收尾补帧不重建内容相同的历史项，避免正在划选的字幕丢失焦点。
+        if (index >= 0 && _lines[index] == row) return;
         var follow = selected is null && LineScroll.VerticalOffset >= LineScroll.ScrollableHeight - 1;
         if (index < 0)
         {
-            _lines.Add(row);
+            // 译文和修订帧可能晚到，全文按识别编号排，电影字幕始终以最新一行为准。
+            var insert = _lines.Count;
+            while (insert > 0 && _lines[insert - 1].SentenceId > row.SentenceId) insert--;
+            _lines.Insert(insert, row);
         }
         else if (ReferenceEquals(_lines[index], selected))
         {
@@ -204,7 +228,8 @@ public sealed partial class SpeechWindow : Window
         }
         TrimLines(selected);
         // 翻看旧字幕或正在拖选时，新字幕不能把指针下的内容卷走。
-        if (follow) LineScroll.ScrollToEnd();
+        if (follow && !IsMovie) LineScroll.ScrollToEnd();
+        RefreshView();
     }
 
     /// <summary>本轮会话的累计用量（服务端按会话累计上报），显示的是窗口生命周期内的总用量。</summary>
@@ -213,6 +238,21 @@ public sealed partial class SpeechWindow : Window
         _sessionUsageChars = chars;
         var total = _countedUsageChars + _sessionUsageChars;
         UsageText.Text = total > 0 ? $"已用 {total} 字符" : "";
+    }
+
+    internal void CompletePausedUsage(long chars)
+    {
+        // 先暂停计时再收到同传最终用量，只补本轮差额，不能把整轮再加一次。
+        if (!_paused || chars <= _committedSessionChars) return;
+        _countedUsageChars += chars - _committedSessionChars;
+        _committedSessionChars = chars;
+        UsageText.Text = $"已用 {_countedUsageChars} 字符";
+    }
+
+    internal void ReportIncompleteTail()
+    {
+        StateText.Text = _paused ? "已暂停 · 最后一句可能不完整" : "已结束 · 最后一句可能不完整";
+        RefreshView();
     }
 
     private int FindLine(int sentenceId)
@@ -231,23 +271,30 @@ public sealed partial class SpeechWindow : Window
         ElapsedText.Text = _running || _paused ? shown.ToString(@"mm\:ss") : "";
     }
 
-    private void PlaceAtBottom()
+    private void RefreshView()
     {
-        // v213：ContentRendered 已经露出了默认位置的一帧。先创建隐藏句柄，按声明尺寸和目标屏 DPI 定位，
-        // 首帧就会出现在底部。截图时临时隐藏再显示会沿用同一窗口，用户手动拖动的位置也就能保留。
-        var monitor = MonitorWorkArea.ForPoint(WindowsSelectionCapture.CurrentCursorPoint());
-        var widthPx = Width * monitor.ScaleX;
-        var heightPx = (Height + BottomInset) * monitor.ScaleY;
-        var x = monitor.WorkPhysical.X + (int)Math.Max(0, (monitor.WorkPhysical.Width - widthPx) / 2);
-        var y = monitor.WorkPhysical.Y + Math.Max(0, monitor.WorkPhysical.Height - (int)heightPx);
-        MonitorWorkArea.SetPhysicalPosition(this, x, y);
+        var current = _lines.LastOrDefault();
+        // 同传收到新片便显示，用户正在划选时保留当前文字。
+        if (IsMovie && SelectedCaption() is null && !ReferenceEquals(MoviePanel.DataContext, current))
+        {
+            MoviePanel.DataContext = current;
+            FollowLiveCaption();
+        }
+
+        var empty = IsMovie ? MoviePanel.DataContext is null : current is null;
+        EmptyHint.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        EmptyHint.Text = _running ? "正在听取系统声音…" : StateText.Text;
+        PauseButton.Visibility = RestartButton.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+        UpdateControls();
     }
 
-    private SpeechLineRow? SelectedCaption() =>
-        Keyboard.FocusedElement is TextBox { DataContext: SpeechLineRow row } caption
-        && (caption.SelectionLength > 0 || caption.IsMouseCaptureWithin)
-            ? row
-            : null;
+    private static SpeechLineRow? SelectedCaption()
+    {
+        if (Keyboard.FocusedElement is not TextBox caption
+            || caption.SelectionLength == 0 && !caption.IsMouseCaptureWithin) return null;
+        // 全文的文字框绑定的是分组，划选时仍要冻结所属的整条发言，不能让下一片重建选区。
+        return caption.DataContext as SpeechLineRow ?? caption.Tag as SpeechLineRow;
+    }
 
     private void FlushPendingLine(SpeechLineRow? selected)
     {
@@ -307,26 +354,43 @@ public sealed partial class SpeechWindow : Window
 
     private void RefreshAfterSelection()
     {
-        if (_pendingLine is null && _lines.Count <= _maxSentences) return;
+        if (!IsMovie && _pendingLine is null && _lines.Count <= _maxSentences) return;
         // 焦点或捕获还在输入事件内交接，等事件返回之后再更新控件树。
         Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             var selected = SelectedCaption();
             FlushPendingLine(selected);
             TrimLines(selected);
+            RefreshView();
         });
+    }
+
+    private bool TryLocateAfterClear(SpeechTranscriptLine line, out CaptionStart cut)
+    {
+        // v225：连续发言的后续片段编号不变。两侧都跨过清空位置后，全文从第一个新片开始。
+        cut = line.Cue;
+        if (cut == default) return false;
+        if (_afterClear is { } previous)
+        {
+            if (previous.Cut.Relocate(previous.Line, line.Source, line.Target) is not { } moved
+                || moved.Source > line.Cue.Source || moved.Target > line.Cue.Target) return false;
+            cut = moved;
+        }
+        else if (cut.Source < _clearedEnd.Source || cut.Target < _clearedEnd.Target) return false;
+        _afterClear = (cut, line);
+        return true;
     }
 
     private void ClearLines()
     {
+        // v222：清空只清显示，识别和翻译仍在运行；晚到的草稿、回填不能把刚清掉的行重新插回来。
+        _clearedThrough = _lastId;
+        _clearedEnd = _lastEnd;
+        _afterClear = null;
         _pendingLine = null;
         _lines.Clear();
-    }
-
-    // 头部拖动：无边框窗口的标题栏就是这一行
-    private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        if (e.ButtonState == MouseButtonState.Pressed) DragMove();
+        MoviePanel.DataContext = null;
+        RefreshView();
     }
 
     private void Stop_Click(object sender, RoutedEventArgs e)
@@ -348,7 +412,6 @@ public sealed partial class SpeechWindow : Window
     private void SetStopButtonRunning(bool running)
     {
         StopButton.Content = running ? "结束" : "关闭";
-        StopButton.Style = (Style)FindResource(running ? "PrimaryButton" : typeof(Button));
     }
 
     // 只清显示，不动字幕服务的记账；无需绕回 App，事件本来就是空订阅
@@ -356,19 +419,24 @@ public sealed partial class SpeechWindow : Window
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
-    /// <summary>字幕行的展示形状：非终稿半透明，原文可选显示，终稿无译文时标「未翻译」。</summary>
-    public sealed record SpeechLineRow(
-        int SentenceId, string Source, string Target, bool ShowSource, bool IsFinal, bool IsUntranslated)
+    /// <summary>字幕行的展示形状：非终稿半透明，终稿无译文时标「未翻译」。</summary>
+    public sealed record SpeechLineRow(SpeechTranscriptLine Line, CaptionStart Cut)
     {
-        public static SpeechLineRow From(SpeechTranscriptLine line, bool showSource) =>
-            new(line.SentenceId, line.Source, line.Target, showSource, line.IsFinal, line.IsUntranslated);
+        private CaptionText Movie { get; } = Line.MovieText();
+        public int SentenceId => Line.SentenceId;
+        public string Source => Line.Source[Cut.Source..];
+        public string Target => Line.Target[Cut.Target..];
+        public bool IsFinal => Line.IsFinal;
+        public bool IsUntranslated => Line.IsUntranslated && Movie.Primary.Length == 0;
+        public IEnumerable<CaptionText> History => Line.HistoryText(Cut);
+        public string MovieSourceText => Movie.Secondary;
+        public string MovieTargetText => Movie.Primary;
+        public Visibility MovieSourceVisibility =>
+            string.IsNullOrWhiteSpace(MovieSourceText) ? Visibility.Collapsed : Visibility.Visible;
 
-        public Visibility SourceVisibility => ShowSource && Source.Length > 0
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-
-        public Visibility TargetVisibility => string.IsNullOrWhiteSpace(Target)
-            ? Visibility.Collapsed
+        // 等待译文时预留一行，让首行不会随回包上下跳。
+        public Visibility MovieTargetVisibility => string.IsNullOrWhiteSpace(MovieTargetText)
+            ? IsUntranslated ? Visibility.Collapsed : Visibility.Hidden
             : Visibility.Visible;
 
         public Visibility UntranslatedVisibility => IsUntranslated ? Visibility.Visible : Visibility.Collapsed;

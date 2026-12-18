@@ -1,0 +1,202 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
+using FastTranslation.Core;
+using FastTranslation.Platform.Windows;
+using Microsoft.Win32;
+
+namespace FastTranslation.App.Speech;
+
+public sealed partial class SpeechWindow
+{
+    private const double BottomInset = 80;
+    private const double MovieMinHeight = 136;
+    private const double HistoryMinHeight = 200;
+    private const double CaptionInsets = 50;
+    private const double CompactWidth = 440;
+    private const double CompactPairHeight = 43;
+    private const double PairHeight = 52;
+    private Size _otherSize = new(720, 320);
+    private bool _keyboardNavigation;
+    private bool _followQueued;
+
+    private bool IsMovie => MoviePanel.Visibility == Visibility.Visible;
+
+    private void InitializeLayout()
+    {
+        FontScaleSlider.Maximum = AppSettings.MaxSpeechFontScale;
+        FontScaleSlider.Minimum = AppSettings.MinSpeechFontScale;
+        SetAppearance(AppSettings.Default());
+        MovieSource.IsVisibleChanged += (_, _) => FitContent();
+        IsVisibleChanged += (_, _) =>
+        {
+            // 截图前会临时隐藏整窗，独立的 Popup 不能留在截取区域里。
+            if (!IsVisible) AppearancePopup.IsOpen = false;
+        };
+        MouseEnter += (_, _) => UpdateControls();
+        MouseLeave += (_, _) => UpdateControls();
+        PreviewMouseDown += (_, _) => _keyboardNavigation = false;
+        PreviewKeyDown += (_, _) =>
+        {
+            _keyboardNavigation = true;
+            UpdateControls();
+        };
+        Deactivated += (_, _) =>
+        {
+            _keyboardNavigation = false;
+            UpdateControls();
+        };
+        SizeChanged += (_, _) => FitContent();
+        MoviePanel.SizeChanged += (_, _) => UpdateControls();
+        DpiChanged += (_, _) => ScheduleFit();
+        SourceInitialized += (_, _) => SystemEvents.DisplaySettingsChanged += DisplaySettingsChanged;
+        Closed += (_, _) =>
+        {
+            SystemEvents.DisplaySettingsChanged -= DisplaySettingsChanged;
+            _timer.Stop();
+        };
+    }
+
+    private void FitContent()
+    {
+        // 最窄时优先保住拖动区和全部会话操作，完整状态仍可在拖动区悬停查看。
+        UsageText.Visibility = ActualWidth < 596 ? Visibility.Collapsed : Visibility.Visible;
+        ElapsedText.Visibility = ActualWidth < 461 ? Visibility.Collapsed : Visibility.Visible;
+        // v229：大字号不能再按默认行高预留两行，否则最矮窗口会截掉译文。单语时把空出的高度留给主行。
+        var compact = ActualHeight < 152 || ActualWidth < CompactWidth;
+        var scale = FontScaleSlider.Value / 100;
+        MovieSource.FontSize = (compact ? 14 : 16) * scale;
+        MovieTarget.FontSize = (compact ? 17 : 21) * scale;
+        var available = (ActualHeight - CaptionInsets) / scale;
+        MovieSource.MaxLines = Math.Max(1, (int)(available / (compact ? CompactPairHeight : PairHeight)));
+        MovieTarget.MaxLines = MovieSource.Visibility == Visibility.Visible
+            ? MovieSource.MaxLines
+            : Math.Max(1, (int)(available / (compact ? 24 : 29)));
+        FollowLiveCaption();
+    }
+
+    private void FollowLiveCaption()
+    {
+        if (!IsMovie || _followQueued) return;
+        // v225：无分段提示或窄窗长句也可能一直没有终稿。等绑定更新后合并本帧的定位，不移动选区。
+        _followQueued = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
+        {
+            _followQueued = false;
+            if (!IsVisible || !IsMovie || SelectedCaption() is not null) return;
+            Follow(MovieSource);
+            Follow(MovieTarget);
+        });
+
+        static void Follow(TextBox box)
+        {
+            if (!box.IsVisible) return;
+            // 划选结束后即使键盘焦点已离开，WPF 也可能把旧插入点滚回首行，抵消 ScrollToEnd。
+            if (box.SelectionLength == 0) box.CaretIndex = box.Text.Length;
+            box.ScrollToEnd();
+        }
+    }
+
+    private void UpdateControls()
+    {
+        var show = !IsMovie || !_running || IsMouseOver || _keyboardNavigation || AppearancePopup.IsOpen || MoviePanel.DataContext is null;
+        ControlsBar.Visibility = show ? Visibility.Visible : Visibility.Hidden;
+        // 隐藏操作栏后只衬文字所在的区域，同语种收成一行时衬底也一起收窄。
+        var top = ControlsBar.ActualHeight + ControlsBar.Margin.Top + ControlsBar.Margin.Bottom;
+        var inset = Math.Max(0, (ActualHeight - top - MoviePanel.ActualHeight) / 2 - 16);
+        Backdrop.Margin = show ? default : new Thickness(0, top + inset, 0, inset);
+    }
+
+    private void Mode_Click(object sender, RoutedEventArgs e)
+    {
+        var movie = !IsMovie;
+        var monitor = MonitorWorkArea.ForWindow(this);
+        var anchor = PointToScreen(new Point(ActualWidth / 2, ActualHeight));
+        var size = _otherSize;
+        _otherSize = new Size(ActualWidth, ActualHeight);
+        MinHeight = movie ? MovieMinHeight : HistoryMinHeight;
+        MoviePanel.Visibility = movie ? Visibility.Visible : Visibility.Collapsed;
+        LineScroll.Visibility = movie ? Visibility.Collapsed : Visibility.Visible;
+        ModeButton.Content = movie ? "全文" : "字幕";
+        Backdrop.SetResourceReference(Border.BackgroundProperty, movie ? "CinemaBackdropBrush" : "SurfaceBrush");
+        Backdrop.BorderThickness = movie ? default : new Thickness(1);
+        Backdrop.SetResourceReference(Border.BorderBrushProperty, "HairBrush");
+        StateText.SetResourceReference(TextBlock.ForegroundProperty,
+            movie ? "CinemaSecondaryBrush" : "TextPrimaryBrush");
+        // 以底边中点为锚切换，避免切到更高的全文视图后操作区落到任务栏外。
+        Place(monitor, anchor, size);
+        RefreshView();
+        if (!movie) LineScroll.ScrollToEnd();
+    }
+
+    private void PlaceAtBottom()
+    {
+        // v213：首帧之前就按鼠标所在屏幕的物理工作区定位，避免先在默认位置闪一帧。
+        var monitor = MonitorWorkArea.ForPoint(WindowsSelectionCapture.CurrentCursorPoint());
+        var work = monitor.WorkPhysical;
+        Place(monitor, new Point(work.X + work.Width / 2.0, work.Y + work.Height - BottomInset * monitor.ScaleY),
+            new Size(Width, Height));
+    }
+
+    private void DisplaySettingsChanged(object? sender, EventArgs e) => ScheduleFit();
+
+    private void ScheduleFit()
+    {
+        // 系统事件可能来自非 UI 线程，且跨屏换 DPI 时 WPF 会先应用系统建议的位置。
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            if (IsVisible) Place(MonitorWorkArea.ForWindow(this),
+                PointToScreen(new Point(ActualWidth / 2, ActualHeight)), new Size(ActualWidth, ActualHeight));
+        });
+    }
+
+    private void Place(MonitorWorkArea.Placement monitor, Point bottomCenter, Size size)
+    {
+        var work = monitor.WorkPhysical;
+        var width = Math.Min(work.Width, (int)Math.Round(size.Width * monitor.ScaleX));
+        var height = Math.Min(work.Height, (int)Math.Round(size.Height * monitor.ScaleY));
+        var x = Math.Clamp((int)Math.Round(bottomCenter.X - width / 2.0), work.X, work.X + work.Width - width);
+        var y = Math.Clamp((int)Math.Round(bottomCenter.Y - height), work.Y, work.Y + work.Height - height);
+        // v222：跨屏时同时设置像素尺寸，WPF 会再按新 DPI 缩放一次（720 DIP 变成 411）。
+        // 先只移动，让系统维持逻辑尺寸；DpiChanged 后再按新屏幕工作区收边。
+        if (MonitorWorkArea.ForWindow(this).ScaleX != monitor.ScaleX)
+            MonitorWorkArea.SetPhysicalPosition(this, x, y);
+        else
+            MonitorWorkArea.SetPhysicalBounds(this, new ScreenRect(x, y, width, height));
+    }
+
+    private void Grip_DragDelta(object sender, DragDeltaEventArgs e)
+    {
+        if (sender is not Thumb grip) return;
+        var monitor = MonitorWorkArea.ForWindow(this);
+        var dx = (int)Math.Round(e.HorizontalChange * monitor.ScaleX);
+        var dy = (int)Math.Round(e.VerticalChange * monitor.ScaleY);
+        if (grip == MoveGrip)
+        {
+            var anchor = PointToScreen(new Point(ActualWidth / 2, ActualHeight));
+            Place(MonitorWorkArea.ForPoint(WindowsSelectionCapture.CurrentCursorPoint()),
+                new Point(anchor.X + dx, anchor.Y + dy), new Size(ActualWidth, ActualHeight));
+            return;
+        }
+
+        // Thumb 给出相对当前边的 DIP 位移。先转物理像素，只夹住正在拖的边，对边必须保持原位。
+        var work = monitor.WorkPhysical;
+        var origin = PointToScreen(new Point());
+        var left = (int)Math.Round(origin.X);
+        var top = (int)Math.Round(origin.Y);
+        var right = left + (int)Math.Round(ActualWidth * monitor.ScaleX);
+        var bottom = top + (int)Math.Round(ActualHeight * monitor.ScaleY);
+        var minWidth = (int)Math.Ceiling(MinWidth * monitor.ScaleX);
+        var minHeight = (int)Math.Ceiling(MinHeight * monitor.ScaleY);
+        if (grip.HorizontalAlignment == HorizontalAlignment.Left)
+            left = Math.Clamp(left + dx, work.X, Math.Max(work.X, right - minWidth));
+        if (grip.HorizontalAlignment == HorizontalAlignment.Right)
+            right = Math.Clamp(right + dx, Math.Min(left + minWidth, work.X + work.Width), work.X + work.Width);
+        if (grip.VerticalAlignment == VerticalAlignment.Top)
+            top = Math.Clamp(top + dy, work.Y, Math.Max(work.Y, bottom - minHeight));
+        if (grip.VerticalAlignment == VerticalAlignment.Bottom)
+            bottom = Math.Clamp(bottom + dy, Math.Min(top + minHeight, work.Y + work.Height), work.Y + work.Height);
+        MonitorWorkArea.SetPhysicalBounds(this, new ScreenRect(left, top, right - left, bottom - top));
+    }
+}

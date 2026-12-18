@@ -96,6 +96,22 @@ public static class LanguageCatalog
     private static readonly IReadOnlyDictionary<string, LanguageInfo> ByApiName =
         Languages.ToDictionary(l => l.ApiName, StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>实时同传可选的目标代码与显示名。只补同传特有的名称，不扩充标准翻译的语种表。</summary>
+    public static IReadOnlyDictionary<string, string> LiveTranslationTargets { get; } =
+        Speech.LiveTargetCodes.All.ToDictionary(code => code, code => code switch
+        {
+            "zh" => "中文",
+            "yue" => "粤语",
+            "nb" => "挪威语（书面）",
+            "fil" => "菲律宾语",
+            "ast" => "阿斯图里亚斯语",
+            "ceb" => "宿务语",
+            "jv" => "爪哇语",
+            "ky" => "吉尔吉斯语",
+            "tg" => "塔吉克语",
+            _ => ByCode[code].DisplayName
+        }, StringComparer.Ordinal).AsReadOnly();
+
     public static bool TryGet(string code, out LanguageInfo info)
     {
         info = code is null ? null! : ByCode.GetValueOrDefault(code)!;

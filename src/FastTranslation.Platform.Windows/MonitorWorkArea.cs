@@ -48,6 +48,16 @@ public static class MonitorWorkArea
         return true;
     }
 
+    /// <summary>按物理像素一次调整浮窗的位置和尺寸，不激活窗口。</summary>
+    public static void SetPhysicalBounds(Window window, ScreenRect bounds)
+    {
+        // 拖左边或上边时，若先改 WPF 尺寸再挪窗口，另一边会在两次布局之间来回跳。
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero) return;
+        NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_TOPMOST, bounds.X, bounds.Y,
+            bounds.Width, bounds.Height, NativeMethods.SWP_NOACTIVATE);
+    }
+
     public static Placement ForWindow(Window window)
     {
         var hwnd = new WindowInteropHelper(window).Handle;

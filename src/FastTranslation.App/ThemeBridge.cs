@@ -40,6 +40,11 @@ internal static class ThemeBridge
         Set(r, "TextPrimaryBrush", c.TextPrimary);
         Set(r, "TextSecondaryBrush", c.TextSecondary);
         Set(r, "TextMutedBrush", c.TextMuted);
+        // 电影字幕覆盖视频而不是应用页面，浅灰底和深色字成对使用，全文视图仍跟随主题。
+        Set(r, "CinemaBackdropBrush", ThemePalette.CinemaBackdrop);
+        Set(r, "CinemaTextBrush", ThemePalette.Light.TextPrimary);
+        Set(r, "CinemaSecondaryBrush", ThemePalette.CinemaSecondary);
+        Set(r, "CinemaHoverBrush", ThemePalette.CinemaHover);
         Set(r, "DangerBrush", c.Danger);
         Set(r, "OnBrandTextBrush", c.OnBrandText);
         // v69：品牌色当文字用的那一支，和 BrandBrush 分开——描边和图标继续用 Brand。

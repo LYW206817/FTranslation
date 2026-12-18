@@ -883,24 +883,23 @@ public partial class App : Application, IResultPresenter
                     {
                         speechWindow.ShowLine(new SpeechTranscriptLine(1,
                             "Revenue is up twelve percent year over year.",
-                            "营收同比增长了百分之十二。", true, DateTimeOffset.Now), true, _settings.SpeechMaxSentences);
+                            "营收同比增长了百分之十二。", true, DateTimeOffset.Now), _settings.SpeechMaxSentences);
                         speechWindow.ShowLine(new SpeechTranscriptLine(2,
                             "We're seeing strong demand in the enterprise segment.",
-                            "", true, DateTimeOffset.Now), true, _settings.SpeechMaxSentences);
+                            "", true, DateTimeOffset.Now), _settings.SpeechMaxSentences);
                         speechWindow.ShowLine(new SpeechTranscriptLine(3,
                             "Margins held steady through the quarter.",
-                            "", false, DateTimeOffset.Now), true, _settings.SpeechMaxSentences);
+                            "", false, DateTimeOffset.Now), _settings.SpeechMaxSentences);
                         speechWindow.SetUsage(240);
                         return;
                     }
-                    var show = _settings.SpeechShowSource;
                     var max = _settings.SpeechMaxSentences;
                     speechWindow.ShowLine(new SpeechTranscriptLine(1, "And that brings us to the quarterly numbers.",
-                        "这就把我们带到了本季度的数字。", true, DateTimeOffset.Now), show, max);
+                        "这就把我们带到了本季度的数字。", true, DateTimeOffset.Now), max);
                     speechWindow.ShowLine(new SpeechTranscriptLine(2, "Revenue is up twelve percent year over year.",
-                        "营收同比增长了百分之十二。", true, DateTimeOffset.Now), show, max);
+                        "营收同比增长了百分之十二。", true, DateTimeOffset.Now), max);
                     speechWindow.ShowLine(new SpeechTranscriptLine(3, "We're seeing strong demand in the enterprise segment.",
-                        "企业级市场的需求非常强劲。", false, DateTimeOffset.Now), show, max);
+                        "企业级市场的需求非常强劲。", false, DateTimeOffset.Now), max);
                     speechWindow.SetUsage(840);
                     if (uitest == "speech-window-paused") speechWindow.PauseSession();
                 }
@@ -1697,6 +1696,8 @@ public partial class App : Application, IResultPresenter
             args.Cancel = true;      // 关闭按钮是收进托盘；真正退出在 托盘 → 退出
             window.Hide();
         };
+        window.SetSpeechTargetLocked(_speechStarting is not null || _speechCoordinator is not null
+            || _speechWindow is { IsPaused: true });
         _mainWindow = window;
         return window;
     }
@@ -2089,6 +2090,7 @@ public partial class App : Application, IResultPresenter
             return;
         }
         _mainWindow?.SetSpeechState(resume ? "正在恢复语音会话…" : "正在准备语音会话…", isError: false);
+        _mainWindow?.SetSpeechTargetLocked(true);
         _ = StartSpeechSessionAsync(account, resume);
     }
 
@@ -2097,6 +2099,8 @@ public partial class App : Application, IResultPresenter
         if (_speechWindow is { } existing) return existing;
 
         var window = new SpeechWindow();
+        window.SetAppearance(_settings);
+        window.AppearanceCommitted += SaveSpeechAppearance;
         window.StopRequested += OnSpeechStopRequested;
         window.PauseRequested += OnSpeechPauseRequested;
         window.ResumeRequested += OnSpeechResumeRequested;
@@ -2106,9 +2110,21 @@ public partial class App : Application, IResultPresenter
         return _speechWindow = window;
     }
 
+    private void SaveSpeechAppearance()
+    {
+        if (_speechWindow is not { } window || _settings.SpeechBackgroundTransparency == window.BackgroundTransparency
+            && _settings.SpeechFontScale == window.FontScale) return;
+        // 拖动只更新预览，收起面板或直接关窗时再落盘，不让连续写配置挡住字幕帧。
+        _settings.SpeechBackgroundTransparency = window.BackgroundTransparency;
+        _settings.SpeechFontScale = window.FontScale;
+        _settingsService.Save(_settings);
+    }
+
     private void OnSpeechWindowClosed(object? sender, EventArgs e)
     {
         if (sender is not SpeechWindow window) return;
+        SaveSpeechAppearance();
+        window.AppearanceCommitted -= SaveSpeechAppearance;
         window.Closed -= OnSpeechWindowClosed;
         window.StopRequested -= OnSpeechStopRequested;
         window.PauseRequested -= OnSpeechPauseRequested;
@@ -2121,6 +2137,10 @@ public partial class App : Application, IResultPresenter
         _speechWindow = null;
     }
 
+    private bool IsSpeechAudioInUse() => _reallyExiting || _speechStarting is not null
+        || _speechCoordinator is not null || !_speechEnding.IsCompleted
+        || Volatile.Read(ref _speechCaptureRestarting) != 0;
+
     private async Task StartSpeechSessionAsync(AccountCoordinator account, bool resume)
     {
         using var starting = new CancellationTokenSource();
@@ -2130,7 +2150,7 @@ public partial class App : Application, IResultPresenter
         {
             var window = GetOrCreateSpeechWindow();
             // 配额要查网络。先给浮窗一个可关闭的准备态，重开时留着上一轮的字幕供复制。
-            window.PrepareSession();
+            window.PrepareSession(resume ? window.LiveTargetLanguage : _settings.SpeechLiveTargetLanguage);
             // 服务端还可能占着上一轮的额度和并发位，等旧传输与采集退出再预检。
             await _speechEnding.WaitAsync(starting.Token).ConfigureAwait(true);
             await StartSpeechSessionCoreAsync(account, window, resume, generation, starting.Token).ConfigureAwait(true);
@@ -2150,6 +2170,7 @@ public partial class App : Application, IResultPresenter
         finally
         {
             _speechStarting = null;
+            _mainWindow?.SetSpeechTargetLocked(_speechCoordinator is not null || _speechWindow is { IsPaused: true });
         }
     }
 
@@ -2201,23 +2222,22 @@ public partial class App : Application, IResultPresenter
             _gatewayHttp);
         var options = new SpeechSessionOptions(
             SourceRate: 16000,
-            MaxSentences: _settings.SpeechMaxSentences);
-        var subtitles = new SpeechTranscriptService(
-            TranslateSpeechBatchAsync,
-            options);
+            MaxSentences: _settings.SpeechMaxSentences,
+            LiveTargetLanguage: window.LiveTargetLanguage);
+        var subtitles = new SpeechTranscriptService(options);
         var coordinator = new SpeechTranslationCoordinator(transport, subtitles);
         _speechTransport = transport;
         _speechSubtitles = subtitles;
         _speechCoordinator = coordinator;
         // v210: 事件可能来自已经被替换掉的旧会话（暂停后很快继续），必须核对身份，
         // 否则旧会话的失败/用量会作用到新会话上。
-        coordinator.TranscriptUpdated += line => Dispatcher.BeginInvoke(
-            DispatcherPriority.Background,
-            () =>
-            {
-                if (!ReferenceEquals(_speechCoordinator, coordinator)) return;
-                _speechWindow?.ShowLine(line, _settings.SpeechShowSource, _settings.SpeechMaxSentences);
-            });
+        void ShowCurrent(SpeechTranscriptLine line)
+        {
+            if (!ReferenceEquals(_speechCoordinator, coordinator)) return;
+            _speechWindow?.ShowLine(line, _settings.SpeechMaxSentences);
+        }
+        coordinator.TranscriptUpdated += subtitles.CreateLiveDisplayHandler(
+            action => Dispatcher.BeginInvoke(DispatcherPriority.Render, action), ShowCurrent);
         coordinator.Failed += message => Dispatcher.BeginInvoke(() =>
         {
             if (!ReferenceEquals(_speechCoordinator, coordinator)) return;
@@ -2244,9 +2264,12 @@ public partial class App : Application, IResultPresenter
             if (resume) window.ResumeSession();
             else window.BeginSession();
             StartSpeechCapture();
-            _mainWindow?.SetSpeechState("语音翻译进行中，字幕在浮窗", isError: false);
+            _mainWindow?.SetSpeechState("实时同传进行中，字幕在浮窗", isError: false);
         }
     }
+
+    private AudioResampler CreateSpeechResampler(int sampleRate, int channels) =>
+        new(sampleRate, channels, boostQuietSpeech: true);
 
     // 回环采集：设备给的是混音格式（典型 48k×2ch float32），重采样成 16k mono PCM16 喂给协调器。
     // 独立成方法是为了设备切换时只重建采集，字幕与网络连接都保得住
@@ -2257,7 +2280,7 @@ public partial class App : Application, IResultPresenter
         capture.Started += format =>
         {
             if (!ReferenceEquals(_speechCapture, capture)) return;
-            _speechResampler = new AudioResampler(format.SampleRate, format.Channels);
+            _speechResampler = CreateSpeechResampler(format.SampleRate, format.Channels);
         };
         capture.DataAvailable += block =>
         {
@@ -2293,17 +2316,9 @@ public partial class App : Application, IResultPresenter
             var stale = _speechCapture;
             _speechCapture = null;
             _speechResampler = null;
-            if (stale is not null)
-            {
-                // 同上：UI 线程不能等 Join(2s)，设备切换时窗口会假死
-                _ = Task.Run(() =>
-                {
-                    stale.Stop();
-                    stale.Dispose();
-                });
-            }
+            var staleEnding = stale is null ? Task.CompletedTask : Task.Run(stale.Dispose);
             // 给音频引擎留出端点切换的时间；设备失效后立刻重开常常拿不到新端点
-            await Task.Delay(1500).ConfigureAwait(true);
+            await Task.WhenAll(Task.Delay(1500), staleEnding).ConfigureAwait(true);
             // 设备切换期间可能已经结束并重开，旧回调不能替换新一轮的采集器。
             if (!ReferenceEquals(_speechCoordinator, coordinator)) return;
             StartSpeechCapture();
@@ -2349,20 +2364,6 @@ public partial class App : Application, IResultPresenter
         if (written > 0) coordinator.PushAudio(output[..written]);
     }
 
-    // 字幕服务的翻译回调：走文档链路同一个组合 provider（网关优先、失败回落自带 Key），
-    // 不能用 _translation——它「新请求取消上一在途」的语义会把并发的字幕批互相打断。
-    private async Task<string> TranslateSpeechBatchAsync(string text, CancellationToken cancellationToken)
-    {
-        var request = new TranslationRequest(
-            text,
-            "auto",
-            LanguageCatalog.ToApiName(_settings.SpeechTargetLanguage),
-            _settings.Model);
-        var result = await _documentProvider!.TranslateAsync(request, cancellationToken).ConfigureAwait(false);
-        if (result.Succeeded) return result.TranslatedText;
-        throw new InvalidOperationException(result.Error?.Message ?? "翻译失败");
-    }
-
     private void OnSpeechStopRequested() => EndSpeechSession(null);
 
     private void OnSpeechRestartRequested() => RequestSpeechSession(resume: false);
@@ -2382,7 +2383,9 @@ public partial class App : Application, IResultPresenter
     /// <summary>观察后台任务的异常。</summary>
     /// <remarks>fire-and-forget 的 Task 无人 await 时异常会被静默丢弃，语音链路一静默失败用户只看到窗口一直转圈，
     /// 所以统一收口到 EndSpeechSession 显示原因。</remarks>
-    private void Observe(Task task, string failureMessage) =>
+    private void Observe(Task task, string failureMessage)
+    {
+        var generation = Volatile.Read(ref _speechGeneration);
         _ = task.ContinueWith(
             t =>
             {
@@ -2390,11 +2393,16 @@ public partial class App : Application, IResultPresenter
                 // 任务链里的异常文本可能是英文 .NET 消息或空引用，界面只给可行动的中文结论。
                 Trace($"speech task failed: {failureMessage}: {ex.GetType().Name}: {ex.Message}");
                 Dispatcher.BeginInvoke(() =>
-                    EndSpeechSession(failureMessage + "，请稍后重试。"));
+                {
+                    // 设备重绑失败可能晚于用户重开，不得把新一轮也关掉。
+                    if (generation == Volatile.Read(ref _speechGeneration))
+                        EndSpeechSession(failureMessage + "，请稍后重试。");
+                });
             },
             CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted,
             TaskScheduler.Default);
+    }
 
     /// <summary>收尾失败时记录日志，旧会话的错误不应覆盖下一轮的准备状态。</summary>
     private async Task ObserveSessionEndAsync(Task cleanup, long generation)
@@ -2433,6 +2441,29 @@ public partial class App : Application, IResultPresenter
             finally
             {
                 await coordinator.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+    }
+
+    private async Task FinishLiveSessionAsync(SpeechTranslationCoordinator coordinator, Task? connecting,
+        SpeechTranscriptService subtitles, SpeechWindow window, long generation, bool paused)
+    {
+        // v224：结束已解除采集和常规 UI 回调，但同传还要收尾句。这条路径不发 MT，
+        // 只在旧窗口仍属本轮时补齐一次快照；快速继续会等本任务结束才启动下一条连接。
+        using (subtitles)
+        {
+            await StopThenDisposeAsync(coordinator, connecting).ConfigureAwait(true);
+            if (!ReferenceEquals(window, _speechWindow)
+                || generation != Volatile.Read(ref _speechGeneration) && !(paused && window.IsPaused)) return;
+            foreach (var line in subtitles.Snapshot())
+                window.ShowLine(line, _settings.SpeechMaxSentences);
+            if (paused && coordinator.SessionSeconds > 0)
+                window.CompletePausedUsage((long)(Math.Max(coordinator.SessionSeconds, SpeechQuotaGate.MinBilledSeconds)
+                    * SpeechQuotaGate.CharsPerSecond));
+            if (coordinator.HasUnconfirmedTail && generation == Volatile.Read(ref _speechGeneration))
+            {
+                window.ReportIncompleteTail();
+                _mainWindow?.SetSpeechState("同传结束时未收到确认，最后一句可能不完整。", isError: true);
             }
         }
     }
@@ -2487,7 +2518,12 @@ public partial class App : Application, IResultPresenter
         }
 
         var connectionEnding = Task.CompletedTask;
-        if (coordinator is not null)
+        if (coordinator is not null && subtitles is not null && _speechWindow is { } window)
+        {
+            connectionEnding = FinishLiveSessionAsync(coordinator, connecting, subtitles, window, generation, paused);
+            subtitles = null;
+        }
+        else if (coordinator is not null)
         {
             // v127: StopAsync 与 DisposeAsync 不能并发。Dispose 会释放传输层的 CTS 与
             // WebSocket，而 Stop 还在等 CloseAsync 并在 finally 里碰同一个 CTS，结果抛
@@ -2502,7 +2538,7 @@ public partial class App : Application, IResultPresenter
 
         _speechTransport = null;
         _speechSubtitles = null;
-        // 排队的字幕翻译按用户额度计费，会话结束后不能再继续跑（见 SpeechTranscriptService.Dispose）
+        _mainWindow?.SetSpeechTargetLocked(paused);
         subtitles?.Dispose();
         // 暂停保留累计值供「继续」，结束保留字幕供复制并提供「重新开始」。
         if (paused)
@@ -2512,7 +2548,7 @@ public partial class App : Application, IResultPresenter
         }
         else
         {
-            _speechWindow?.EndSession(error, subtitles?.DroppedCount ?? 0);
+            _speechWindow?.EndSession(error);
             _mainWindow?.SetSpeechState(error ?? "已结束", isError: error is not null);
         }
 

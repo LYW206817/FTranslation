@@ -101,6 +101,68 @@ public class SettingsServiceTests : IDisposable
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "ft-tests-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
+    public void Old_settings_keep_the_default_caption_size_and_light_background()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "settings.json"), """{"SpeechLiveTargetLanguage":"ja"}""");
+        var settings = new SettingsService(_dir).Load();
+        Assert.Equal("ja", settings.SpeechLiveTargetLanguage);
+        Assert.Equal(14, settings.SpeechBackgroundTransparency);
+        Assert.Equal(100, settings.SpeechFontScale);
+    }
+
+    [Theory]
+    [InlineData(45, 130, 45, 130)]
+    [InlineData(0, 80, 0, 80)]
+    [InlineData(100, 180, 100, 180)]
+    [InlineData(-5, 400, 0, 180)]
+    [InlineData(120, 0, 100, 80)]
+    public void Speech_appearance_round_trips_and_clamps_out_of_range_settings(
+        int transparency, int scale, int expectedTransparency, int expectedScale)
+    {
+        Directory.CreateDirectory(_dir);
+        var file = Path.Combine(_dir, "settings.json");
+        File.WriteAllText(file, $$"""{"SpeechBackgroundTransparency":{{transparency}},"SpeechFontScale":{{scale}},"SpeechLiveTargetLanguage":"de"}""");
+        var service = new SettingsService(_dir);
+        service.Save(service.Load());
+        var saved = service.Load();
+        Assert.Equal(expectedTransparency, saved.SpeechBackgroundTransparency);
+        Assert.Equal(expectedScale, saved.SpeechFontScale);
+        Assert.Equal("de", saved.SpeechLiveTargetLanguage);
+    }
+
+    [Theory]
+    [InlineData("""{"SpeechLiveTranslation":false,"SpeechTargetLanguage":"fr","SpeechShowSource":false}""", "zh")]
+    [InlineData("""{"SpeechLiveTranslation":false,"SpeechLiveTargetLanguage":"ja","SpeechTargetLanguage":"fr"}""", "ja")]
+    [InlineData("""{"SpeechLiveTargetLanguage":"auto"}""", "zh")]
+    public void Live_target_survives_upgrade_or_defaults_to_Chinese(string json, string target)
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "settings.json"), json);
+        var service = new SettingsService(_dir);
+        var settings = service.Load();
+        Assert.Equal(target, settings.SpeechLiveTargetLanguage);
+        service.Save(settings);
+        Assert.Equal(target, service.Load().SpeechLiveTargetLanguage);
+    }
+
+    [Fact]
+    public void Live_targets_use_their_own_provider_codes_and_all_have_labels()
+    {
+        var targets = LanguageCatalog.LiveTranslationTargets;
+        Assert.Equal(60, targets.Count);
+        Assert.Equal("粤语", targets["yue"]);
+        Assert.Contains("挪威语", targets["nb"]);
+        Assert.DoesNotContain("no", targets.Keys);
+        Assert.DoesNotContain("auto", targets.Keys);
+        Assert.All(targets, pair =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(pair.Value));
+            Assert.Equal(pair.Key, new AppSettings { SpeechLiveTargetLanguage = pair.Key }.SpeechLiveTargetLanguage);
+        });
+    }
+
+    [Fact]
     public void SaveLoad_RoundTrips()
     {
         var service = new SettingsService(_dir);
