@@ -9,7 +9,7 @@
   <img src="assets/screenshots/main-dark.png" width="46%" alt="主窗口 · 深色">
 </p>
 
-> 当前版本 **1.5.9** · Windows 10 1903 及以上 / Windows 11（x64）· 安装包自带 .NET 运行时
+> 当前版本 **1.5.10** · Windows 10 1903 及以上 / Windows 11（x64）· 安装包自带 .NET 运行时
 
 ## 功能
 
@@ -155,7 +155,7 @@
 
 ## 安装
 
-过渡版正式发布后，从 [官方 Releases](https://github.com/LYW206817/FTranslation-Updates/releases/latest) 或官网获取 `FastTranslation-1.5.9-Setup.exe`。旧版需要手动迁移一次。先从发布方独立提供的受信渠道确认过渡包 SHA-256 和项目 P-256 公钥指纹，再运行 `Get-FileHash -Algorithm SHA256 -LiteralPath .\FastTranslation-1.5.9-Setup.exe` 核对下载字节。哈希不符、找不到独立核验材料或 Windows 策略拒绝时停止安装。
+从 [官方 Releases](https://github.com/LYW206817/FTranslation-Updates/releases/latest) 或官网获取 `FastTranslation-1.5.10-Setup.exe`。不支持签名更新的旧版需要手动迁移一次。先从发布方独立提供的受信渠道确认安装包 SHA-256 和项目 P-256 公钥指纹，再运行 `Get-FileHash -Algorithm SHA256 -LiteralPath .\FastTranslation-1.5.10-Setup.exe` 核对下载字节。哈希不符、找不到独立核验材料或 Windows 策略拒绝时停止安装。
 
 通过浏览器手动下载后，Windows 可能显示未知发布者或 SmartScreen 提示，也可能按系统策略拦截。遇到拦截请停止。浏览器可能为下载文件附加来源标记，应用内下载的系统检查需另行验证。
 
