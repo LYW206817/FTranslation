@@ -4,7 +4,7 @@
 
 ## 前置事实
 
-- 主仓库 `LYW206817/FTranslation` 与更新仓库 `LYW206817/FTranslation-Updates` 都有人工下载 Release。客户端的固定人工入口是更新仓的 `releases/latest`，v2 下载使用 OSS。
+- 主仓库 `LYW206817/FTranslation` 与更新仓库 `LYW206817/FTranslation-Updates` 都有人工下载 Release。客户端的固定人工入口是更新仓的 `releases/latest`，自 1.5.10 起 v2 安装包使用绑定 Cloudflare R2 的 `https://download.ftranslation.cn/`；1.5.9 及以前的历史签名清单保留原 OSS URL。禁止把 `r2.dev` 开发地址写入正式清单。
 - `publish/` 整个目录被 gitignore:里面被引用的脚本(`poll-manifest.sh`、`poll-manifest.ps1`、`chmread.py`)与 `publish/chm6` 都只存在于本机,换机器要重新准备。
 
 ## 打包流水线
@@ -34,11 +34,11 @@ dotnet publish src/FastTranslation.App/FastTranslation.App.csproj -c Release -r 
 各外部写操作须分别获授权。对最终安装包计算字节数和小写 SHA-256。如果选择使用 Authenticode，应先完成该签名再计算。v2 客户端强制验证项目 ECDSA P-256 清单签名，再校验安装包长度与 SHA-256。Windows 安全策略继续生效。浏览器手动下载可能带来源标记（MOTW）并出现未知发布者或 SmartScreen 提示。应用内下载由 HttpClient 写入本地，两条路径的来源标记、提示和拦截结果须分别在来宾实测。
 
 1. 在本地准备纯 v2 草稿，根字段为 `schema`（`fasttranslation.update.v2`）、`payload`（`version/url/sha256/size/notes`）及空 `signature`。用 Core 同一规范化方法导出待签字节。仅在受控签名环境对字节作 ECDSA SHA-256 签名，返回 RFC 3279 DER 的 Base64，私钥留在签名环境。
-2. 合并签名，准备逐字节相同的两份 v2 清单。预检只读取文件，覆盖真实载荷 DLL 公钥、清单签名、最终包大小和哈希、指定 OSS URL 和精确清单目的地。预检通过仍需来宾验收。
-3. 上传全新不可变 OSS 对象 `FastTranslation-<ver>-Setup.exe`，验证 HEAD、Range 和回读 SHA-256。两仓各用本仓已核对的提交创建 Release，上传同一包。核对 `state=uploaded`、`digest` 和两仓的 `releases/latest`。准备官网和独立受信渠道发布的首装包及 SPKI 指纹核验材料。
+2. 合并签名，准备逐字节相同的两份 v2 清单。预检只读取文件，覆盖真实载荷 DLL 公钥、清单签名、最终包大小和哈希、该版本获准的下载 URL 和精确清单目的地。预检通过仍需来宾验收。
+3. 上传全新不可变的下载对象 `FastTranslation-<ver>-Setup.exe`，验证 HEAD、Range 和回读 SHA-256。两仓各用本仓已核对的提交创建 Release，上传同一包。核对 `state=uploaded`、`digest` 和两仓的 `releases/latest`。准备官网和独立受信渠道发布的首装包及 SPKI 指纹核验材料。
 4. 在隔离 Windows 来宾验证最终过渡包。按实际安装目录检查嵌入的正式 SPKI 指纹及部署清单全量载荷，排除有记录的 Inno 生成卸载文件。按下文记录系统策略、用户取消、旧进程超时停止和原目录更新重启的来宾证据。首个更高版本要等隔离升级闭环；过渡版首发可暂留 v2 清单为空或发布等于过渡版本的签名清单。
 5. 备份两源和官网，官网和固定 Release 入口就绪后分别切换 Pages 和 ECS，各自实测后继续。唯一允许写入的清单目标是更新仓 `main:v2/version.json`（对应 `https://lyw206817.github.io/FTranslation-Updates/v2/version.json`）和 ECS `/var/www/fasttranslation-updates/v2/version.json`（对应 `https://ftranslation.cn/updates/v2/version.json`）。发布前回读旧主源 `https://ftranslation.cn/updates/version.json` 和旧 Pages `https://lyw206817.github.io/FTranslation-Updates/version.json`，逐源记录原始响应字节数与 SHA-256，并核对更新仓 `main:version.json` 的内容。每次生产清单写入前后（包括回退或停发）重复逐源回读，与各自的发布前基线比较。旧路径内容发生变化时，停止后续写入并记录差异。GitHub Contents 写入使用该 v2 文件的当前 blob SHA，Pages 的 600 秒仅作排查窗口。
-6. 发布后逐源回读比对 v2 字节与签名，分别回读两个旧源并对照各自基线，核对更新仓根清单未变。核对官网、两仓上架资产和 OSS 摘要一致，记录结果。出现问题时分别回退两源到上一可用 v2 或停止两源，紧急时按授权停止坏包的 OSS 和人工资产访问并保留原字节。已缓存或安装的副本需单独处置，已升级用户通过更高版本前滚。项目密钥丢失或疑似泄露先停发，再独立核验新锚并人工桥接。旧源和既有 OSS 对象不可用于回写回退。
+6. 发布后逐源回读比对 v2 字节与签名，分别回读两个旧源并对照各自基线，核对更新仓根清单未变。核对官网、两仓上架资产和下载对象摘要一致，记录结果。出现问题时分别回退两源到上一可用 v2 或停止两源，紧急时按授权停止坏包的下载对象和人工资产访问并保留原字节。已缓存或安装的副本需单独处置，已升级用户通过更高版本前滚。项目密钥丢失或疑似泄露先停发，再独立核验新锚并人工桥接。旧源和既有下载对象不可用于回写回退。
 
 ```powershell
 $tool = 'tools/qa/UpdateRelease/UpdateRelease.csproj'

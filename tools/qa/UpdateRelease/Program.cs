@@ -5,8 +5,6 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using FastTranslation.Core;
 
-const string SetupOrigin = "https://ft-download.oss-cn-hangzhou.aliyuncs.com/";
-
 try
 {
     switch (args)
@@ -111,8 +109,12 @@ static UpdateManifest ReadSignedManifest(string path, string assembly, string pi
     var key = GetOfficialEmbeddedKey(assembly, pin);
     if (!manifest.VerifySignature(key))
         throw new InvalidDataException("The v2 manifest signature failed against the approved embedded key.");
-    if (manifest.DownloadUrl != SetupOrigin + SetupFileName(manifest.Version))
-        throw new InvalidDataException("The signed URL must be the immutable versioned Setup in the designated OSS bucket.");
+    // 旧签名清单的 URL 冻结，用于核对 1.5.9 及更早版本；新版只接受正式下载域名和精确包名。
+    var setupOrigin = manifest.Version.CompareTo(new ReleaseVersion(1, 5, 10, 0)) >= 0
+        ? "https://download.ftranslation.cn/"
+        : "https://ft-download.oss-cn-hangzhou.aliyuncs.com/";
+    if (manifest.DownloadUrl != setupOrigin + SetupFileName(manifest.Version))
+        throw new InvalidDataException("The signed URL must be the exact immutable Setup URL for this release's approved origin.");
     return manifest;
 }
 
