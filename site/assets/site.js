@@ -53,16 +53,19 @@
     document.getElementById('demo-instruction').textContent = '译文已在原文旁显示 · 此处为交互示意';
   });
 
+  const scroller = document.querySelector('.page-scroll');
   const setupAccentPreview = () => {
     const screenshot = document.getElementById('app-screenshot');
     const preview = document.getElementById('accent-preview');
     const caption = document.getElementById('accent-caption');
-    const player = document.querySelector('.accent-play');
     const buttons = [...document.querySelectorAll('.accent-switch [data-accent]')];
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
     const frameMs = 3600;
+    const visibleRatio = 0.08;
+    const canObserve = 'IntersectionObserver' in window;
     let current = 0;
-    let timer = null;
+    let timer;
+    let inView = !canObserve;
 
     const show = (index) => {
       current = index;
@@ -76,28 +79,31 @@
       buttons.forEach((button, choice) => button.setAttribute('aria-pressed', String(choice === index)));
     };
 
-    const stop = () => {
-      if (timer === null) return;
-      clearInterval(timer);
-      timer = null;
-      player.querySelector('span').textContent = '播放配色';
-      player.querySelector('use').setAttribute('href', '#i-play');
-      caption.setAttribute('aria-live', 'polite');
+    const schedule = () => {
+      clearTimeout(timer);
+      if (!inView || document.hidden || reducedMotion.matches) return;
+      timer = setTimeout(() => {
+        // 自动切换不打断阅读器；用户手动选色才读出当前说明。
+        caption.setAttribute('aria-live', 'off');
+        show((current + 1) % buttons.length);
+        schedule();
+      }, frameMs);
     };
-    player.addEventListener('click', () => {
-      if (timer !== null) return stop();
-      caption.setAttribute('aria-live', 'off');
-      player.querySelector('span').textContent = '暂停播放';
-      player.querySelector('use').setAttribute('href', '#i-pause');
-      show((current + 1) % buttons.length);
-      timer = setInterval(() => show((current + 1) % buttons.length), frameMs);
-    });
     buttons.forEach((button, index) => button.addEventListener('click', () => {
-      stop();
+      caption.setAttribute('aria-live', 'polite');
       show(index);
+      schedule();
     }));
-    document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
-    reducedMotion.addEventListener('change', () => { if (reducedMotion.matches) stop(); });
+    if (canObserve) {
+      // 在看预览时才轮播，离开页面或切后台不再切换、预加载图片。
+      new IntersectionObserver(([entry]) => {
+        inView = entry.isIntersecting && entry.intersectionRatio >= visibleRatio;
+        schedule();
+      }, { root: scroller, threshold: visibleRatio }).observe(preview);
+    }
+    document.addEventListener('visibilitychange', schedule);
+    reducedMotion.addEventListener('change', schedule);
+    schedule();
   };
   setupAccentPreview();
 
@@ -124,7 +130,6 @@
   // 最后再显示增强控件，脚本缺失或未执行时，静态示例与下载入口仍可完整阅读。
   document.documentElement.classList.add('js');
 
-  const scroller = document.querySelector('.page-scroll');
   const scrollKeys = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '];
   document.addEventListener('keydown', (event) => {
     // v196：未聚焦任何控件时，把浏览器的原生翻页交给正文；不接管按钮、链接或弹窗里的按键。
@@ -161,14 +166,6 @@
 
   const setupScrollReveal = () => {
     if (!('IntersectionObserver' in window)) return;
-    const plans = document.getElementById('plan-cards');
-    const planMotion = document.querySelector('.plan-motion');
-    planMotion.parentElement.hidden = false;
-    planMotion.addEventListener('click', () => {
-      const paused = plans.classList.toggle('is-paused');
-      planMotion.querySelector('span').textContent = paused ? '播放卡片动效' : '暂停卡片动效';
-      planMotion.querySelector('use').setAttribute('href', paused ? '#i-play' : '#i-pause');
-    });
     const motion = matchMedia('(prefers-reduced-motion: reduce)');
     // v168：主题开关和问答按钮保持位置，避免入场位移让刚滚到这里的第一次点击落空。
     const scenes = {

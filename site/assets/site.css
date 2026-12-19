@@ -318,9 +318,6 @@ kbd { font: inherit; font-size: 10px; padding: 2px 7px; border: 1px solid var(--
 [data-accent="lake"] { --preview-accent: #0E7EA8; --preview-wash: #BFE8F5; }
 [data-accent="violet"] { --preview-accent: #5B36F0; --preview-wash: var(--dream-violet); }
 .accent-switch button span { width: 10px; height: 10px; flex: 0 0 auto; border-radius: 50%; background: var(--preview-accent); }
-.preview-play { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--page); color: var(--brand-ink); font-size: 12px; }
-.preview-play:hover { background: var(--brand-soft); }
-.preview-play .icon { width: 16px; height: 16px; }
 .app-preview { padding: 28px 28px 0; border: 1px solid var(--dream-glass); border-radius: 24px; background: radial-gradient(ellipse at 28% 5%, var(--dream-panel-white), transparent 65%), linear-gradient(120deg, var(--preview-wash), var(--dream-panel-violet)); overflow: hidden; box-shadow: 0 18px 60px -40px rgb(49 54 136 / 55%), 0 0 0 1px var(--dream-rule); }
 .app-preview img { width: 100%; border-radius: 8px; box-shadow: var(--shadow); aspect-ratio: 1750 / 1140; object-fit: contain; }
 .app-preview figcaption { padding: 14px 4px; text-align: center; font-size: 10px; color: var(--secondary); }
@@ -332,7 +329,6 @@ kbd { font: inherit; font-size: 10px; padding: 2px 7px; border: 1px solid var(--
 .center-heading { text-align: center; margin-bottom: 46px; }
 .center-heading h2 { font-size: clamp(28px, 3vw, 38px); }
 .center-heading > p { font-size: 14px; color: var(--secondary); margin-top: 18px; line-height: 1.9; }
-.plan-controls { justify-content: flex-end; margin-bottom: 8px; }
 .plans { position: relative; display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px; padding: 28px 12px 36px; isolation: isolate; }
 /* v163：光底超出卡组会在 320px 屏幕撑出横向滚动，径向渐变在组内自然收边。 */
 .plans::before { content: ""; position: absolute; inset: 45% 0 -10px; z-index: -1; pointer-events: none; background: radial-gradient(ellipse, var(--plan-glow), transparent 68%); }
@@ -440,9 +436,8 @@ body:has(.contact-dialog[open]) .page-scroll { overflow-y: hidden; }
 .scroll-reveal[data-reveal="fade"] { --reveal-name: fade-in; }
 .scroll-reveal.is-visible { opacity: 1; animation: var(--reveal-name) .72s var(--entrance-ease) var(--reveal-delay, 0ms) both; }
 /* v173：入场结束后才接上循环起伏，独立位移保留卡片原来的倾角和悬停回正。 */
+/* 套餐卡进入视口后持续起伏；减少动态的媒体查询仍会停用动画。 */
 .plan.scroll-reveal.is-visible { animation: rise-in .72s var(--entrance-ease) var(--reveal-delay, 0ms) both, plan-drift 4.4s ease-in-out calc(.72s + var(--reveal-delay, 0ms) + var(--plan-drift-delay, 0s)) infinite; }
-.plans.is-paused .plan.is-visible, .plan.is-visible:hover { animation-play-state: running, paused; }
-.plans.is-paused .plan::after, .plan.is-visible:hover::after { animation-play-state: paused; }
 .plan.scroll-reveal:focus-within { opacity: 1; animation: none; }
 @keyframes plan-drift { 0%, 100% { translate: 0 0; } 50% { translate: 0 -13px; } }
 .capture-feature.is-visible .capture-translated, .speech-feature.is-visible .subtitle-art { animation: iris-in .8s var(--entrance-ease) .16s both; }
@@ -677,7 +672,6 @@ main { overflow-x: clip; }
   .interface-toolbar { margin-bottom: 12px; }
   .interface-toolbar > span { font-size: 10px; }
   .accent-switch button { padding-inline: 11px; font-size: 10px; }
-  .preview-play { font-size: 11px; }
   .app-preview { padding: 9px 9px 0; border-radius: 10px; }
   .app-preview img { border-radius: 4px; }
   .app-preview figcaption { font-size: 9px; padding: 10px 0; }
@@ -747,6 +741,5 @@ main { overflow-x: clip; }
   .page-scroll { scroll-behavior: auto; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .scroll-reveal { opacity: 1; translate: none; }
-  .js .plan-controls.enhanced-only { display: none !important; }
   .plan:nth-child(n), .plan:focus-within { transform: none; }
 }
