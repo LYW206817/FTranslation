@@ -274,8 +274,11 @@ public sealed partial class SpeechWindow : Window
     private void RefreshView()
     {
         var current = _lines.LastOrDefault();
-        // 同传收到新片便显示，用户正在划选时保留当前文字。
-        if (IsMovie && SelectedCaption() is null && !ReferenceEquals(MoviePanel.DataContext, current))
+        // 同传下一条发言只有原文时也先保留整对。终稿确实未译则照常提示；标准模式继续立即显示原文。
+        var keepPrevious = current is { IsFinal: false, MovieTargetVisibility: Visibility.Hidden }
+            && MoviePanel.DataContext is SpeechLineRow previous
+            && previous.SentenceId < current.SentenceId && previous.MovieTargetVisibility == Visibility.Visible;
+        if (IsMovie && SelectedCaption() is null && !keepPrevious && !ReferenceEquals(MoviePanel.DataContext, current))
         {
             MoviePanel.DataContext = current;
             FollowLiveCaption();
@@ -422,7 +425,7 @@ public sealed partial class SpeechWindow : Window
     /// <summary>字幕行的展示形状：非终稿半透明，终稿无译文时标「未翻译」。</summary>
     public sealed record SpeechLineRow(SpeechTranscriptLine Line, CaptionStart Cut)
     {
-        private CaptionText Movie { get; } = Line.MovieText();
+        private CaptionText Movie { get; } = Line.MovieText(Cut);
         public int SentenceId => Line.SentenceId;
         public string Source => Line.Source[Cut.Source..];
         public string Target => Line.Target[Cut.Target..];

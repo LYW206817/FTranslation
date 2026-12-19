@@ -8,12 +8,24 @@ public sealed partial record SpeechTranscriptLine
     internal string? LiveLanguage { get; init; }
     internal CaptionStart[] Boundaries { get; init; } = [];
 
-    /// <summary>当前片的字幕；异语种保留两路文字。</summary>
-    public CaptionText MovieText()
+    /// <summary>当前的电影字幕；等待译文时可保留清空位置之后的上一对。</summary>
+    public CaptionText MovieText(CaptionStart cut = default)
     {
         var source = CurrentSource;
         var target = CurrentTarget;
-        return Pair(source, target, LiveLanguage is not null && IsSameLanguage(source, target, LiveLanguage));
+        if (LiveLanguage is not { } language) return Pair(source, target, false);
+        if (IsSameLanguage(source, target, language)) return Pair(source, target, true);
+        if (!string.IsNullOrWhiteSpace(target) || Cue.Target <= cut.Target || Cue.Source < cut.Source)
+            return Pair(source, target, false);
+
+        // v240：新片原文常比译文先到；这时平移两个起点会清空主行，且不能把旧译文配给新原文。
+        // 从清空边界之后保留上一整对，等新译文有可见字符再一起切换；全文仍使用原始快照。
+        var start = Boundaries.Length > 1 ? Boundaries[^2] : default;
+        if (start.Source < cut.Source || start.Target < cut.Target) start = cut;
+        var previousTarget = Target[start.Target..Cue.Target];
+        if (string.IsNullOrWhiteSpace(previousTarget)) return Pair(source, target, false);
+        var previousSource = Source[start.Source..Cue.Source];
+        return Pair(previousSource, previousTarget, IsSameLanguage(previousSource, previousTarget, language));
     }
 
     /// <summary>全文只在单语、双语发生切换时分组，保留整段划选。cut 为清空后可见的首对起点。</summary>

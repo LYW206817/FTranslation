@@ -61,6 +61,38 @@ public sealed class SpeechCaptionDisplayTests
     }
 
     [Fact]
+    public void Movie_holds_the_previous_pair_until_the_next_translation_has_visible_text()
+    {
+        using var service = Live();
+        const string a = "Gate five. ", b = "五号门。", c = "Take the stairs. ", d = "走楼梯。", e = "Go left.";
+        service.SubmitCaption(1, a, b, false);
+        service.SubmitCaption(1, a + c, b + d, false, new(a.Length, b.Length));
+
+        var next = new CaptionStart(a.Length + c.Length, b.Length + d.Length);
+        service.SubmitCaption(1, a + c + e, b + d + " ", false, next);
+        var waiting = Assert.Single(service.Snapshot());
+        Assert.Equal(new CaptionText(c, d), waiting.MovieText());
+        Assert.Equal(e, waiting.CurrentSource);
+        Assert.Equal(" ", waiting.CurrentTarget);
+        Assert.Equal(new CaptionText(a + c + e, b + d + " "), Assert.Single(waiting.HistoryText()));
+        Assert.Equal(new CaptionText(e, " "), waiting.MovieText(next));
+
+        service.SubmitCaption(1, a + c + e, b + d + "左转", false, next);
+        Assert.Equal(new CaptionText(e, "左转"), Assert.Single(service.Snapshot()).MovieText());
+    }
+
+    [Fact]
+    public void Movie_shows_native_source_without_waiting_for_a_duplicate_translation()
+    {
+        using var service = Live();
+        const string source = "Turn left. ", target = "向左转。", native = "到了就告诉我。";
+        service.SubmitCaption(1, source, target, false);
+        service.SubmitCaption(1, source + native, target, false, new(source.Length, target.Length));
+
+        Assert.Equal(new CaptionText("", native), Assert.Single(service.Snapshot()).MovieText());
+    }
+
+    [Fact]
     public void Queued_live_work_cannot_restore_evicted_or_disposed_captions()
     {
         using var service = new SpeechTranscriptService(new SpeechSessionOptions(16000, MaxSentences: 1));
