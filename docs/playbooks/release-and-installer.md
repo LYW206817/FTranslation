@@ -31,6 +31,8 @@ dotnet publish src/FastTranslation.App/FastTranslation.App.csproj -c Release -r 
 
 ## 发布一个版本(完整顺序)
 
+一次完整发版覆盖主仓 `main`、主仓和更新仓两个 Release、R2 新安装包、官网及两份签名清单。按当次授权范围执行；只问能否发布、只打包或只预检不触发线上写入。先检查待发改动与线上官网差异，防止用较旧的静态页覆盖新内容。版本、测试和提交范围确认后提交并推送，从核对过的提交构建正式包。**只打一次包**，两个 Release 可先建草稿，待 R2 下载验证通过、两仓附件齐全后再正式发布，最后切换官网和双源清单。各平台并非原子发布；如有失败，记录已完成的步骤，按相同版本和摘要续做，不能把失败的渠道记为完成。
+
 各外部写操作须分别获授权。对最终安装包计算字节数和小写 SHA-256。如果选择使用 Authenticode，应先完成该签名再计算。v2 客户端强制验证项目 ECDSA P-256 清单签名，再校验安装包长度与 SHA-256。Windows 安全策略继续生效。浏览器手动下载可能带来源标记（MOTW）并出现未知发布者或 SmartScreen 提示。应用内下载由 HttpClient 写入本地，两条路径的来源标记、提示和拦截结果须分别在来宾实测。
 
 1. 在本地准备纯 v2 草稿，根字段为 `schema`（`fasttranslation.update.v2`）、`payload`（`version/url/sha256/size/notes`）及空 `signature`。用 Core 同一规范化方法导出待签字节。仅在受控签名环境对字节作 ECDSA SHA-256 签名，返回 RFC 3279 DER 的 Base64，私钥留在签名环境。
@@ -51,6 +53,27 @@ dotnet run --project $tool -c Release -- attach $draft $derBase64File $signedMan
 dotnet run --project $tool -c Release -- precheck $appDll $pin $setup $signedManifest $otherCopy $selfHosted $pages
 # 发布获批并切换双源后执行，只读。
 dotnet run --project $tool -c Release -- check-published $signedManifest $appDll $pin
+```
+
+### R2 安装包：首次配置与逐版复用
+
+使用默认区域的 [R2 S3 凭据](https://developers.cloudflare.com/r2/api/tokens/)，权限只选 **Object Read & Write**，仅限绑定 `download.ftranslation.cn` 的桶。不要使用全局 API Key、GitHub 令牌或 DNS 管理权限。首次在 Windows 本机终端运行下列配置命令，按提示输入账号 ID、桶名及两项 S3 凭据。两项凭据由当前 Windows 用户的 DPAPI 加密后存到 `%LOCALAPPDATA%\FastTranslationRelease\r2.clixml`，不写进仓库、命令行或聊天。配置只核对当前包可读，不证明有写权限，也不覆盖已有配置。更换电脑、用户或令牌失效时需重新配置。
+
+```powershell
+# 仅首次，在仓库根目录交互执行。之后不带参数运行只检查访问。
+powershell.exe -NoProfile -File tools/qa/publish-r2.ps1 -Action Configure
+```
+
+每次发版使用上文同一批安装包、载荷 DLL 和已签名的两份清单，先构建核验工具。脚本要求系统 curl 支持 AWS SigV4 及响应头输出。只有显式选择 `Upload` 会新建对象，使用 [If-None-Match: *](https://developers.cloudflare.com/r2/api/s3/conditional-operations/) 防止覆盖；遇到 412 或上传中断，先用 `Verify` 只读回查，摘要不同则停止，不覆盖旧文件。若公网验证不通过，也不要宣布新版可用或切换清单。
+
+```powershell
+dotnet build tools/qa/UpdateRelease/UpdateRelease.csproj -c Release
+$package = @{ Setup=$setup; AppDll=$appDll; Manifest=$signedManifest; OtherManifest=$otherCopy }
+& ./tools/qa/publish-r2.ps1 -Action Precheck @package   # 只读本地
+# 已获本次 R2 发布授权且通过验收后单独执行；新建后自动做公网 HEAD、Range 和完整下载核验。
+# & ./tools/qa/publish-r2.ps1 -Action Upload @package
+# 独立复核已有对象时不需要 R2 凭据。
+# & ./tools/qa/publish-r2.ps1 -Action Verify @package
 ```
 
 ### 来宾验收记录
