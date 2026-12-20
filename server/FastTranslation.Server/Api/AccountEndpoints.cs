@@ -327,8 +327,7 @@ public static class AdminEndpoints
             byDay.Add(new AdminUsageByDay(day, requests, chars, cost));
         }
 
-        // 预算按桶分账（免费 / 会员 / 语音），各自与自己的上限比较：之前这里把当日
-        // 全部来源的成本和免费桶预算摆在一起，页面上分子分母根本不对应。
+        // 日预算只展示参与熔断的来源；会员语音和旧混合语音仍出现在用量汇总。
         var buckets = GatewayBuckets.All(gateway).Select(bucket =>
         {
             var (settled, pending, _) = store.ReadTodayCosts(bucket.Source);

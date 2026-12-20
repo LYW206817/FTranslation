@@ -45,9 +45,9 @@ internal sealed class DashScopeLiveTranslationGateway(SpeechOptions options, ILi
     private Task<Frame>? _modelRead;
 
     internal async Task RelayAsync(WebSocket client, Guid userId, Guid deviceId, AccountStore store,
-        ServerDatabase database, int sessionSeconds, Guid quotaId, Action releaseSession, CancellationToken ct)
+        ServerDatabase database, int sessionSeconds, Guid quotaId, string speechSource, Action releaseSession, CancellationToken ct)
     {
-        var usage = new LiveTranslationUsage(options, sessionSeconds, store, database, userId, deviceId, quotaId);
+        var usage = new LiveTranslationUsage(options, sessionSeconds, store, database, userId, deviceId, quotaId, speechSource);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         lifetime.CancelAfter(SetupTimeout);
         var finished = false;

@@ -177,10 +177,14 @@
         <div class="grid-2">
           <div class="panel">
             <div class="section-head">
-              <h2>用量与预算 · UTC</h2>
-              <div class="segmented" role="group" aria-label="用量窗口">
-                <button type="button" data-days="7" class="active">7 天</button>
-                <button type="button" data-days="30">30 天</button>
+              <h2>网关用量 · UTC</h2>
+              <div class="usage-actions">
+                <a class="billing-link" href="https://bailian.console.aliyun.com/cn-beijing/costing-balance/overview/detail"
+                  target="_blank" rel="noopener noreferrer" aria-label="查看百炼账单（在新标签页打开）">查看百炼账单 ↗</a>
+                <div class="segmented" role="group" aria-label="用量窗口">
+                  <button type="button" data-days="7" class="active">7 天</button>
+                  <button type="button" data-days="30">30 天</button>
+                </div>
               </div>
             </div>
             <div id="usage-summary" class="summary"></div>
@@ -191,6 +195,13 @@
             <div id="usage-sources" class="table-wrap"></div>
           </div>
         </div>
+        <section class="panel" aria-labelledby="budget-heading">
+          <div class="section-head">
+            <h2 id="budget-heading">日预算 · UTC</h2>
+            <span id="usage-budget-note" class="muted">内部预算，不是百炼账单</span>
+          </div>
+          <div id="usage-budgets" class="summary"></div>
+        </section>
       </section>
 
       <section class="view hidden" data-view="accounts">

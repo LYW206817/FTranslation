@@ -74,7 +74,7 @@ config_micros() {
 	esac
 }
 
-# 预算按桶比对（免费 / 会员 / 语音，见网关 GatewayBuckets）：把全站成本塞进免费桶的
+# 预算按桶比对（免费非语音 / 会员非语音 / 免费语音，见网关 GatewayBuckets）：把全站成本塞进免费桶的
 # 上限，会在会员或语音花钱时提前告警，而真正烧穿的那一桶反而看不出来。
 # 预算 0 表示该桶不熔断；此时补一条 ok，清掉之前遗留的失败告警。
 check_budget() {
@@ -165,7 +165,7 @@ check_resources() {
 	# 免费桶沿用旧 key（budget），部署前的失败状态不会因为改名被丢掉。
 	check_budget budget 免费 gateway '.Server.Gateway.DailyBudgetMicros'
 	check_budget budget_paid 会员 gateway_paid '.Server.Gateway.PaidDailyBudgetMicros'
-	check_budget budget_speech 语音 speech '.Server.Gateway.Speech.DailyBudgetMicros'
+	check_budget budget_speech 免费语音 speech_free '.Server.Gateway.Speech.DailyBudgetMicros'
 }
 
 digest() {
@@ -179,11 +179,11 @@ digest() {
 	cost=$(sql "SELECT COALESCE(SUM(cost_micros),0) FROM gateway_daily_costs WHERE day = $yesterday;")
 	today_free=$(bucket_today gateway '.Server.Gateway.DailyBudgetMicros')
 	today_paid=$(bucket_today gateway_paid '.Server.Gateway.PaidDailyBudgetMicros')
-	today_speech=$(bucket_today speech '.Server.Gateway.Speech.DailyBudgetMicros')
+	today_speech=$(bucket_today speech_free '.Server.Gateway.Speech.DailyBudgetMicros')
 	oldest=$(sql "SELECT COALESCE(strftime('%Y-%m', MIN(created_at), 'unixepoch'), '-') FROM usage_events;" | head -1)
 	by_source=$(sql "SELECT source || ': ' || requests || ' 次 / ' || chars || ' 字符 / ' || printf('%.2f', cost_micros/1000000.0) || ' 元' FROM gateway_daily_costs WHERE day = $yesterday ORDER BY source;")
 
-	text=$(printf '[FastTranslation] 每日摘要 %s (UTC)\n新增注册: %s\n30 天活跃: %s\n昨日请求: %s\n昨日字符: %s\n昨日成本: %s 元\n今日成本: 免费 %s · 会员 %s · 语音 %s\n最早 usage_events 月份: %s\n%s' \
+	text=$(printf '[FastTranslation] 每日摘要 %s (UTC)\n新增注册: %s\n30 天活跃: %s\n昨日请求: %s\n昨日字符: %s\n昨日网关成本估算: %s 元\n今日预算: 免费非语音 %s · 会员非语音 %s · 免费语音 %s\n最早 usage_events 月份: %s\n%s' \
 		"$(date -u +%F)" "$new_users" "$active" "$rows" "$chars" \
 		"$(yuan "$cost")" "$today_free" "$today_paid" "$today_speech" "$oldest" "${by_source:-（昨日无请求）}")
 	ft_send_feishu "$text"

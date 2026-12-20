@@ -63,8 +63,6 @@ public static class SpeechEndpoints
             return;
         }
 
-        // 语音的独立日预算:按 speech 来源单独记一个桶,免得语音烧完把文本翻译一起 429。
-        // 预留放在算出本场会话的硬顶之后（见下），否则不知道要占多少成本。
         var user = store.FindUserById(userId);
         if (user is null || user.Disabled)
         {
@@ -78,6 +76,9 @@ public static class SpeechEndpoints
         var requestedChars = gateway.Speech.MinSeconds * gateway.Speech.QuotaCharsPerSecond;
         var deviceId = principal.GetDeviceId();
         var tier = Entitlement.EffectiveTier(user.Plan, user.PlanExpiresAt, database.NowUnix);
+        // 用会话获准时的有效档位同时决定闸门与落账；续签或到期不会把同一场成本拆进两个桶。
+        var speechSource = tier == PlanTier.Free ? GatewayBuckets.FreeSpeech : GatewayBuckets.PaidSpeech;
+        var speechBudget = tier == PlanTier.Free ? gateway.Speech.DailyBudgetMicros : 0;
         var usage = store.ReadUsage(userId, deviceId);
         var decision = QuotaPolicy.Evaluate(tier, usage.MonthlyChars, usage.DailyChars, requestedChars);
         if (!decision.Allowed)
@@ -97,10 +98,10 @@ public static class SpeechEndpoints
         var remaining = Math.Min(decision.RemainingMonthly, decision.RemainingDaily ?? int.MaxValue);
         var sessionSeconds = SpeechQuota.SessionSeconds(remaining, gateway.Speech.QuotaCharsPerSecond,
             gateway.Speech.MinSeconds, gateway.Speech.MaxSecondsPerSession);
-        if (isLive && gateway.Speech.DailyBudgetMicros > 0)
+        if (isLive && speechBudget > 0)
         {
             // 同传按两种模态预留。不能因为最长会话的预估高于日预算而让每次短会话也被拒。
-            var available = gateway.Speech.DailyBudgetMicros - store.ReadTodayCostMicros(GatewayBuckets.Speech);
+            var available = speechBudget - store.ReadTodayCostMicros(speechSource);
             sessionSeconds = (int)Math.Clamp(available / live.EstimateMicros(1), gateway.Speech.MinSeconds, sessionSeconds);
         }
 
@@ -119,7 +120,7 @@ public static class SpeechEndpoints
             return;
         }
 
-        var estimatedCostMicros = isLive ? live.EstimateMicros(sessionSeconds)
+        var estimatedCostMicros = speechBudget <= 0 ? 0 : isLive ? live.EstimateMicros(sessionSeconds)
             : Pricing.EstimateSpeechCostMicros(gateway.Speech.Model, sessionSeconds);
         var budgetHeld = false;
         var sessionEntered = false;
@@ -134,19 +135,22 @@ public static class SpeechEndpoints
             finally
             {
                 if (sessionEntered) sessions.Exit(userId);
-                if (budgetHeld) budget.Release(GatewayBuckets.Speech, estimatedCostMicros);
+                if (budgetHeld) budget.Release(speechSource, estimatedCostMicros);
             }
         }
 
         try
         {
-            budgetHeld = budget.TryReserve(GatewayBuckets.Speech, gateway.Speech.DailyBudgetMicros, estimatedCostMicros);
-            if (!budgetHeld)
+            if (speechBudget > 0)
             {
-                diagnostics.RecordSpeechFailure("budget_exhausted");
-                context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
-                await context.Response.WriteAsJsonAsync(new ErrorResponse("budget_exhausted"));
-                return;
+                budgetHeld = budget.TryReserve(speechSource, speechBudget, estimatedCostMicros);
+                if (!budgetHeld)
+                {
+                    diagnostics.RecordSpeechFailure("budget_exhausted");
+                    context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                    await context.Response.WriteAsJsonAsync(new ErrorResponse("budget_exhausted"));
+                    return;
+                }
             }
 
             // 限频不能代替并发限制，长连接占用资源直到会话结束。
@@ -179,13 +183,13 @@ public static class SpeechEndpoints
                 {
                     var relay = new DashScopeLiveTranslationGateway(gateway.Speech, liveConnector, endpoint, gateway.ApiKey);
                     await relay.RelayAsync(socket, userId, deviceId, store, database, sessionSeconds,
-                        quotaId, ReleaseSession, connectionLifetime.Token);
+                        quotaId, speechSource, ReleaseSession, connectionLifetime.Token);
                 }
                 else
                 {
                     var speechGateway = new DashScopeSpeechGateway(gateway.Speech, gateway.ApiKey);
                     await speechGateway.RelayAsync(socket, userId, deviceId, store, database, sessionSeconds,
-                        quotaId, connectionLifetime.Token);
+                        quotaId, speechSource, connectionLifetime.Token);
                 }
             }
             finally

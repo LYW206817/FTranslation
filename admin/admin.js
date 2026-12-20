@@ -286,14 +286,19 @@ function cycleName(cycle) {
 }
 
 // 预算桶的来源名同时是 usage_events.source；名字来自服务端网关契约，这里只做展示翻译。
-const SOURCE_LABELS = { gateway: '免费', gateway_paid: '会员', speech: '语音' };
+const SOURCE_LABELS = {
+  gateway: '免费非语音',
+  gateway_paid: '会员非语音',
+  speech_free: '免费语音',
+  speech_paid: '会员语音',
+  speech: '语音（历史未拆分）',
+};
 
 function sourceLabel(source) {
   return SOURCE_LABELS[source] || source;
 }
 
 // 每个桶的今日已用 / 上限；上限为 0 表示这一桶没设熔断（服务端视为不限）。
-// 单位只在末尾写一次：六列指标并排时「4.50 元 / 5.00 元」会把数字拆行。
 function bucketText(bucket) {
   const spent = (Number(bucket.costMicros || 0) / 1_000_000).toFixed(2);
   const budget = Number(bucket.budgetMicros || 0);
@@ -475,19 +480,26 @@ async function loadUsage() {
   $('usage-summary').replaceChildren(
     summary('请求', formatNumber(data.total.requests)),
     summary('字符', formatNumber(data.total.chars)),
-    summary('已结算成本', formatYuan(data.total.costMicros)),
+    summary('网关成本估算', formatYuan(data.total.costMicros), '非百炼账单'),
+  );
+  const hasSharedSpeech = data.buckets.some((bucket) => bucket.source === 'speech');
+  $('usage-budget-note').textContent = hasSharedSpeech
+    ? '内部预算，不是百炼账单；旧网关仍共享语音预算'
+    : '内部预算，不是百炼账单；会员语音按套餐月额度使用';
+  $('usage-budgets').replaceChildren(
     ...data.buckets.map((bucket) => {
       const pending = Number(bucket.pendingCostMicros || 0) / 1_000_000;
       const hint = pending > 0
         ? `待核对 ${pending.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 6 })}\u00a0元`
         : '';
-      return summary(`今日${sourceLabel(bucket.source)}`, bucketText(bucket), hint);
+      const name = bucket.source === 'speech' ? '语音（旧版共享预算）' : sourceLabel(bucket.source);
+      return summary(name, bucketText(bucket), hint);
     }),
   );
   renderUsageChart(data.byDay);
 
   const head = create('tr');
-  ['来源', '请求', '字符', '成本'].forEach((text) => head.append(create('th', '', text)));
+  ['来源', '请求', '字符', '成本估算'].forEach((text) => head.append(create('th', '', text)));
   const thead = create('thead');
   thead.append(head);
   const tbody = create('tbody');

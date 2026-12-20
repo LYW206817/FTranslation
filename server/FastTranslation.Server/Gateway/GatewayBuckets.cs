@@ -12,14 +12,17 @@ public static class GatewayBuckets
     /// <summary>有效档位非免费的账号，与 <see cref="Free"/> 分桶，互不连坐。</summary>
     public const string Paid = "gateway_paid";
 
-    /// <summary>语音，独立成桶：烧完只停语音，不连累文本翻译。</summary>
-    public const string Speech = "speech";
+    /// <summary>免费语音独立熔断，不占免费文本或会员预算。</summary>
+    public const string FreeSpeech = "speech_free";
+
+    /// <summary>会员语音成本只做统计，不设共享日闸门；历史混合来源 speech 不回填。</summary>
+    public const string PaidSpeech = "speech_paid";
 
     /// <summary>按展示与告警顺序返回每个桶的来源名和当日预算；预算 0 表示不限。</summary>
     public static IReadOnlyList<(string Source, long BudgetMicros)> All(GatewayOptions options) =>
     [
         (Free, options.DailyBudgetMicros),
         (Paid, options.PaidDailyBudgetMicros),
-        (Speech, options.Speech.DailyBudgetMicros),
+        (FreeSpeech, options.Speech.DailyBudgetMicros),
     ];
 }

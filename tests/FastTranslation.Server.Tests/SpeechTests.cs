@@ -364,7 +364,7 @@ public class DashScopeSpeechRelayTests
                 _ => Task.FromResult<WebSocket>(upstreamRelay));
 
             // 硬顶 1 秒:到点服务端必须主动告诉客户端「为什么停了」,不能只断连接
-            var relay = gateway.RelayAsync(clientRelay, user.Id, device, store, database, 1, null, CancellationToken.None);
+            var relay = gateway.RelayAsync(clientRelay, user.Id, device, store, database, 1, null, GatewayBuckets.FreeSpeech, CancellationToken.None);
             await clientTest.SendTextAsync("{\"type\":\"start\",\"sampleRate\":16000}");
             await upstreamTest.ReceiveTextAsync();   // run-task
 
@@ -419,7 +419,7 @@ public class DashScopeSpeechRelayTests
             var gateway = new DashScopeSpeechGateway(options, "test-key",
                 _ => Task.FromResult<WebSocket>(upstreamRelay));
 
-            var relay = gateway.RelayAsync(clientRelay, user.Id, device, store, database, 600, null, CancellationToken.None);
+            var relay = gateway.RelayAsync(clientRelay, user.Id, device, store, database, 600, null, GatewayBuckets.FreeSpeech, CancellationToken.None);
 
             // 客户端发 start → relay 向上游发 run-task(带模型与采样率)。
             // v81:客户端只报采样率,不再把「翻译目标语言」当识别语种提示发过去。
@@ -461,7 +461,7 @@ public class DashScopeSpeechRelayTests
             Assert.Equal(200, result.QuotaChars);
             Assert.Equal(Pricing.TextCostMicros(AsrModel, 96, 17), result.CostMicros);
             Assert.Equal(7.0, result.DurationSeconds);
-            Assert.Equal(result.CostMicros, store.ReadTodayCostMicros(GatewayBuckets.Speech));
+            Assert.Equal(result.CostMicros, store.ReadTodayCostMicros(GatewayBuckets.FreeSpeech));
             // 语音的账只落语音桶，不会串到文本的两个桶里。
             Assert.Equal(0L, store.ReadTodayCostMicros(GatewayBuckets.Free));
             Assert.Equal(0L, store.ReadTodayCostMicros(GatewayBuckets.Paid));
@@ -514,7 +514,7 @@ public class DashScopeSpeechRelayTests
             var gateway = new DashScopeSpeechGateway(options, "test-key",
                 _ => Task.FromResult<WebSocket>(upstreamRelay));
 
-            var relay = gateway.RelayAsync(clientRelay, user.Id, device, store, database, 600, null, CancellationToken.None);
+            var relay = gateway.RelayAsync(clientRelay, user.Id, device, store, database, 600, null, GatewayBuckets.FreeSpeech, CancellationToken.None);
             await clientTest.SendTextAsync("{\"type\":\"start\",\"sampleRate\":16000}");
             Assert.Contains("\"action\":\"run-task\"", await upstreamTest.ReceiveTextAsync());
 
@@ -573,7 +573,7 @@ public class DashScopeSpeechRelayTests
             var gateway = new DashScopeSpeechGateway(options, "test-key",
                 _ => Task.FromResult<WebSocket>(upstreamRelay));
 
-            var relay = gateway.RelayAsync(clientRelay, user.Id, device, store, database, 600, null, CancellationToken.None);
+            var relay = gateway.RelayAsync(clientRelay, user.Id, device, store, database, 600, null, GatewayBuckets.FreeSpeech, CancellationToken.None);
             await clientTest.SendTextAsync("{\"type\":\"start\",\"sampleRate\":16000}");
             await upstreamTest.ReceiveTextAsync();
 
@@ -643,7 +643,7 @@ public class DashScopeSpeechRelayTests
                 return Task.FromResult<WebSocket>(FakeWebSocket.CreatePair().RelaySide);
             });
 
-            var relay = gateway.RelayAsync(clientRelay, user.Id, device, store, database, 600, null, CancellationToken.None);
+            var relay = gateway.RelayAsync(clientRelay, user.Id, device, store, database, 600, null, GatewayBuckets.FreeSpeech, CancellationToken.None);
             await clientTest.SendTextAsync("{\"type\":\"start\",\"sampleRate\":1.5}");
             clientTest.Abort();
 

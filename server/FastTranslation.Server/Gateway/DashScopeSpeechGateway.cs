@@ -49,7 +49,7 @@ public sealed class DashScopeSpeechGateway
 
     /// <param name="sessionSeconds">本次会话允许的最长秒数(已按剩余额度截断,见 SpeechQuota)。</param>
     public async Task<SpeechRelayResult> RelayAsync(WebSocket client, Guid userId, Guid deviceId,
-        AccountStore store, ServerDatabase database, int sessionSeconds, Guid? quotaId, CancellationToken requestAborted)
+        AccountStore store, ServerDatabase database, int sessionSeconds, Guid? quotaId, string speechSource, CancellationToken requestAborted)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(requestAborted);
         // 会话硬顶:到点我们自己断,防止客户端消失后上游连接挂着烧钱(设计 §6.1)。
@@ -89,7 +89,7 @@ public sealed class DashScopeSpeechGateway
                 var cost = Pricing.TextCostMicros(_options.Model, deltaIn, deltaOut);
                 store.RecordUsage(userId, deviceId, (int)Math.Min(chars, int.MaxValue), _options.Model,
                     (int)Math.Min(deltaIn, int.MaxValue), (int)Math.Min(deltaOut, int.MaxValue),
-                    cost, database.NowUnix, source: GatewayBuckets.Speech, reservationId: quotaId, completeReservation: false);
+                    cost, database.NowUnix, source: speechSource, reservationId: quotaId, completeReservation: false);
                 billedSeconds = seconds;
                 billedIn = tokensIn;
                 billedOut = tokensOut;

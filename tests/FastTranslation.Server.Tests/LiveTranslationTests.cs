@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Net.WebSockets;
 using System.Text.Json;
+using FastTranslation.Server.Api;
 using FastTranslation.Server.Domain;
 using FastTranslation.Server.Gateway;
 using FastTranslation.Server.Storage;
@@ -136,7 +137,7 @@ public sealed class LiveTranslationTests
         await socket.SendTextAsync($$"""{"type":"start","sampleRate":16000,"targetLanguage":{{raw}}}""");
         await ReceiveAsync(socket, "error");
         Assert.Null(factory.Endpoint);
-        Assert.Equal(0, factory.Services.GetRequiredService<AccountStore>().ReadTodayCostMicros(GatewayBuckets.Speech));
+        Assert.Equal(0, factory.Services.GetRequiredService<AccountStore>().ReadTodayCostMicros(GatewayBuckets.FreeSpeech));
     }
 
     [Theory]
@@ -152,7 +153,7 @@ public sealed class LiveTranslationTests
         await ReceiveAsync(upstream, "session.update");
         await upstream.SendTextAsync(response);
         await ReceiveAsync(socket, "error");
-        Assert.Equal(0, factory.Services.GetRequiredService<AccountStore>().ReadTodayCostMicros(GatewayBuckets.Speech));
+        Assert.Equal(0, factory.Services.GetRequiredService<AccountStore>().ReadTodayCostMicros(GatewayBuckets.FreeSpeech));
     }
 
     [Fact]
@@ -268,7 +269,7 @@ public sealed class LiveTranslationTests
         await upstream.SendTextAsync(reply);
         var error = await ReceiveAsync(socket, "error");
         Assert.DoesNotContain("qa-private", error.ToString());
-        Assert.Equal(0, factory.Services.GetRequiredService<AccountStore>().ReadTodayCostMicros(GatewayBuckets.Speech));
+        Assert.Equal(0, factory.Services.GetRequiredService<AccountStore>().ReadTodayCostMicros(GatewayBuckets.FreeSpeech));
     }
 
     [Theory]
@@ -418,10 +419,90 @@ public sealed class LiveTranslationTests
         await upstream.SendTextAsync("""{"type":"session.finished"}""");
         await ReceiveAsync(socket, "finished");
         var store = factory.Services.GetRequiredService<AccountStore>();
-        Assert.Equal(42 * 2 + 9 * 3, store.ReadTodayCostMicros(GatewayBuckets.Speech));
+        Assert.Equal(42 * 2 + 9 * 3, store.ReadTodayCostMicros(GatewayBuckets.FreeSpeech));
         var usage = await http.GetFromJsonAsync<JsonElement>("/api/v1/account/usage");
         Assert.Equal(6 * 20, usage.GetProperty("usedMonthlyChars").GetInt32());
         Assert.Empty(factory.Upstream.Calls);
+    }
+
+    [Fact]
+    public async Task Exhausting_the_free_speech_budget_does_not_block_an_active_members_speech()
+    {
+        using var factory = new LiveFactory(dailyBudgetMicros: 100);
+        using var free = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
+        using var member = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
+        using var expired = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
+        var account = await expired.GetFromJsonAsync<AccountDto>("/api/v1/account/me");
+        var store = factory.Services.GetRequiredService<AccountStore>();
+        var now = factory.Services.GetRequiredService<ServerDatabase>().NowUnix;
+        Assert.True(store.SetPlan(account!.Id, PlanTier.Light, now - 1));
+
+        await CompleteBillableSessionAsync(factory, free);
+        foreach (var path in new[] { Path, "/v1/asr" })
+        {
+            using var exhausted = await free.GetAsync(path);
+            Assert.Equal(HttpStatusCode.TooManyRequests, exhausted.StatusCode);
+            Assert.Equal("budget_exhausted", (await exhausted.Content.ReadFromJsonAsync<ErrorResponse>())!.Error);
+
+            using var admitted = await member.GetAsync(path);
+            Assert.Equal(HttpStatusCode.BadRequest, admitted.StatusCode);
+
+            using var noLongerMember = await expired.GetAsync(path);
+            Assert.Equal(HttpStatusCode.TooManyRequests, noLongerMember.StatusCode);
+            Assert.Equal("budget_exhausted", (await noLongerMember.Content.ReadFromJsonAsync<ErrorResponse>())!.Error);
+        }
+    }
+
+    [Fact]
+    public async Task Member_speech_counts_towards_the_monthly_quota_but_not_the_free_budget()
+    {
+        using var factory = new LiveFactory(dailyBudgetMicros: 100);
+        using var member = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
+        using var free = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
+        var account = await member.GetFromJsonAsync<AccountDto>("/api/v1/account/me");
+        var store = factory.Services.GetRequiredService<AccountStore>();
+        var device = Assert.Single(store.ListDevices(account!.Id));
+        var now = factory.Services.GetRequiredService<ServerDatabase>().NowUnix;
+        Assert.True(store.RecordUsage(account.Id, device.Id, Plans.LightMonthlyChars - 100,
+            "test-history", 0, 0, 999, now, "speech"));
+
+        await CompleteBillableSessionAsync(factory, member);
+
+        var usage = await member.GetFromJsonAsync<JsonElement>("/api/v1/account/usage");
+        Assert.Equal(Plans.LightMonthlyChars, usage.GetProperty("usedMonthlyChars").GetInt32());
+        foreach (var path in new[] { Path, "/v1/asr" })
+        {
+            using var exhausted = await member.GetAsync(path);
+            Assert.Equal(HttpStatusCode.TooManyRequests, exhausted.StatusCode);
+            Assert.Equal("monthly_quota_exhausted", Assert.Single(exhausted.Headers.GetValues("X-FT-Quota-Reason")));
+            using var unaffected = await free.GetAsync(path);
+            Assert.Equal(HttpStatusCode.BadRequest, unaffected.StatusCode);
+        }
+
+        using var admin = new HttpRequestMessage(HttpMethod.Get, "/api/v1/admin/usage?days=1");
+        admin.Headers.Add(AdminEndpoints.HeaderName, ServerFactory.AdminToken);
+        using var response = await member.SendAsync(admin);
+        response.EnsureSuccessStatusCode();
+        var dashboard = await response.Content.ReadFromJsonAsync<AdminUsageResponse>();
+        Assert.Equal(1099, dashboard!.Total.CostMicros);
+        Assert.Contains(dashboard.BySource, row => row.Source == "speech" && row.CostMicros == 999);
+        Assert.Contains(dashboard.BySource, row => row.Source == "speech_paid" && row.CostMicros == 100);
+        Assert.Contains(dashboard.Buckets, row => row.Source == "speech_free" && row.CostMicros == 0 && row.BudgetMicros == 100);
+        Assert.DoesNotContain(dashboard.Buckets, row => row.Source == "speech" || row.Source == "speech_paid");
+    }
+
+    private static async Task CompleteBillableSessionAsync(LiveFactory factory, HttpClient http)
+    {
+        using var upstream = factory.UpstreamSocket;
+        using var socket = await ReadyAsync(factory, http);
+        await socket.SendBinaryAsync(new byte[32000]);
+        await ReceiveAsync(upstream, "input_audio_buffer.append");
+        await upstream.SendTextAsync("""{"type":"response.done","response":{"usage":{"input_tokens_details":{"audio_tokens":35},"output_tokens":10}}}""");
+        Assert.Equal(5, (await ReceiveAsync(socket, "usage")).GetProperty("seconds").GetInt32());
+        await socket.SendTextAsync("""{"type":"stop"}""");
+        await ReceiveAsync(upstream, "session.finish");
+        await upstream.SendTextAsync("""{"type":"session.finished"}""");
+        await ReceiveAsync(socket, "finished");
     }
 
     private static async Task<WebSocket> ConnectAsync(LiveFactory factory, HttpClient client)
@@ -460,7 +541,7 @@ public sealed class LiveTranslationTests
         return frame;
     }
 
-    private sealed class LiveFactory(string workspace = "workspace", string rate = "2", int maxSeconds = 30)
+    private sealed class LiveFactory(string workspace = "workspace", string rate = "2", int maxSeconds = 30, int dailyBudgetMicros = 2_000_000)
         : SpeechGatewayFactory, ILiveTranslationConnector
     {
         private readonly (FakeWebSocket Model, FakeWebSocket Gateway) _pair = FakeWebSocket.CreatePair();
@@ -475,6 +556,7 @@ public sealed class LiveTranslationTests
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 [prefix + "WorkspaceId"] = workspace,
+                [prefix + "DailyBudgetMicros"] = dailyBudgetMicros.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 // 留够第二次预检的额度，以便单独验证两种模式共享并发名额。
                 [prefix + "MaxSecondsPerSession"] = maxSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 [prefix + "LiveTranslation:Enabled"] = "true",

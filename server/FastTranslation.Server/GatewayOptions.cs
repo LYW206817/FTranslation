@@ -140,8 +140,7 @@ public sealed class SpeechOptions
     /// 限流器按请求数计数,拦不住并发会话带来的成本放大——这是第二道闸(v81)。</summary>
     public int MaxConcurrentSessionsPerUser { get; set; } = 1;
 
-    /// <summary>语音独立日预算(微元)。默认 2 元/日≈2.3 小时:全站 5 元桶只够 5.8 小时
-    /// 且语音烧完会把文本翻译一起 429,所以单独一个桶,先撞预算是刻意的。</summary>
+    /// <summary>免费语音共享日预算（微元），与其他免费功能独立。会员语音只使用自身套餐额度。</summary>
     public long DailyBudgetMicros { get; set; } = 2_000_000;
 }
 

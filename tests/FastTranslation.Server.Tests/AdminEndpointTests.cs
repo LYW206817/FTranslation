@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using FastTranslation.Server.Api;
 using FastTranslation.Server.Domain;
+using FastTranslation.Server.Gateway;
 using FastTranslation.Server.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -64,8 +65,8 @@ public class AdminEndpointTests : IClassFixture<ServerFactory>
         var device = store.ListDevices(auth.Account.Id).Single();
         var now = database.NowUnix;
 
-        store.RecordUsage(auth.Account.Id, device.Id, 120, "qwen-mt-flash", 10, 5, 1_000, now, "gateway");
-        store.RecordUsage(auth.Account.Id, device.Id, 240, "qwen-audio-3.1-asr-flash-streaming", 20, 10, 2_000, now, "speech");
+        store.RecordUsage(auth.Account.Id, device.Id, 120, "qwen-mt-flash", 10, 5, 1_000, now, GatewayBuckets.Free);
+        store.RecordUsage(auth.Account.Id, device.Id, 240, "qwen-audio-3.1-asr-flash-streaming", 20, 10, 2_000, now, GatewayBuckets.FreeSpeech);
 
         var response = await AdminAsync(_client, HttpMethod.Get, "/api/v1/admin/usage?days=1");
         response.EnsureSuccessStatusCode();
@@ -76,12 +77,12 @@ public class AdminEndpointTests : IClassFixture<ServerFactory>
         Assert.True(usage.Total.Chars >= 360);
         Assert.True(usage.Total.CostMicros >= 3_000);
         Assert.True(usage.BySource.Single(row => row.Source == "gateway").Chars >= 120);
-        Assert.True(usage.BySource.Single(row => row.Source == "speech").Chars >= 240);
+        Assert.True(usage.BySource.Single(row => row.Source == "speech_free").Chars >= 240);
         var today = Assert.Single(usage.ByDay);
         Assert.True(today.Requests >= 2);
-        // 今日成本按预算桶分别报:语音的花费只进 speech 桶,不再和文本一起对免费桶的上限。
+        // 非语音与免费语音各有上限，预算使用额必须和来源汇总分开。
         var freeBucket = usage.Buckets.Single(row => row.Source == "gateway");
-        var speechBucket = usage.Buckets.Single(row => row.Source == "speech");
+        var speechBucket = usage.Buckets.Single(row => row.Source == "speech_free");
         Assert.True(freeBucket.CostMicros >= 1_000);
         Assert.True(speechBucket.CostMicros >= 2_000);
         Assert.All(usage.Buckets, bucket => Assert.True(bucket.BudgetMicros > 0));
