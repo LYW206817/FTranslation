@@ -18,7 +18,7 @@ public partial class App
         _imageProvider = new GatewayImageTranslationProvider(
             GatewayTranslateImageAsync, new QwenMtImageTranslator(LoadTranslationKey));
         _ocrProvider = new GatewayOcrProvider(GatewayRecognizeImageAsync, new QwenOcrClient(LoadTranslationKey));
-        _imageWindow = new ImageResultWindow();
+        _imageWindow = new ImageResultWindow(ReadAloud);
         _imageWindow.SaveRequested += SaveScreenshotText;
 
         // 协调器可能从线程池回调，所有触及 WPF 的路径都必须在这里切回 UI 线程。

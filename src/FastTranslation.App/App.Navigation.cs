@@ -73,7 +73,8 @@ public partial class App
             _documents!,
             enabled => SetCaptureEnabled(enabled, fromTray: false),
             () => _captureEnabled,
-            () => _updates?.CheckAsync(interactive: true) ?? Task.CompletedTask);
+            () => _updates?.CheckAsync(interactive: true) ?? Task.CompletedTask,
+            ReadAloud);
         window.SettingsRequested += () => ShowPage(MainPageId.Settings);
         window.ScreenshotRequested += RunScreenshotTranslation;
         window.SpeechRequested += RunSpeechTranslation;
@@ -292,6 +293,7 @@ public partial class App
         }
 
         _hasEnteredSignedInWindow = false;
+        _ = _readAloud?.StopAllAsync();
         // v210: 登出先收尾会话型任务。语音按秒计费、窗口还压在登录窗之上；
         // 文档会继续跑；截图回包会重新把浮窗盖到登录窗上。
         EndSpeechSession(null);

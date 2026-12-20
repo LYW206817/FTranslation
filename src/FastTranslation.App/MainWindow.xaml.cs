@@ -21,6 +21,7 @@ namespace FastTranslation.App;
 public partial class MainWindow : Window
 {
     private readonly TranslationService _translation;
+    private readonly WindowsReadAloud? _readAloud;
     private readonly AccountCoordinator _account;
     private readonly Func<AppSettings> _settings;
     private readonly SettingsService _settingsService;
@@ -59,7 +60,8 @@ public partial class MainWindow : Window
         DocumentTranslationCoordinator documents,
         Action<bool> setCaptureEnabled,
         Func<bool> isCaptureEnabled,
-        Func<Task>? checkUpdates = null)
+        Func<Task>? checkUpdates = null,
+        WindowsReadAloud? readAloud = null)
     {
         InitializeComponent();
         WindowChrome.Apply(this);
@@ -70,6 +72,7 @@ public partial class MainWindow : Window
         Width = Math.Min(Width, Math.Max(MinWidth, work.Width - 24));
         Height = Math.Min(Height, Math.Max(MinHeight, work.Height - 24));
         _translation = translation;
+        _readAloud = readAloud;
         _account = account;
         _settings = settings;
         _settingsService = settingsService;

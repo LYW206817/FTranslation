@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using FastTranslation.Core;
 using FastTranslation.Core.Account;
+using FastTranslation.Platform.Windows;
 using FastTranslation.Providers.QwenMt;
 
 namespace FastTranslation.App.Pages;
@@ -39,7 +40,8 @@ public partial class MainPage : UserControl
         AccountCoordinator account,
         Func<AppSettings> settings,
         SettingsService settingsService,
-        ISecretStore secrets)
+        ISecretStore secrets,
+        WindowsReadAloud? readAloud = null)
     {
         InitializeComponent();
         _translation = translation;
@@ -47,6 +49,8 @@ public partial class MainPage : UserControl
         _settings = settings;
         _settingsService = settingsService;
         _secrets = secrets;
+        ReadInput.Connect(readAloud, "朗读原文");
+        ReadResult.Connect(readAloud, "朗读译文");
 
         TargetCombo.Items.Add(new ComboBoxItem { Content = "自动（中英互译）", Tag = "auto" });
         foreach (var lang in LanguageCatalog.Languages)
@@ -85,6 +89,7 @@ public partial class MainPage : UserControl
 
     private void InputBox_TextChanged(object sender, TextChangedEventArgs e)
     {
+        ReadInput.SetText(InputBox.Text);
         TranslateButton.IsEnabled = !string.IsNullOrWhiteSpace(InputBox.Text);
         InputHint.Visibility = InputBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -121,6 +126,7 @@ public partial class MainPage : UserControl
             }
 
             ResultBlock.Text = result.TranslatedText;
+            ReadResult.SetText(result.TranslatedText, result.TargetLanguage);
             ResultBlock.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
             CopyResultButton.IsEnabled = true;
             SaveButton.IsEnabled = true;
@@ -143,6 +149,7 @@ public partial class MainPage : UserControl
 
     private void BeginTranslation()
     {
+        ReadResult.SetText(null);
         TranslateButton.IsEnabled = false;
         ResultBlock.Text = "正在翻译…";
         // 新一笔结果从「保存」开始，旧保存请求回包时也不能改写它的按钮。
@@ -157,6 +164,7 @@ public partial class MainPage : UserControl
 
     private void ShowTranslationError(string message)
     {
+        ReadResult.SetText(null);
         // v143：失败文案原来沿用正文颜色，读起来像一条正常译文。
         ResultBlock.Text = message;
         ResultBlock.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
@@ -225,6 +233,7 @@ public partial class MainPage : UserControl
             return;
         }
         RestoreSaveButton("保存失败");
+        ReadResult.SetText(null);
         ResultBlock.Text = error.Display;
     }
 

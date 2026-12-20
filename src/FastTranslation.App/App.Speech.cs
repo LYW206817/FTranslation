@@ -18,6 +18,13 @@ public partial class App
     private CancellationTokenSource? _speechStarting;
     private Task? _speechConnecting;
     private Task _speechEnding = Task.CompletedTask;
+    private WindowsReadAloud? _readAloud;
+
+    // 三个入口复用同一通道。设备重绑时采集对象会暂时为空，仍要由会话状态守住回环。
+    private WindowsReadAloud ReadAloud => _readAloud ??= new WindowsReadAloud(
+        () => _reallyExiting || _speechStarting is not null || _speechCoordinator is not null
+            || _speechCapture is not null || !_speechEnding.IsCompleted,
+        message => ToastWindow.Show(message));
 
     // v210: 会话代次。结束/重启都会递增，启动流程在每个 await 之后核对它，
     // 避免预检期间用户关窗/登出后浮窗自己回来继续计费。
@@ -90,6 +97,8 @@ public partial class App
             var window = GetOrCreateSpeechWindow();
             // 配额要查网络。先给浮窗一个可关闭的准备态，重开时留着上一轮的字幕供复制。
             window.PrepareSession(resume ? window.LiveTargetLanguage : _settings.SpeechLiveTargetLanguage);
+            // 先占住准备态再停声，避免用户在等待设备退出时重新开始朗读。
+            await ReadAloud.StopAllAsync().WaitAsync(starting.Token).ConfigureAwait(true);
             // 服务端还可能占着上一轮的额度和并发位，等旧传输与采集退出再预检。
             await _speechEnding.WaitAsync(starting.Token).ConfigureAwait(true);
             await StartSpeechSessionCoreAsync(account, window, resume, generation, starting.Token).ConfigureAwait(true);

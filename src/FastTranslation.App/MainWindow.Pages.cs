@@ -142,7 +142,7 @@ public partial class MainWindow
 
     private MainPage CreateHome()
     {
-        var page = new MainPage(_translation, _account, _settings, _settingsService, _secrets);
+        var page = new MainPage(_translation, _account, _settings, _settingsService, _secrets, _readAloud);
         page.SettingsRequested += () => SettingsRequested?.Invoke();
         page.ScreenshotRequested += () => ScreenshotRequested?.Invoke();
         page.PlanRequested += () => ShowPage(MainPageId.Plan);

@@ -21,18 +21,22 @@ public sealed partial class ImageResultWindow
     }.Bind(TextBox.BackgroundProperty, FtTheme.Keys.WindowBg)
      .Bind(TextBox.ForegroundProperty, FtTheme.Keys.TextPrimary);
 
-    private DockPanel CreateTextPanel(string title, string resizeLabel, TextBox box, TextBlock? status = null)
+    private DockPanel CreateTextPanel(string title, string resizeLabel, TextBox box, ReadAloudButton reader, TextBlock? status = null)
     {
-        var label = new TextBlock { Text = title, FontSize = 12, VerticalAlignment = VerticalAlignment.Bottom }
+        var label = new TextBlock { Text = title, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }
             .Bind(TextBlock.ForegroundProperty, FtTheme.Keys.TextSecondary);
         AutomationProperties.SetLabeledBy(box, label);
-        var heading = new DockPanel { Margin = new Thickness(0, 8, 0, 4) };
+        var heading = new DockPanel { Margin = new Thickness(0, 3, 0, 1), Height = 26 };
+        reader.Margin = new Thickness(4, 0, 0, 0);
+        heading.Children.Add(label);
+        heading.Children.Add(reader);
+        reader.HorizontalAlignment = HorizontalAlignment.Left;
         if (status is not null)
         {
-            DockPanel.SetDock(status, Dock.Right);
+            status.TextAlignment = TextAlignment.Right;
+            status.VerticalAlignment = VerticalAlignment.Center;
             heading.Children.Add(status);
         }
-        heading.Children.Add(label);
 
         var panel = new DockPanel();
         var grip = CreateTextGrip(panel, resizeLabel);
@@ -164,5 +168,6 @@ public sealed partial class ImageResultWindow
         var translated = recognized is null ? string.Empty : _noteContext.TargetText;
         _translatedHost.Visibility = string.IsNullOrWhiteSpace(translated) ? Visibility.Collapsed : Visibility.Visible;
         if (!string.Equals(_translated.Text, translated, StringComparison.Ordinal)) _translated.Text = translated;
+        _readTranslation.SetText(translated, _noteContext.TargetLang);
     }
 }

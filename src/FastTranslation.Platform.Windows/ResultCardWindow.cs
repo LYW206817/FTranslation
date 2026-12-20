@@ -31,6 +31,8 @@ public sealed class ResultCardWindow : IDisposable
     private readonly Button _replaceButton;
     private readonly Button _insertButton;
     private readonly Button _saveButton;
+    private readonly ReadAloudButton _readSource = new() { Margin = new Thickness(0, -3, 5, 0), VerticalAlignment = VerticalAlignment.Top };
+    private readonly ReadAloudButton _readTarget = new() { Margin = new Thickness(0, -1, 5, 0), VerticalAlignment = VerticalAlignment.Top };
     private readonly Ellipse _spinner;
     private readonly DockPanel _header;
     private readonly DockPanel _footer;
@@ -79,8 +81,13 @@ public sealed class ResultCardWindow : IDisposable
     public event Action? InsertRequested;
     public event Action? SaveRequested;
 
-    public ResultCardWindow()
+    public ResultCardWindow() : this(null) { }
+
+    /// <summary>完整原文、译文分别朗读，两个按钮均不抢外部编辑器的焦点。</summary>
+    public ResultCardWindow(WindowsReadAloud? readAloud)
     {
+        _readSource.Connect(readAloud, "朗读原文");
+        _readTarget.Connect(readAloud, "朗读译文");
         _spinner = CreateSpinner(_spinnerRotate);
         var ghost = FtTheme.Ghost();
         _copyButton = ActionButton("复制", FtTheme.Primary());
@@ -141,11 +148,12 @@ public sealed class ResultCardWindow : IDisposable
         close.Margin = new Thickness(10, -4, -4, 0);
         header.Children.Add(close);
         header.Children.Add(_directionBlock);
+        header.Children.Add(_readSource);
         header.Children.Add(_sourceBlock);
         return header;
     }
 
-    private StackPanel CreateBody()
+    private DockPanel CreateBody()
     {
         var body = new Grid();
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -166,7 +174,8 @@ public sealed class ResultCardWindow : IDisposable
             Focusable = false,
             Padding = new Thickness(0, 0, 6, 0),
         };
-        return new StackPanel { Children = { bodyScroll, _dictionaryPanel } };
+        var text = new StackPanel { Children = { bodyScroll, _dictionaryPanel } };
+        return new DockPanel { Children = { _readTarget, text } };
     }
 
     private DockPanel CreateFooter()
@@ -234,6 +243,7 @@ public sealed class ResultCardWindow : IDisposable
 
     private void PrepareContent()
     {
+        ClearReadAloud();
         // v127：上一条提示的倒计时不能关掉新结果。加载与显示结果都要恢复提示态收起的按钮和间距。
         _noticeTimer.Stop();
         _copyButton.Visibility = Visibility.Visible;
@@ -242,6 +252,12 @@ public sealed class ResultCardWindow : IDisposable
         _sourceBlock.Visibility = Visibility.Visible;
         _header.Margin = new Thickness(0, 0, 0, 8);
         _footer.Margin = new Thickness(0, 14, 0, 0);
+    }
+
+    private void ClearReadAloud()
+    {
+        _readSource.SetText(null);
+        _readTarget.SetText(null);
     }
 
     public void ShowLoading(string previewText, CapturedSelection selection)
@@ -272,6 +288,9 @@ public sealed class ResultCardWindow : IDisposable
         _sourceBlock.Text = TrimForDisplay(result.RequestText, 160);
         if (result.Succeeded)
         {
+            // 预览有省略号，词典又用多行控件替代正文。朗读始终使用这次请求的完整文本和译文摘要。
+            _readSource.SetText(result.RequestText);
+            _readTarget.SetText(result.TranslatedText, result.TargetLanguage);
             _targetBlock.SetResourceReference(TextBlock.ForegroundProperty, FtTheme.Keys.TextPrimary);
             if (result.Dictionary is { Senses.Count: > 0 } dictionary)
             {
@@ -298,8 +317,8 @@ public sealed class ResultCardWindow : IDisposable
             _replaceButton.Visibility = Visibility.Collapsed;
             _insertButton.Visibility = Visibility.Collapsed;
         }
-        // 从加载态切到结果态时保持当前位置
         if (!_window.IsVisible) ShowAt(selection.Anchor, selection.Rects.Count > 0 ? selection.Rects[0] : null);
+        else ClampAfterLayout();
     }
 
     public void ShowAt(ScreenPoint anchor, ScreenRect? selectionRect)
@@ -315,7 +334,6 @@ public sealed class ResultCardWindow : IDisposable
         // WPF 的 Left/Top 会按窗口当前 DPI 换算，窗口还在主屏时直接赋目标屏的 DIP
         // 会被按旧 DPI 解读，落到错误的位置。
         var monitor = MonitorWorkArea.ForPoint(anchor);
-        var work = monitor.WorkPhysical;
         var (x, y) = InitialPosition(anchor, selectionRect, monitor);
 
         _lastAnchor = anchor;
@@ -326,16 +344,21 @@ public sealed class ResultCardWindow : IDisposable
         _window.Top = y / monitor.ScaleY;
         if (!_window.IsVisible) _window.Show();
         MonitorWorkArea.SetPhysicalPosition(_window, x, y);
-        // v143：y 的夹取用的是 160/180 的假定高度；长译文把卡片撑高后仍可能探出工作区。
-        // 等布局完成后按真实高度再夹一次，只上移、不横向移动。
+        ClampAfterLayout();
+        _window.Topmost = true;
+    }
+
+    private void ClampAfterLayout()
+    {
+        // v255：加载时的高度不含译文和朗读按钮。换行后再按当前锚点所在屏的工作区上移，不抢焦点。
         _window.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
         {
-            if (!TryGetPhysicalBounds(out var rect)) return;
+            if (!_window.IsVisible || !TryGetPhysicalBounds(out var rect)) return;
+            var work = MonitorWorkArea.ForPoint(_lastAnchor).WorkPhysical;
             var bottomOverflow = rect.Bottom - (work.Y + work.Height);
             if (bottomOverflow <= 0) return;
-            MonitorWorkArea.SetPhysicalPosition(_window, x, Math.Max(work.Y, y - bottomOverflow));
+            MonitorWorkArea.SetPhysicalPosition(_window, rect.Left, Math.Max(work.Y, rect.Top - bottomOverflow));
         });
-        _window.Topmost = true;
     }
 
     private ScreenPoint InitialPosition(ScreenPoint anchor, ScreenRect? selection, MonitorWorkArea.Placement monitor)
@@ -374,6 +397,7 @@ public sealed class ResultCardWindow : IDisposable
     /// 单 UI 线程上的模态对话框会冻结整个应用的工具栏/卡片事件。</summary>
     public void ShowNotice(string message)
     {
+        ClearReadAloud();
         StopSpinner();
         // 提示卡只留一行字：清空源片段后还把 header/footer 的外边距收掉，
         // 否则空出来的那两段间距会让卡片看起来莫名很高。

@@ -300,6 +300,7 @@ public partial class App : Application, IResultPresenter
     {
         if (_reallyExiting) return;
         _reallyExiting = true;
+        _ = _readAloud?.StopAllAsync();
         _toolbar?.Dispose();
         _card?.Dispose();
         _imageCoordinator?.Dispose();

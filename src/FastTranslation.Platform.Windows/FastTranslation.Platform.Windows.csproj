@@ -6,6 +6,7 @@
   <ItemGroup>
     <ProjectReference Include="..\FastTranslation.Core\FastTranslation.Core.csproj" />
     <PackageReference Include="System.Net.Http.WinHttpHandler" Version="10.0.16" />
+    <PackageReference Include="System.Speech" Version="10.0.15" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="FastTranslation.Platform.Windows.Tests" />

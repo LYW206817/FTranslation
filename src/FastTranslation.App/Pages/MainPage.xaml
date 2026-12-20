@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:FastTranslation.App"
+             xmlns:platform="clr-namespace:FastTranslation.Platform.Windows;assembly=FastTranslation.Platform.Windows"
              Background="Transparent" FontFamily="Segoe UI, Microsoft YaHei UI">
   <Grid Margin="4,6,2,2">
     <Grid.RowDefinitions>
@@ -34,8 +35,11 @@
 
       <Border Grid.Row="0" Style="{StaticResource CardSurface}">
         <DockPanel>
-          <TextBlock DockPanel.Dock="Top" Text="原文" FontSize="11.5" Margin="16,13,16,0"
-                     Foreground="{DynamicResource TextMutedBrush}"/>
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="16,8,16,0" Height="26">
+            <TextBlock Text="原文" FontSize="11.5" VerticalAlignment="Center"
+                       Foreground="{DynamicResource TextMutedBrush}"/>
+            <platform:ReadAloudButton x:Name="ReadInput" Margin="5,0,0,0" Focusable="True"/>
+          </StackPanel>
 
           <!-- 按钮与快捷键提示同在一行：按钮靠左，提示跟在后面。
                原来这里写的是 HorizontalAlignment="Right"，但按钮没标 Dock 就默认按 Left 停靠，
@@ -74,8 +78,11 @@
 
       <Border Grid.Row="1" Style="{StaticResource CardSurface}" Margin="0,14,0,0">
         <DockPanel>
-          <TextBlock DockPanel.Dock="Top" Text="译文" FontSize="11.5" Margin="16,13,16,0"
-                     Foreground="{DynamicResource TextMutedBrush}"/>
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="16,8,16,0" Height="26">
+            <TextBlock Text="译文" FontSize="11.5" VerticalAlignment="Center"
+                       Foreground="{DynamicResource TextMutedBrush}"/>
+            <platform:ReadAloudButton x:Name="ReadResult" Margin="5,0,0,0" Focusable="True"/>
+          </StackPanel>
 
           <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="16,0,16,14">
             <Button x:Name="CopyResultButton" Style="{StaticResource ChipButton}" Content="复制译文"

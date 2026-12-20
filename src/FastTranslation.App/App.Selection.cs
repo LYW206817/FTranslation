@@ -28,7 +28,7 @@ public partial class App
         _toolbar.ScreenshotClicked += RunScreenshotTranslation;
         _toolbar.SpeechClicked += RunSpeechTranslation;
         _toolbar.SaveClicked += captured => _ = SaveSpeechSelectionAsync(captured.Text);
-        _card = new ResultCardWindow();
+        _card = new ResultCardWindow(ReadAloud);
         _card.CopyRequested += OnCopyRequested;
         _card.ReplaceRequested += OnReplaceRequested;
         _card.InsertRequested += OnInsertRequested;

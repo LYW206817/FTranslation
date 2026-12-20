@@ -57,6 +57,7 @@ public sealed partial class ImageResultWindow : IDisposable
     private readonly TextBox _recognized = ResultTextBox(isReadOnly: false);
     private readonly DockPanel _translatedHost;
     private readonly TextBox _translated = ResultTextBox(isReadOnly: true);
+    private readonly ReadAloudButton _readTranslation = new() { Focusable = true };
     private readonly Button _copy = Pill("复制图片", FtTheme.Primary());
     private readonly Button _saveAs = Pill("另存为…", FtTheme.Ghost());
     private readonly Button _saveNote = Pill(SaveNoteLabel, FtTheme.Ghost());
@@ -82,12 +83,19 @@ public sealed partial class ImageResultWindow : IDisposable
     private bool _saved;
 
     /// <summary>创建复用的译图浮窗，等待框选后再显示。</summary>
-    public ImageResultWindow()
+    public ImageResultWindow() : this(null) { }
+
+    /// <summary>识别文本与译文分别可读，用户编辑识别文本时只更新原文入口。</summary>
+    public ImageResultWindow(WindowsReadAloud? readAloud)
     {
         _spinner = CreateSpinner(_spinnerRotate);
         _header = CreateHeader();
-        _recognizedHost = CreateTextPanel("识别到的原文（可修改后保存）", "调整原文高度", _recognized, _noteStatus);
-        _translatedHost = CreateTextPanel("译文", "调整译文高度", _translated);
+        var readOriginal = new ReadAloudButton { Focusable = true };
+        readOriginal.Connect(readAloud, "朗读原文");
+        _readTranslation.Connect(readAloud, "朗读译文");
+        _recognized.TextChanged += (_, _) => readOriginal.SetText(_recognized.Text);
+        _recognizedHost = CreateTextPanel("识别到的原文（可修改后保存）", "调整原文高度", _recognized, readOriginal, _noteStatus);
+        _translatedHost = CreateTextPanel("译文", "调整译文高度", _translated, _readTranslation);
         _textHost.Children.Add(_recognizedHost);
         _textHost.Children.Add(_translatedHost);
 
