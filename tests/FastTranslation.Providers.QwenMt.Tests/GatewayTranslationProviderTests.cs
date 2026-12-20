@@ -36,6 +36,28 @@ public class GatewayTranslationProviderTests
     }
 
     [Fact]
+    public async Task Interactive_cancellation_does_not_interrupt_document_segments_on_a_shared_provider()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var provider = new GatewayTranslationProvider(async (request, ct) =>
+        {
+            if (request.Text != "latest") await release.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            return ct.IsCancellationRequested ? Denied(TranslationError.Cancelled()) : Ok(request.Text);
+        }, new StubProvider(() => throw new InvalidOperationException("Unexpected fallback.")));
+        var interactive = new TranslationService(provider);
+        using var external = new CancellationTokenSource();
+        var document = provider.TranslateAsync(Request(), CancellationToken.None);
+        var stale = interactive.TranslateAsync("stale", new AppSettings(), external.Token);
+        var latest = await interactive.TranslateAsync("latest", new AppSettings());
+        release.SetResult();
+
+        Assert.Equal(TranslationErrorCode.Cancelled, (await stale).Error?.Code);
+        Assert.False(external.IsCancellationRequested);
+        Assert.Equal("latest", latest.TranslatedText);
+        Assert.Equal("hello", (await document).TranslatedText);
+    }
+
+    [Fact]
     public async Task SignedIn_ReturnsTheGatewayResult()
     {
         var own = new StubProvider(() => Ok("自己的译文"));

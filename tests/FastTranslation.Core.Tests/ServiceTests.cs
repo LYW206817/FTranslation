@@ -81,6 +81,29 @@ public class TranslationServiceTests
     }
 
     [Fact]
+    public async Task Caller_cancellation_discards_a_late_response_without_caching_it()
+    {
+        using var caller = new CancellationTokenSource();
+        using var provider = new FakeProvider
+        {
+            Handler = request =>
+            {
+                caller.Cancel();
+                return new TranslationResult(request.Text, "late", "auto", "Chinese", "fixture", 1, false);
+            },
+        };
+        var service = new TranslationService(provider);
+
+        var cancelled = await service.TranslateAsync("sample", Settings(), caller.Token);
+        var retry = await service.TranslateAsync("sample", Settings());
+
+        Assert.Equal(TranslationErrorCode.Cancelled, cancelled.Error?.Code);
+        Assert.True(retry.Succeeded);
+        Assert.False(retry.FromCache);
+        Assert.Equal(2, provider.Calls);
+    }
+
+    [Fact]
     public async Task NewRequest_Cancels_PreviousInFlight()
     {
         var entered = new TaskCompletionSource();
