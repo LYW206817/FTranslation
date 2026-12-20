@@ -164,7 +164,7 @@ check_resources() {
 
 	# 免费桶沿用旧 key（budget），部署前的失败状态不会因为改名被丢掉。
 	check_budget budget 免费 gateway '.Server.Gateway.DailyBudgetMicros'
-	check_budget budget_paid 会员 gateway_paid '.Server.Gateway.PaidDailyBudgetMicros'
+	check_budget budget_paid '会员非语音（仅告警）' gateway_paid '.Server.Gateway.PaidDailyBudgetMicros'
 	check_budget budget_speech 免费语音 speech_free '.Server.Gateway.Speech.DailyBudgetMicros'
 }
 
@@ -183,7 +183,7 @@ digest() {
 	oldest=$(sql "SELECT COALESCE(strftime('%Y-%m', MIN(created_at), 'unixepoch'), '-') FROM usage_events;" | head -1)
 	by_source=$(sql "SELECT source || ': ' || requests || ' 次 / ' || chars || ' 字符 / ' || printf('%.2f', cost_micros/1000000.0) || ' 元' FROM gateway_daily_costs WHERE day = $yesterday ORDER BY source;")
 
-	text=$(printf '[FastTranslation] 每日摘要 %s (UTC)\n新增注册: %s\n30 天活跃: %s\n昨日请求: %s\n昨日字符: %s\n昨日网关成本估算: %s 元\n今日预算: 免费非语音 %s · 会员非语音 %s · 免费语音 %s\n最早 usage_events 月份: %s\n%s' \
+	text=$(printf '[FastTranslation] 每日摘要 %s (UTC)\n新增注册: %s\n30 天活跃: %s\n昨日请求: %s\n昨日字符: %s\n昨日网关成本估算: %s 元\n今日预算: 免费非语音 %s · 会员非语音（仅告警）%s · 免费语音 %s\n最早 usage_events 月份: %s\n%s' \
 		"$(date -u +%F)" "$new_users" "$active" "$rows" "$chars" \
 		"$(yuan "$cost")" "$today_free" "$today_paid" "$today_speech" "$oldest" "${by_source:-（昨日无请求）}")
 	ft_send_feishu "$text"

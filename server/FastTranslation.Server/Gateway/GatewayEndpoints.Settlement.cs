@@ -22,7 +22,7 @@ public static partial class GatewayEndpoints
         var tier = user is null
             ? PlanTier.Free
             : Entitlement.EffectiveTier(user.Plan, user.PlanExpiresAt, database.NowUnix);
-        var (source, budgetMicros) = SelectBudget(tier, gateway);
+        var (source, budgetMicros) = GatewayBuckets.ForTranslation(tier == PlanTier.Free, gateway);
         if (!budget.TryReserve(source, budgetMicros, estimatedCostMicros))
         {
             return Fail(diagnostics, StatusCodes.Status429TooManyRequests, "budget_exhausted");
@@ -57,12 +57,6 @@ public static partial class GatewayEndpoints
         reservation = new Reservation(userId, deviceId, quotaId, source);
         return null;
     }
-
-    // v191：免费预算耗尽曾连带拦截会员。预算和额度必须按同一有效档位分桶，过期订阅按免费处理。
-    private static (string Source, long BudgetMicros) SelectBudget(PlanTier tier, GatewayOptions gateway) =>
-        tier == PlanTier.Free
-            ? (GatewayBuckets.Free, gateway.DailyBudgetMicros)
-            : (GatewayBuckets.Paid, gateway.PaidDailyBudgetMicros);
 
     private static IResult QuotaRefused(HttpContext context, GatewayDiagnostics diagnostics, string reason)
     {

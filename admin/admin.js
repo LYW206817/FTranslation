@@ -278,9 +278,12 @@ async function loadUsage() {
     summary('网关成本估算', formatYuan(data.total.costMicros), '非百炼账单'),
   );
   const hasSharedSpeech = data.buckets.some((bucket) => bucket.source === 'speech');
+  const paidMonthlyOnly = data.buckets.some((b) => b.source === 'gateway_paid' && b.budgetMicros === 0);
   $('usage-budget-note').textContent = hasSharedSpeech
     ? '内部预算，不是百炼账单；旧网关仍共享语音预算'
-    : '内部预算，不是百炼账单；会员语音按套餐月额度使用';
+    : paidMonthlyOnly
+      ? '内部预算，不是百炼账单；会员按套餐月额度使用，无日预算限制'
+      : '内部预算，不是百炼账单；会员语音按套餐月额度使用';
   $('usage-budgets').replaceChildren(
     ...data.buckets.map((bucket) => {
       const pending = Number(bucket.pendingCostMicros || 0) / 1_000_000;

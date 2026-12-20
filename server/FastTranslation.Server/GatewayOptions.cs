@@ -37,13 +37,6 @@ public sealed class GatewayOptions
     /// </summary>
     public long DailyBudgetMicros { get; set; } = 5_000_000;
 
-    /// <summary>
-    /// 会员（有效档位非 Free）每日的支出上限，单位为微元，与 <see cref="DailyBudgetMicros"/>
-    /// 分桶独立：免费用户被刷爆时，已付费的会员不能跟着一起回落到自带 Key；
-    /// 会员桶自己仍有上限，防的是被盗用或失控的付费账号。
-    /// </summary>
-    public long PaidDailyBudgetMicros { get; set; } = 20_000_000;
-
     /// <summary>每账号每分钟请求数——失控的客户端不能靠循环烧掉整个月额度。</summary>
     public int RequestsPerMinute { get; set; } = 40;
 

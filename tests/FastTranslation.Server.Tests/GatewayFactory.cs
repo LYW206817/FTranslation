@@ -63,7 +63,7 @@ public class GatewayFactory : WebApplicationFactory<Program>
     /// <summary>默认实际上不设上限;预算测试会把它调低。</summary>
     protected virtual long DailyBudgetMicros => 5_000_000;
 
-    /// <summary>会员(有效档位非免费)独立的日预算桶;默认同样不设上限。</summary>
+    /// <summary>模拟旧配置中仍保留的会员成本告警阈值。</summary>
     protected virtual long PaidDailyBudgetMicros => 5_000_000;
 
     protected virtual int RequestsPerMinute => 1000;

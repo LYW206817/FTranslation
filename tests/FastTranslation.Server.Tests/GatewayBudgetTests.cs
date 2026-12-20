@@ -16,7 +16,7 @@ public sealed class TinyBudgetGatewayFactory : GatewayFactory
     protected override long DailyBudgetMicros => 1;
 }
 
-/// <summary>会员桶只有 1 微元、免费桶宽松:用来证明会员桶有自己的上限,且不拦免费用户。</summary>
+/// <summary>模拟仍配置了极低会员告警阈值的旧部署，验证网关不会据此拒绝会员。</summary>
 public sealed class TinyPaidBudgetGatewayFactory : GatewayFactory
 {
     protected override long PaidDailyBudgetMicros => 1;
@@ -57,7 +57,7 @@ internal static class BudgetTestClient
     }
 }
 
-/// <summary>每日消费上限按「有效档位」分桶:免费桶与会员桶互不连坐,各自阻止账单失控。</summary>
+/// <summary>按有效档位隔离免费预算和会员统计，过期会员回到免费桶。</summary>
 public class GatewayBudgetTests : IClassFixture<TinyBudgetGatewayFactory>
 {
     private readonly TinyBudgetGatewayFactory _factory;
@@ -120,15 +120,25 @@ public class GatewayPaidBudgetTests : IClassFixture<TinyPaidBudgetGatewayFactory
         _factory = factory;
     }
 
-    [Fact]
-    public async Task Paid_members_stop_at_the_paid_budget_without_stopping_free_accounts()
+    [Theory]
+    [InlineData(PlanTier.Light)]
+    [InlineData(PlanTier.Standard)]
+    [InlineData(PlanTier.Max)]
+    public async Task Paid_usage_keeps_counting_after_the_monitoring_threshold(PlanTier plan)
     {
-        var member = await BudgetTestClient.RegisterAsync(_factory, PlanTier.Light);
-        await BudgetTestClient.TranslateAsync(member);
-        await BudgetTestClient.AssertBudgetRefusedAsync(await BudgetTestClient.TranslateAsync(member));
-
-        var free = await BudgetTestClient.RegisterAsync(_factory, PlanTier.Free);
-        (await BudgetTestClient.TranslateAsync(free)).EnsureSuccessStatusCode();
+        using var member = await BudgetTestClient.RegisterAsync(_factory, plan);
+        var store = _factory.Services.GetRequiredService<AccountStore>();
+        using var first = await BudgetTestClient.TranslateAsync(member);
+        first.EnsureSuccessStatusCode();
+        var cost = store.ReadTodayCostMicros(GatewayBuckets.Paid);
+        Assert.True(cost >= 1);
+        using var second = await BudgetTestClient.TranslateAsync(member);
+        second.EnsureSuccessStatusCode();
+        Assert.True(store.ReadTodayCostMicros(GatewayBuckets.Paid) > cost);
+        var usage = await member.GetFromJsonAsync<UsageDto>("/api/v1/account/usage");
+        Assert.NotNull(usage);
+        Assert.Equal(400, usage.UsedMonthlyChars);
+        Assert.Null(usage.RemainingDailyChars);
     }
 }
 

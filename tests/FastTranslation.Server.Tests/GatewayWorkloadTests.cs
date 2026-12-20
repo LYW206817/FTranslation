@@ -148,6 +148,20 @@ public sealed class GatewayWorkloadTests
         Assert.Single(server.Upstream.Calls);
     }
 
+    [Fact]
+    public async Task A_member_can_use_all_http_workloads_after_the_paid_alert_threshold()
+    {
+        using var server = new TinyPaidBudgetGatewayFactory();
+        using var member = await SpeechEndpointTests.SignedInAsync(server, PlanTier.Standard);
+        foreach (var (path, workload) in new[] { (Chat, "text"), (Chat, "document"), (Chat, "screenshot"),
+                     ("/v1/image", (string?)null), ("/v1/ocr", null) })
+        {
+            using var response = await SendAsync(member, path, workload);
+            response.EnsureSuccessStatusCode();
+        }
+        Assert.Equal(5, server.Upstream.Calls.Count);
+    }
+
     private static async Task RefusedAsync(HttpClient user, string path, string? work = null)
     {
         using var response = await SendAsync(user, path, work).WaitAsync(TimeSpan.FromSeconds(3));

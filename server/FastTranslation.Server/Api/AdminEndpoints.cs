@@ -98,7 +98,7 @@ public static class AdminEndpoints
 
     private static IReadOnlyList<AdminBudgetBucket> ReadBudgetBuckets(AccountStore store, GatewayOptions gateway)
     {
-        // 日预算只展示参与熔断的来源；会员语音和旧混合语音仍出现在用量汇总。
+        // 会员普通请求仍展示当天成本，预算为零表示不限；会员语音和旧混合语音保留在来源汇总。
         return GatewayBuckets.All(gateway).Select(bucket =>
         {
             var (settled, pending, _) = store.ReadTodayCosts(bucket.Source);

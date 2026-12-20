@@ -66,6 +66,7 @@ public class AdminEndpointTests : IClassFixture<ServerFactory>
         var now = database.NowUnix;
 
         store.RecordUsage(auth.Account.Id, device.Id, 120, "qwen-mt-flash", 10, 5, 1_000, now, GatewayBuckets.Free);
+        store.RecordUsage(auth.Account.Id, device.Id, 60, "qwen-mt-flash", 6, 4, 500, now, GatewayBuckets.Paid);
         store.RecordUsage(auth.Account.Id, device.Id, 240, "qwen-audio-3.1-asr-flash-streaming", 20, 10, 2_000, now, GatewayBuckets.FreeSpeech);
 
         var response = await AdminAsync(_client, HttpMethod.Get, "/api/v1/admin/usage?days=1");
@@ -80,12 +81,15 @@ public class AdminEndpointTests : IClassFixture<ServerFactory>
         Assert.True(usage.BySource.Single(row => row.Source == "speech_free").Chars >= 240);
         var today = Assert.Single(usage.ByDay);
         Assert.True(today.Requests >= 2);
-        // 非语音与免费语音各有上限，预算使用额必须和来源汇总分开。
+        // 会员仍要看到当天成本，但不能把运营告警阈值冒充成预算上限。
         var freeBucket = usage.Buckets.Single(row => row.Source == "gateway");
         var speechBucket = usage.Buckets.Single(row => row.Source == "speech_free");
         Assert.True(freeBucket.CostMicros >= 1_000);
         Assert.True(speechBucket.CostMicros >= 2_000);
-        Assert.All(usage.Buckets, bucket => Assert.True(bucket.BudgetMicros > 0));
+        Assert.True(freeBucket.BudgetMicros > 0 && speechBucket.BudgetMicros > 0);
+        var member = usage.Buckets.Single(row => row.Source == GatewayBuckets.Paid);
+        Assert.Equal(0, member.BudgetMicros);
+        Assert.True(member.CostMicros >= 500);
 
         var invalid = await AdminAsync(_client, HttpMethod.Get, "/api/v1/admin/usage?days=0");
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);

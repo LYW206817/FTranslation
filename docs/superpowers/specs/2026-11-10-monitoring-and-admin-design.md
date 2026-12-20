@@ -68,7 +68,7 @@
 
 - `costMicros` 与 `budgetMicros` 以微元为单位（`1e-6` 元），保持整数账本。
 - 用量与网关成本估算按 UTC 日和来源匿名聚合。网关按上游用量估算成本，不读取供应商账单、不等同实扣。管理页把所选窗口的用量、估算与今日预算分开展示，并提供百炼官方账单入口。注销清理个人流水，不影响匿名汇总及受限来源的预算。活跃账号只统计仍有个人流水的账号。
-- `buckets` 只列日预算来源：`gateway`、`gateway_paid`、`speech_free`。按 UTC 日展示已入账的估算 `costMicros`、待核对的估算 `pendingCostMicros` 和预算上限 `budgetMicros`。预算为 `0` 时该桶不限；运行时熔断还包含在途预留。免费语音无待核对账目。
+- `buckets` 保留 `gateway`、`gateway_paid`、`speech_free` 三行，列出 UTC 当日已入账估算 `costMicros`、待核对估算 `pendingCostMicros` 和实际预算上限 `budgetMicros`。会员普通来源上限为 0，表示不限，不展示运维告警阈值。免费预算熔断还包含在途预留；免费语音无待核对账目。
 - `bySource[].source` 分别包含免费、会员的非语音 `gateway` / `gateway_paid`，以及免费、会员的语音 `speech_free` / `speech_paid`；`speech` 仅表示历史未拆分语音。会员语音按开场的有效套餐归类，不受免费语音的日预算影响，继续消耗自身套餐月额度，受会话时长与独立语音并发池约束。业务调度头不构成新记账来源。
 - `bySource` 是所选窗口的汇总，历史不回填、不中途重新分类。切换开始时当日新的免费语音桶从零统计，历史混合行仍计入总估算但不参与新的免费语音预算。
 
