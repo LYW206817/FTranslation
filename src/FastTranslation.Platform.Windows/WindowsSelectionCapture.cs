@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows.Threading;
 using FastTranslation.Core;
@@ -78,7 +77,7 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
         // M0 D2 门控：便宜的「光标形状」检查 OR(按下时是 I-beam + 发生了拖动)OR 语义化 UIA 检查。
         var cursorPass = s.IBeamAtUp || (s.IBeamAtDown && drag);
         var (kind, order) = Classify(s, drag);
-        var processName = GetProcessName(s.SourceWindowHandle);
+        var processName = ForegroundInfo.ProcessNameOf(s.SourceWindowHandle);
         // 被排除的应用连工具条都不该出现——在这里拒绝还能跳过
         // 昂贵的 UIA 门控，协调器自己的检查仍作为第二道防线
         if (_isExcluded(processName))
@@ -102,7 +101,7 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
             var gestureVersion = _toolbarGestureVersion;
             var point = s.UpPoint;
             var hwnd = s.SourceWindowHandle;
-            var sourceProcess = GetProcessName(hwnd);
+            var sourceProcess = ForegroundInfo.ProcessNameOf(hwnd);
             _ = Task.Run(() =>
             {
                 CapturedSelection captured;
@@ -171,18 +170,6 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
         try { System.IO.File.AppendAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ft-debug.log"), $"[{DateTime.Now:HH:mm:ss.fff}] {message}" + Environment.NewLine); } catch { }
     }
 
-    private static string GetProcessName(long hwnd)
-    {
-        try
-        {
-            if (hwnd == 0) return string.Empty;
-            NativeMethods.GetWindowThreadProcessId((IntPtr)hwnd, out var pid);
-            if (pid == 0) return string.Empty;
-            return Process.GetProcessById((int)pid).ProcessName;
-        }
-        catch { return string.Empty; }
-    }
-
     private CapturedSelection ReadSelectionAt(ScreenPoint point, string? sourceProcessName = null, long fallbackWindowHandle = 0)
     {
         var uia = _reader.ReadAt(point, sourceProcessName);
@@ -198,7 +185,7 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
         var sourceWindow = uia.SourceWindowHandle != 0 ? uia.SourceWindowHandle : fallbackWindowHandle;
         return new CapturedSelection(
             uia.Text, rects, point, CaptureMethod.UiAutomation,
-            !string.IsNullOrEmpty(sourceProcessName) ? sourceProcessName : GetProcessName(sourceWindow),
+            !string.IsNullOrEmpty(sourceProcessName) ? sourceProcessName : ForegroundInfo.ProcessNameOf(sourceWindow),
             sourceWindow, uia.RuntimeId, uia.IsWritable && uia.RuntimeId is { Length: > 0 });
     }
 
@@ -215,7 +202,7 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
             .ToList();
         return Task.FromResult(new CapturedSelection(
             uia.Text, rects, point, CaptureMethod.UiAutomation,
-            GetProcessName(uia.SourceWindowHandle), uia.SourceWindowHandle,
+            ForegroundInfo.ProcessNameOf(uia.SourceWindowHandle), uia.SourceWindowHandle,
             uia.RuntimeId, uia.IsWritable && uia.RuntimeId is { Length: > 0 }));
     }
 
@@ -223,7 +210,7 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
         long sourceWindowHandle, ScreenPoint anchor, CancellationToken cancellationToken)
     {
         if (!_fallbackEnabled())
-            return CapturedSelection.Failed(anchor, GetProcessName(sourceWindowHandle), sourceWindowHandle);
+            return CapturedSelection.Failed(anchor, ForegroundInfo.ProcessNameOf(sourceWindowHandle), sourceWindowHandle);
         // 调用方(UI 线程)：先完整快照剪贴板(所有格式——只备份文本
         // 会毁掉图片/文件内容，bugbot P1)，然后同步发出 Ctrl+C
         await ClipboardService.OperationGate.WaitAsync(cancellationToken);
@@ -236,18 +223,18 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
             // 排队时用户可能切换了前台。继续使用触发时记录的窗口，避免误复制到别处。
             if (beforeSeq != ClipboardService.GetSequence() || !ClipboardService.SendCopyToSource(sourceWindowHandle))
             {
-                return CapturedSelection.Failed(anchor, GetProcessName(sourceWindowHandle), sourceWindowHandle);
+                return CapturedSelection.Failed(anchor, ForegroundInfo.ProcessNameOf(sourceWindowHandle), sourceWindowHandle);
             }
             // 用 Win32 在工作线程上轮询(不需要 STA)——以前的 Thread.Sleep 循环
             // 跑在 UI 线程上，每次点击都把它冻住最多 1.5 秒(bugbot P1)
             clipboardCopy = await Task.Run(() => ClipboardService.PollSourceCopy(1500, beforeSeq, sourceWindowHandle));
             cancellationToken.ThrowIfCancellationRequested();
             return clipboardCopy?.Text is not { Length: > 0 } text
-                ? CapturedSelection.Failed(anchor, GetProcessName(sourceWindowHandle), sourceWindowHandle)
+                ? CapturedSelection.Failed(anchor, ForegroundInfo.ProcessNameOf(sourceWindowHandle), sourceWindowHandle)
                 : new CapturedSelection(
                     // Ctrl+C 只能证明复制成功，没有可复核的元素和选区供写回使用。
                     text, Array.Empty<ScreenRect>(), anchor, CaptureMethod.ClipboardFallback,
-                    GetProcessName(sourceWindowHandle), sourceWindowHandle, null, IsWritable: false);
+                    ForegroundInfo.ProcessNameOf(sourceWindowHandle), sourceWindowHandle, null, IsWritable: false);
         }
         finally
         {

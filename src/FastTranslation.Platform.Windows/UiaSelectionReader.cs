@@ -56,18 +56,6 @@ public sealed class UiaSelectionReader
         return null;
     }
 
-
-    private static string GetProcessNameFor(long hwnd)
-    {
-        try
-        {
-            if (hwnd == 0) return string.Empty;
-            NativeMethods.GetWindowThreadProcessId((IntPtr)hwnd, out var pid);
-            return pid == 0 ? string.Empty : System.Diagnostics.Process.GetProcessById((int)pid).ProcessName;
-        }
-        catch { return string.Empty; }
-    }
-
     /// <summary>
     /// 可写性启发式(用户反馈：可编辑字段上必须出现插入/替换按钮)：
     /// 持有者链上任意位置有 Edit(浏览器输入框/textarea/contenteditable
@@ -212,7 +200,7 @@ public sealed class UiaSelectionReader
             // 取自触发源的窗口；元素自身有 hwnd 时再回退到它。
             var effectiveProcess = !string.IsNullOrEmpty(sourceProcessName)
                 ? sourceProcessName
-                : GetProcessNameFor(hwnd);
+                : ForegroundInfo.ProcessNameOf(hwnd);
             writable = IsWritableHolder(element, effectiveProcess);
             runtimeId = element.GetRuntimeId();
         }

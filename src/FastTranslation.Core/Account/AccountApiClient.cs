@@ -1,9 +1,5 @@
 using System.Net;
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Net.Sockets;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace FastTranslation.Core.Account;
 
@@ -13,7 +9,7 @@ namespace FastTranslation.Core.Account;
 /// 而接口面很小。网络或格式问题从不抛异常——所有失败都以
 /// <see cref="AccountErrorCode"/> 返回，好让界面只有一条「出问题了」的路径。
 /// </summary>
-public sealed class AccountApiClient
+public sealed partial class AccountApiClient
 {
     /// <summary>本机开发时的账号服务地址；`dotnet run` 默认监听 5199。</summary>
     public const string DevelopmentBaseUrl = "http://127.0.0.1:5199";
@@ -35,11 +31,7 @@ public sealed class AccountApiClient
     /// <summary>网关与账号接口共用的设备指纹头。放在头里而不是查询串，避免指纹进访问日志。</summary>
     public const string DeviceHeaderName = "X-FT-Device";
 
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-    };
+    private static readonly EmptyBody EmptyRequest = new();
 
     private readonly HttpClient _http;
     private readonly string _baseUrl;
@@ -180,13 +172,8 @@ public sealed class AccountApiClient
             accessToken,
             new PasswordBody(currentPassword, newPassword, deviceFingerprint, deviceName),
             cancellationToken).ConfigureAwait(false);
-        return await ReadAsync<AuthResponse, AccountSignIn>(
-            response,
-            auth => new AccountSignIn(
-                new AccountSession(auth.AccessToken, auth.RefreshToken,
-                    DateTimeOffset.UtcNow.AddSeconds(auth.ExpiresInSeconds), auth.Account.ToProfile()),
-                auth.Usage.ToUsage()),
-            cancellationToken).ConfigureAwait(false);
+        return await ReadAsync<AuthResponse, AccountSignIn>(response, auth => auth.ToSignIn(), cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -252,7 +239,7 @@ public sealed class AccountApiClient
     public async Task<AccountApiResult<bool>> LogoutAsync(string accessToken, CancellationToken cancellationToken)
     {
         var (response, failure) = await SendAsync(
-            HttpMethod.Post, "api/v1/auth/logout", accessToken, new EmptyBody(), cancellationToken).ConfigureAwait(false);
+            HttpMethod.Post, "api/v1/auth/logout", accessToken, EmptyRequest, cancellationToken).ConfigureAwait(false);
         response?.Dispose();
         return failure is null ? AccountApiResult<bool>.Ok(true) : AccountApiResult<bool>.Fail(AccountErrorCode.Network, failure);
     }
@@ -319,27 +306,21 @@ public sealed class AccountApiClient
     {
         var response = await SendAsync(
             HttpMethod.Post, "api/v1/orders/" + orderId.ToString("D") + "/cancel", accessToken,
-            new EmptyBody(), cancellationToken).ConfigureAwait(false);
+            EmptyRequest, cancellationToken).ConfigureAwait(false);
         return await ReadAsync<MessageResponse, AccountAction>(
             response, body => new AccountAction(body.Message), cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<AccountApiResult<AccountOrder>> ReadOrderAsync(
+    private static Task<AccountApiResult<AccountOrder>> ReadOrderAsync(
         (HttpResponseMessage? Response, string? Failure) response, CancellationToken cancellationToken) =>
-        await ReadAsync<OrderResponse, AccountOrder>(
-            response, body => body.ToOrder(), cancellationToken).ConfigureAwait(false);
+        ReadAsync<OrderResponse, AccountOrder>(response, body => body.ToOrder(), cancellationToken);
 
     private async Task<AccountApiResult<AccountSignIn>> SendSignInAsync(
         string path, object body, CancellationToken cancellationToken)
     {
         var response = await SendAsync(HttpMethod.Post, path, null, body, cancellationToken).ConfigureAwait(false);
-        return await ReadAsync<AuthResponse, AccountSignIn>(
-            response,
-            auth => new AccountSignIn(
-                new AccountSession(auth.AccessToken, auth.RefreshToken,
-                    DateTimeOffset.UtcNow.AddSeconds(auth.ExpiresInSeconds), auth.Account.ToProfile()),
-                auth.Usage.ToUsage()),
-            cancellationToken).ConfigureAwait(false);
+        return await ReadAsync<AuthResponse, AccountSignIn>(response, auth => auth.ToSignIn(), cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private async Task<(HttpResponseMessage? Response, string? Failure)> SendAsync(
@@ -347,11 +328,7 @@ public sealed class AccountApiClient
         string? deviceFingerprint = null)
     {
         using var request = new HttpRequestMessage(method, _baseUrl + "/" + path);
-        if (body is not null) request.Content = JsonContent.Create(body, body.GetType(), options: JsonOptions);
-        if (!string.IsNullOrWhiteSpace(accessToken))
-        {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-        }
+        AccountApiJson.ConfigureRequest(request, accessToken, body);
         if (!string.IsNullOrWhiteSpace(deviceFingerprint))
         {
             request.Headers.TryAddWithoutValidation(DeviceHeaderName, deviceFingerprint.Trim());
@@ -391,100 +368,46 @@ public sealed class AccountApiClient
                 return AccountApiResult<TOut>.Fail(AccountErrorCode.Network, DescribeTransportFailure(ex, cancellationToken));
             }
 
-            if (!response.IsSuccessStatusCode)
-            {
-                return AccountApiResult<TOut>.Fail(MapFailure(response.StatusCode, payload));
-            }
-
-            try
-            {
-                var wire = JsonSerializer.Deserialize<TWire>(payload, JsonOptions);
-                return wire is null
-                    ? AccountApiResult<TOut>.Fail(AccountErrorCode.InvalidResponse)
-                    : AccountApiResult<TOut>.Ok(map(wire));
-            }
-            catch (JsonException)
-            {
-                return AccountApiResult<TOut>.Fail(AccountErrorCode.InvalidResponse);
-            }
+            return AccountApiJson.Decode(response, payload, map, MapError);
         }
     }
 
-    private static AccountErrorCode MapFailure(HttpStatusCode status, string payload)
+    private static AccountErrorCode? MapError(string? code) => code switch
     {
-        var code = ReadErrorCode(payload);
-        if (code is not null)
-        {
-            switch (code)
-            {
-                case "email_taken": return AccountErrorCode.EmailTaken;
-                case "email_invalid":
-                case "email_required":
-                case "email_too_long":
-                    return AccountErrorCode.EmailInvalid;
-                case "credentials_invalid": return AccountErrorCode.InvalidCredentials;
-                case "account_disabled": return AccountErrorCode.AccountDisabled;
-                // 服务端已经找不到这个用户（注销/清库）；映射成 Unauthorized 才会让
-                // AccountCoordinator 清掉本地死会话并提示重新登录，而不是一直「服务器出错了」。
-                case "account_missing": return AccountErrorCode.Unauthorized;
-                case "code_invalid":
-                case "code_expired":
-                case "code_missing":
-                case "code_attempts_exceeded":
-                    return AccountErrorCode.Verification;
-                case "code_recently_sent": return AccountErrorCode.RateLimited;
-                case "redeem_code_invalid": return AccountErrorCode.CodeInvalid;
-                case "redeem_code_used": return AccountErrorCode.CodeUsed;
-                case "redeem_code_revoked": return AccountErrorCode.CodeRevoked;
-                case "redeem_plan_downgrade": return AccountErrorCode.PlanDowngrade;
-                case "password_mismatch": return AccountErrorCode.PasswordMismatch;
-                case "password_too_short": return AccountErrorCode.PasswordTooShort;
-                case "password_unchanged": return AccountErrorCode.PasswordUnchanged;
-                case "display_name_too_long":
-                case "display_name_invalid": return AccountErrorCode.InvalidProfile;
-                case "device_limit_reached": return AccountErrorCode.DeviceLimit;
-                case "device_is_current": return AccountErrorCode.DeviceIsCurrent;
-                case "device_missing": return AccountErrorCode.DeviceMissing;
-                case "confirmation_mismatch": return AccountErrorCode.ConfirmationMismatch;
-                case "mail_unavailable": return AccountErrorCode.MailUnavailable;
-                case "reset_invalid": return AccountErrorCode.ResetInvalid;
-                case "order_pending": return AccountErrorCode.OrderPending;
-                case "order_missing": return AccountErrorCode.OrderMissing;
-                case "order_not_pending": return AccountErrorCode.OrderNotPending;
-                case "payment_ref_used": return AccountErrorCode.PaymentRefUsed;
-                case "payment_ref_invalid": return AccountErrorCode.PaymentRefInvalid;
-                case "payment_method_invalid": return AccountErrorCode.PaymentMethodInvalid;
-                case "payment_unavailable": return AccountErrorCode.PaymentUnavailable;
-                case "upgrade_requires_support": return AccountErrorCode.UpgradeRequiresSupport;
-            }
-        }
-        return status switch
-        {
-            HttpStatusCode.Unauthorized => AccountErrorCode.Unauthorized,
-            HttpStatusCode.TooManyRequests => AccountErrorCode.RateLimited,
-            HttpStatusCode.Forbidden => AccountErrorCode.AccountDisabled,
-            >= HttpStatusCode.InternalServerError => AccountErrorCode.Server,
-            _ => AccountErrorCode.Server,
-        };
-    }
-
-    private static string? ReadErrorCode(string payload)
-    {
-        if (payload.Length == 0) return null;
-        try
-        {
-            using var document = JsonDocument.Parse(payload);
-            if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
-            return document.RootElement.TryGetProperty("error", out var error)
-                && error.ValueKind == JsonValueKind.String
-                    ? error.GetString()
-                    : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
+        "email_taken" => AccountErrorCode.EmailTaken,
+        "email_invalid" or "email_required" or "email_too_long" => AccountErrorCode.EmailInvalid,
+        "credentials_invalid" => AccountErrorCode.InvalidCredentials,
+        "account_disabled" => AccountErrorCode.AccountDisabled,
+        // 服务端已经找不到这个用户（注销/清库）；映射成 Unauthorized 才会让
+        // AccountCoordinator 清掉本地死会话并提示重新登录，而不是一直「服务器出错了」。
+        "account_missing" => AccountErrorCode.Unauthorized,
+        "code_invalid" or "code_expired" or "code_missing" or "code_attempts_exceeded" =>
+            AccountErrorCode.Verification,
+        "code_recently_sent" => AccountErrorCode.RateLimited,
+        "redeem_code_invalid" => AccountErrorCode.CodeInvalid,
+        "redeem_code_used" => AccountErrorCode.CodeUsed,
+        "redeem_code_revoked" => AccountErrorCode.CodeRevoked,
+        "redeem_plan_downgrade" => AccountErrorCode.PlanDowngrade,
+        "password_mismatch" => AccountErrorCode.PasswordMismatch,
+        "password_too_short" => AccountErrorCode.PasswordTooShort,
+        "password_unchanged" => AccountErrorCode.PasswordUnchanged,
+        "display_name_too_long" or "display_name_invalid" => AccountErrorCode.InvalidProfile,
+        "device_limit_reached" => AccountErrorCode.DeviceLimit,
+        "device_is_current" => AccountErrorCode.DeviceIsCurrent,
+        "device_missing" => AccountErrorCode.DeviceMissing,
+        "confirmation_mismatch" => AccountErrorCode.ConfirmationMismatch,
+        "mail_unavailable" => AccountErrorCode.MailUnavailable,
+        "reset_invalid" => AccountErrorCode.ResetInvalid,
+        "order_pending" => AccountErrorCode.OrderPending,
+        "order_missing" => AccountErrorCode.OrderMissing,
+        "order_not_pending" => AccountErrorCode.OrderNotPending,
+        "payment_ref_used" => AccountErrorCode.PaymentRefUsed,
+        "payment_ref_invalid" => AccountErrorCode.PaymentRefInvalid,
+        "payment_method_invalid" => AccountErrorCode.PaymentMethodInvalid,
+        "payment_unavailable" => AccountErrorCode.PaymentUnavailable,
+        "upgrade_requires_support" => AccountErrorCode.UpgradeRequiresSupport,
+        _ => null,
+    };
 
     private static bool IsTransport(Exception ex) =>
         ex is HttpRequestException or OperationCanceledException or TimeoutException or IOException;
@@ -497,131 +420,4 @@ public sealed class AccountApiClient
         HttpRequestException request => request.HttpRequestError.ToString(),
         _ => ex.GetType().Name,
     };
-
-    // ---- 线上数据结构（服务端用 camelCase，按不区分大小写匹配） ----
-
-    private sealed record CodeBody(string Email);
-
-    private sealed record PasswordResetBody(string Email, string Code, string NewPassword);
-
-    private sealed record DeleteAccountBody(string Password, string Confirmation);
-
-    private sealed class MessageResponse
-    {
-        [JsonPropertyName("message")] public string Message { get; init; } = string.Empty;
-    }
-
-    private sealed record RegisterBody(
-        string Email, string Password, string? Code, string DeviceFingerprint, string? DeviceName);
-
-    private sealed record LoginBody(string Email, string Password, string DeviceFingerprint, string? DeviceName);
-
-    private sealed record RefreshBody(string RefreshToken);
-
-    private sealed record RedeemBody(string Code);
-
-    private sealed record ProfileBody(string DisplayName);
-
-    private sealed record PasswordBody(
-        string CurrentPassword, string NewPassword, string? DeviceFingerprint, string? DeviceName);
-
-    private sealed record CreateOrderBody(string Plan, string Cycle);
-
-    private sealed record SubmitOrderBody(string PaymentMethod, string PaymentRef);
-
-    private sealed record EmptyBody;
-
-    private sealed class AuthResponse
-    {
-        [JsonPropertyName("accessToken")] public string AccessToken { get; init; } = string.Empty;
-        [JsonPropertyName("refreshToken")] public string RefreshToken { get; init; } = string.Empty;
-        [JsonPropertyName("expiresInSeconds")] public int ExpiresInSeconds { get; init; }
-        [JsonPropertyName("account")] public AccountResponse Account { get; init; } = new();
-        [JsonPropertyName("usage")] public UsageResponse Usage { get; init; } = new();
-    }
-
-    private sealed class RedeemResponse
-    {
-        [JsonPropertyName("account")] public AccountResponse Account { get; init; } = new();
-        [JsonPropertyName("usage")] public UsageResponse Usage { get; init; } = new();
-    }
-
-    private sealed class OrderResponse
-    {
-        [JsonPropertyName("id")] public Guid Id { get; init; }
-        [JsonPropertyName("plan")] public string Plan { get; init; } = "free";
-        [JsonPropertyName("cycle")] public string Cycle { get; init; } = "monthly";
-        [JsonPropertyName("days")] public int Days { get; init; }
-        [JsonPropertyName("amountCents")] public int AmountCents { get; init; }
-        [JsonPropertyName("status")] public string Status { get; init; } = "pending_payment";
-        [JsonPropertyName("paymentMethods")] public List<PaymentMethodResponse> PaymentMethods { get; init; } = [];
-        [JsonPropertyName("paymentMethod")] public string PaymentMethod { get; init; } = string.Empty;
-        [JsonPropertyName("paymentRef")] public string PaymentRef { get; init; } = string.Empty;
-        [JsonPropertyName("createdAt")] public long CreatedAt { get; init; }
-        [JsonPropertyName("submittedAt")] public long? SubmittedAt { get; init; }
-        [JsonPropertyName("confirmedAt")] public long? ConfirmedAt { get; init; }
-        [JsonPropertyName("cancelledAt")] public long? CancelledAt { get; init; }
-        [JsonPropertyName("cancelReason")] public string CancelReason { get; init; } = string.Empty;
-
-        public AccountOrder ToOrder() => new(
-            Id, Plan, Cycle, Days, AmountCents, Status,
-            PaymentMethods.Select(item => item.ToMethod()).ToList(),
-            PaymentMethod, PaymentRef, CreatedAt, SubmittedAt, ConfirmedAt, CancelledAt, CancelReason);
-    }
-
-    private sealed class PaymentMethodResponse
-    {
-        [JsonPropertyName("method")] public string Method { get; init; } = string.Empty;
-        [JsonPropertyName("label")] public string Label { get; init; } = string.Empty;
-        [JsonPropertyName("qrDataUrl")] public string QrDataUrl { get; init; } = string.Empty;
-
-        public AccountPaymentMethod ToMethod() => new(Method, Label, QrDataUrl);
-    }
-
-    private sealed class AccountResponse
-    {
-        [JsonPropertyName("id")] public Guid Id { get; init; }
-        [JsonPropertyName("email")] public string Email { get; init; } = string.Empty;
-        [JsonPropertyName("plan")] public string Plan { get; init; } = "free";
-        [JsonPropertyName("quotaMonthly")] public int QuotaMonthly { get; init; }
-        [JsonPropertyName("quotaDaily")] public int? QuotaDaily { get; init; }
-        [JsonPropertyName("planExpiresAt")] public long? PlanExpiresAt { get; init; }
-        [JsonPropertyName("displayName")] public string DisplayName { get; init; } = string.Empty;
-
-        public AccountProfile ToProfile() =>
-            new(Id, Email, Plan, QuotaMonthly, QuotaDaily, PlanExpiresAt, DisplayName);
-    }
-
-    private sealed class DeviceListResponse
-    {
-        [JsonPropertyName("devices")] public List<DeviceResponse> Devices { get; init; } = new();
-        [JsonPropertyName("maxDevices")] public int MaxDevices { get; init; }
-    }
-
-    private sealed class DeviceResponse
-    {
-        [JsonPropertyName("id")] public Guid Id { get; init; }
-        [JsonPropertyName("name")] public string Name { get; init; } = string.Empty;
-        [JsonPropertyName("createdAt")] public long CreatedAt { get; init; }
-        [JsonPropertyName("lastSeenAt")] public long LastSeenAt { get; init; }
-        [JsonPropertyName("isCurrent")] public bool IsCurrent { get; init; }
-
-        public AccountDevice ToDevice() => new(Id, Name, CreatedAt, LastSeenAt, IsCurrent);
-    }
-
-    private sealed class UsageResponse
-    {
-        [JsonPropertyName("usedMonthlyChars")] public int UsedMonthlyChars { get; init; }
-        [JsonPropertyName("usedDailyChars")] public int? UsedDailyChars { get; init; }
-        [JsonPropertyName("quotaMonthlyChars")] public int QuotaMonthlyChars { get; init; }
-        [JsonPropertyName("quotaDailyChars")] public int? QuotaDailyChars { get; init; }
-        [JsonPropertyName("remainingMonthlyChars")] public int RemainingMonthlyChars { get; init; }
-        [JsonPropertyName("remainingDailyChars")] public int? RemainingDailyChars { get; init; }
-        [JsonPropertyName("periodStart")] public string PeriodStart { get; init; } = string.Empty;
-        [JsonPropertyName("day")] public string Day { get; init; } = string.Empty;
-
-        public AccountUsage ToUsage() => new(
-            UsedMonthlyChars, UsedDailyChars, QuotaMonthlyChars, QuotaDailyChars,
-            RemainingMonthlyChars, RemainingDailyChars, PeriodStart, Day);
-    }
 }

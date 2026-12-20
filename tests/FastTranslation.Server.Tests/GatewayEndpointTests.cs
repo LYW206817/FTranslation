@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using FastTranslation.Server.Api;
 using FastTranslation.Server.Domain;
+using FastTranslation.Server.Gateway;
 using FastTranslation.Server.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -95,6 +96,91 @@ public class GatewayEndpointTests : IClassFixture<GatewayFactory>
         var response = await ChatAsync(anonymous, 10);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Image_NormalizesThePayloadAndChargesEachOperationOnlyOnce()
+    {
+        const string pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNIN9kBAAJZAVQiG9q1AAAAAElFTkSuQmCC";
+        using var client = await SignedInClientAsync(PlanTier.Light);
+        client.DefaultRequestHeaders.Add(GatewayEndpoints.RequestIdHeaderName, Guid.NewGuid().ToString("D"));
+        var accounts = _factory.Services.GetRequiredService<AccountStore>();
+        var before = accounts.ReadUsageTotals(0);
+        var calls = _factory.Upstream.Calls.Count;
+
+        using var response = await client.PostAsJsonAsync("/v1/image", new
+        {
+            input = new { image_url = pixel, target_lang = "zh", ignored = true },
+        });
+        response.EnsureSuccessStatusCode();
+        var call = _factory.Upstream.Calls[calls];
+        Assert.Equal("http://upstream.test/image", call.Url);
+        using var payload = JsonDocument.Parse(call.Body);
+        Assert.Equal(Pricing.DefaultImageModel, payload.RootElement.GetProperty("model").GetString());
+        var input = payload.RootElement.GetProperty("input");
+        Assert.Equal(pixel, input.GetProperty("image_url").GetString());
+        Assert.Equal("auto", input.GetProperty("source_lang").GetString());
+        Assert.Equal("zh", input.GetProperty("target_lang").GetString());
+        Assert.False(input.TryGetProperty("ignored", out _));
+
+        // 同一操作标识在三个入口共用，重试时应先检查标识再读包。
+        using var retry = await client.PostAsync("/v1/ocr", new StringContent("not-json"));
+        Assert.Equal(HttpStatusCode.Conflict, retry.StatusCode);
+        Assert.Equal("already_processed", Assert.Single(retry.Headers.GetValues(GatewayEndpoints.RequestOutcomeHeaderName)));
+        Assert.Equal(calls + 1, _factory.Upstream.Calls.Count);
+        Assert.Equal(_factory.Services.GetRequiredService<GatewayOptions>().ImageQuotaChars,
+            (await ReadUsageAsync(client)).UsedMonthlyChars);
+        Assert.Equal(before.CostMicros + Pricing.ImageCostMicros(Pricing.DefaultImageModel), accounts.ReadUsageTotals(0).CostMicros);
+    }
+
+    [Theory]
+    [InlineData("/v1/chat/completions", """{"model":"other","model":"invalid"}""", "body_invalid")]
+    [InlineData("/v1/image", """{"input":{"image_url":"a","image_url":"b"},"model":"other"}""", "body_invalid")]
+    [InlineData("/v1/ocr", "[]", "body_invalid")]
+    [InlineData("/v1/chat/completions", """{"model":"other","max_tokens":-1}""", "text_required")]
+    [InlineData("/v1/image", """{"model":"other"}""", "model_not_allowed")]
+    [InlineData("/v1/ocr", """{"model":"other"}""", "model_not_allowed")]
+    public async Task InvalidRequests_KeepTheFirstErrorAndRecordOneFailure(string endpoint, string json, string error)
+    {
+        using var client = await SignedInClientAsync(PlanTier.Free);
+        var diagnostics = _factory.Services.GetRequiredService<GatewayDiagnostics>();
+        var before = diagnostics.SnapshotGateway();
+        var calls = _factory.Upstream.Calls.Count;
+
+        using var response = await client.PostAsync(endpoint, new StringContent(json, Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(error, (await response.Content.ReadFromJsonAsync<ErrorResponse>())?.Error);
+        var after = diagnostics.SnapshotGateway();
+        Assert.Equal(before.Failures + 1, after.Failures);
+        Assert.Equal(error, after.LastFailureReason);
+        Assert.Equal(calls, _factory.Upstream.Calls.Count);
+        Assert.Equal(0, (await ReadUsageAsync(client)).UsedMonthlyChars);
+    }
+
+    [Fact]
+    public async Task Chat_UsesTheLargerOutputLimitAndOnlyChargesAllowedGlossaryFields()
+    {
+        using var client = await SignedInClientAsync(PlanTier.Light);
+        var terms = new[] { new { source = "book", target = "书" } };
+        var calls = _factory.Upstream.Calls.Count;
+        using var response = await client.PostAsJsonAsync("/v1/chat/completions", new
+        {
+            model = Pricing.DefaultModel,
+            messages = new[] { new { role = "user", content = "book" } },
+            max_tokens = 8,
+            max_completion_tokens = 12,
+            translation_options = new { source_lang = "en", target_lang = "zh", terms, ignored = "discard" },
+        });
+
+        response.EnsureSuccessStatusCode();
+        using var payload = JsonDocument.Parse(_factory.Upstream.Calls[calls].Body);
+        Assert.Equal(12, payload.RootElement.GetProperty("max_tokens").GetInt32());
+        var options = payload.RootElement.GetProperty("translation_options");
+        Assert.False(options.TryGetProperty("ignored", out _));
+        var serializedTerms = JsonSerializer.Serialize(terms);
+        Assert.Equal(serializedTerms, options.GetProperty("terms").GetRawText());
+        Assert.Equal("book".Length + serializedTerms.Length, (await ReadUsageAsync(client)).UsedMonthlyChars);
     }
 
     [Fact]

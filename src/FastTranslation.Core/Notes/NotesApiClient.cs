@@ -1,7 +1,3 @@
-using System.Net;
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 using FastTranslation.Core.Account;
 using FastTranslation.Core.Lexicon;
@@ -15,12 +11,6 @@ namespace FastTranslation.Core.Notes;
 /// </summary>
 public sealed class NotesApiClient
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-    };
-
     private readonly HttpClient _http;
     private readonly string _baseUrl;
 
@@ -135,11 +125,7 @@ public sealed class NotesApiClient
         HttpMethod method, string path, string? accessToken, object? body, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(method, _baseUrl + "/" + path);
-        if (body is not null) request.Content = JsonContent.Create(body, body.GetType(), options: JsonOptions);
-        if (!string.IsNullOrWhiteSpace(accessToken))
-        {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-        }
+        AccountApiJson.ConfigureRequest(request, accessToken, body);
 
         try
         {
@@ -170,64 +156,22 @@ public sealed class NotesApiClient
                 return AccountApiResult<TOut>.Fail(AccountErrorCode.Network, ex.Message);
             }
 
-            if (!response.IsSuccessStatusCode)
-            {
-                return AccountApiResult<TOut>.Fail(MapFailure(response.StatusCode, payload));
-            }
-
-            try
-            {
-                var wire = JsonSerializer.Deserialize<TWire>(payload, JsonOptions);
-                return wire is null
-                    ? AccountApiResult<TOut>.Fail(AccountErrorCode.InvalidResponse)
-                    : AccountApiResult<TOut>.Ok(map(wire));
-            }
-            catch (JsonException)
-            {
-                return AccountApiResult<TOut>.Fail(AccountErrorCode.InvalidResponse);
-            }
+            return AccountApiJson.Decode(response, payload, map, MapError);
         }
     }
 
-    private static AccountErrorCode MapFailure(HttpStatusCode status, string payload)
+    private static AccountErrorCode? MapError(string? code) => code switch
     {
-        using var document = TryParse(payload);
-        if (document is not null
-            && document.RootElement.ValueKind == JsonValueKind.Object
-            && document.RootElement.TryGetProperty("error", out var error)
-            && error.ValueKind == JsonValueKind.String)
-        {
-            switch (error.GetString())
-            {
-                case "subscription_required": return AccountErrorCode.SubscriptionRequired;
-                case "account_disabled": return AccountErrorCode.AccountDisabled;
-                case "notes_limit_reached": return AccountErrorCode.Server;
-                case "note_missing":
-                case "kind_invalid":
-                case "grade_invalid":
-                case "source_text_required":
-                    return AccountErrorCode.InvalidResponse;
-            }
-        }
-
-        return status switch
-        {
-            HttpStatusCode.Unauthorized => AccountErrorCode.Unauthorized,
-            HttpStatusCode.TooManyRequests => AccountErrorCode.RateLimited,
-            HttpStatusCode.Forbidden => AccountErrorCode.AccountDisabled,
-            _ => AccountErrorCode.Server,
-        };
-    }
-
-    private static JsonDocument? TryParse(string payload)
-    {
-        if (payload.Length == 0) return null;
-        try { return JsonDocument.Parse(payload); }
-        catch (JsonException) { return null; }
-    }
+        "subscription_required" => AccountErrorCode.SubscriptionRequired,
+        "account_disabled" => AccountErrorCode.AccountDisabled,
+        "notes_limit_reached" => AccountErrorCode.Server,
+        "note_missing" or "kind_invalid" or "grade_invalid" or "source_text_required" =>
+            AccountErrorCode.InvalidResponse,
+        _ => null,
+    };
 
     private static bool IsTransport(Exception ex) =>
-        ex is HttpRequestException or TaskCanceledException or OperationCanceledException or IOException;
+        ex is HttpRequestException or OperationCanceledException or IOException;
 
     private static Note ToNote(NoteResponse note) => new(
         note.Id,

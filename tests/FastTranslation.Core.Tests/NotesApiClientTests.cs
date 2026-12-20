@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Headers;
 using FastTranslation.Core.Account;
 using FastTranslation.Core.Lexicon;
 using FastTranslation.Core.Notes;
@@ -60,29 +59,9 @@ public class NotesApiClientTests
     }
     """;
 
-    private sealed class StubHandler(HttpStatusCode status, string body) : HttpMessageHandler
+    private static (NotesApiClient Client, AccountHttpStub Handler) BuildClient(HttpStatusCode status, string body)
     {
-        public Uri? LastUri { get; private set; }
-        public string LastMethod { get; private set; } = string.Empty;
-        public string LastBody { get; private set; } = string.Empty;
-        public AuthenticationHeaderValue? LastAuthorization { get; private set; }
-
-        protected override async Task<HttpResponseMessage> SendAsync(
-            HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            LastUri = request.RequestUri;
-            LastMethod = request.Method.Method;
-            LastAuthorization = request.Headers.Authorization;
-            LastBody = request.Content is null
-                ? string.Empty
-                : await request.Content.ReadAsStringAsync(cancellationToken);
-            return new HttpResponseMessage(status) { Content = new StringContent(body) };
-        }
-    }
-
-    private static (NotesApiClient Client, StubHandler Handler) BuildClient(HttpStatusCode status, string body)
-    {
-        var handler = new StubHandler(status, body);
+        var handler = new AccountHttpStub(status, body);
         return (new NotesApiClient(new HttpClient(handler), "https://api.example.com/"), handler);
     }
 
@@ -210,7 +189,7 @@ public class NotesApiClientTests
     [Fact]
     public async Task Transport_failure_becomes_network()
     {
-        var handler = new ThrowingHandler();
+        var handler = new AccountHttpStub(HttpStatusCode.OK, string.Empty, new HttpRequestException("boom"));
         var client = new NotesApiClient(new HttpClient(handler), "https://api.example.com");
 
         var result = await client.ListAsync("t", null, null, 10, 0, CancellationToken.None);
@@ -226,11 +205,5 @@ public class NotesApiClientTests
 
         var anon = note with { OriginApp = "" };
         Assert.DoesNotContain("·", anon.OriginLine);
-    }
-
-    private sealed class ThrowingHandler : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
-            throw new HttpRequestException("boom");
     }
 }
