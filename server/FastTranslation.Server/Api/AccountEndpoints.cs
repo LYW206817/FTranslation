@@ -44,7 +44,8 @@ public static class AccountEndpoints
         [FromQuery] Guid? deviceId,
         [FromQuery] string? fingerprint,
         AccountStore store,
-        ServerDatabase database)
+        ServerDatabase database,
+        GatewayOptions gateway)
     {
         if (store.FindUserById(principal.GetUserId()) is not { } user) return MissingAccount();
 
@@ -63,7 +64,12 @@ public static class AccountEndpoints
         }
 
         var tier = Entitlement.EffectiveTier(user.Plan, user.PlanExpiresAt, database.NowUnix);
-        return Results.Ok(AuthEndpoints.ToUsageDto(store.ReadUsage(user.Id, deviceId), tier));
+        var rate = gateway.Speech.QuotaCharsPerSecond;
+        return Results.Ok(AuthEndpoints.ToUsageDto(store.ReadUsage(user.Id, deviceId), tier) with
+        {
+            StandardSpeechCharsPerSecond = rate,
+            LiveSpeechCharsPerSecond = SpeechTerms.Rate(user.SpeechTermsVersion, tier, rate),
+        });
     }
 
     /// <summary>

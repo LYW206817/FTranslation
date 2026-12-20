@@ -1,6 +1,7 @@
 using System.Windows.Threading;
 using FastTranslation.App.Speech;
 using FastTranslation.Core.Speech;
+using SpeechMode = FastTranslation.Core.Speech.SpeechMode;
 using FastTranslation.Platform.Windows;
 
 namespace FastTranslation.App;
@@ -96,7 +97,9 @@ public partial class App
         {
             var window = GetOrCreateSpeechWindow();
             // 配额要查网络。先给浮窗一个可关闭的准备态，重开时留着上一轮的字幕供复制。
-            window.PrepareSession(resume ? window.LiveTargetLanguage : _settings.SpeechLiveTargetLanguage);
+            var mode = resume ? window.Mode : _settings.SpeechMode;
+            var target = mode == SpeechMode.Standard ? _settings.SpeechStandardTargetLanguage : _settings.SpeechLiveTargetLanguage;
+            window.PrepareSession(mode, resume ? window.LiveTargetLanguage : target);
             // 先占住准备态再停声，避免用户在等待设备退出时重新开始朗读。
             await ReadAloud.StopAllAsync().WaitAsync(starting.Token).ConfigureAwait(true);
             // 服务端还可能占着上一轮的额度和并发位，等旧传输与采集退出再预检。
@@ -127,11 +130,12 @@ public partial class App
     {
         // 额度预检必须查服务端会查的每一个桶（月度 + 免费档的日额度），
         // 判定收在 SpeechQuotaGate 里，免得窗口开了、会话建了才开始 429
+        var accountGeneration = account.SessionGeneration;
         var usage = await account.ReadUsageAsync(cancellationToken).ConfigureAwait(true);
         // v210: 预检是一次网络往返；这期间用户可能关掉浮窗、登出或切号。
         // 旧流程恢复后照样新建浮窗并开始计费，看起来像「关了又自己回来」。
         if (generation != Volatile.Read(ref _speechGeneration)
-            || !ReferenceEquals(_account, account)
+            || !ReferenceEquals(_account, account) || accountGeneration != account.SessionGeneration
             || !account.IsSignedIn)
         {
             return;
@@ -141,17 +145,17 @@ public partial class App
             ReportSpeechPreparationFailure(window, "暂时读不到额度信息，请稍后再试");
             return;
         }
-        SetSpeechQuotaHint(usage.Value);
-        if (SpeechQuotaGate.Refusal(usage.Value) is { } refusal)
+        account.UsageRefresh.Publish(usage);
+        if (SpeechQuotaGate.Refusal(usage.Value, window.Mode) is { } refusal)
         {
             ReportSpeechPreparationFailure(window, refusal);
             return;
         }
-        await ConnectSpeechSessionAsync(account, window, resume, cancellationToken).ConfigureAwait(true);
+        await ConnectSpeechSessionAsync(account, window, resume, SpeechQuotaGate.Rate(usage.Value, window.Mode), cancellationToken).ConfigureAwait(true);
     }
 
     private async Task ConnectSpeechSessionAsync(AccountCoordinator account, SpeechWindow window,
-        bool resume, CancellationToken cancellationToken)
+        bool resume, int rate, CancellationToken cancellationToken)
     {
         // 协调器持有并释放传输层；字幕要保留到末句确认后再由收尾流程释放。
         var transport = new GatewaySpeechTransport(
@@ -164,7 +168,7 @@ public partial class App
         var options = new SpeechSessionOptions(
             SourceRate: SpeechPcmSampleRate,
             MaxSentences: _settings.SpeechMaxSentences,
-            LiveTargetLanguage: window.LiveTargetLanguage);
+            LiveTargetLanguage: window.LiveTargetLanguage, Mode: window.Mode, QuotedCharsPerSecond: rate);
         var subtitles = new SpeechTranscriptService(options);
         var coordinator = new SpeechTranslationCoordinator(transport, subtitles);
         _speechSubtitles = subtitles;
@@ -182,7 +186,7 @@ public partial class App
             if (resume) window.ResumeSession();
             else window.BeginSession();
             StartSpeechCapture();
-            _mainWindow?.SetSpeechState("实时同传进行中，字幕在浮窗", isError: false);
+            _mainWindow?.SetSpeechState($"{window.ModeName}进行中，字幕在浮窗", isError: false);
         }
     }
 
@@ -202,18 +206,14 @@ public partial class App
             if (!ReferenceEquals(_speechCoordinator, coordinator)) return;
             EndSpeechSession(message);
         });
-        coordinator.UsageObserved += seconds => Dispatcher.BeginInvoke(
+        coordinator.UsageObserved += _ => Dispatcher.BeginInvoke(
             DispatcherPriority.Background,
             () =>
             {
                 if (!ReferenceEquals(_speechCoordinator, coordinator)) return;
-                _speechWindow?.SetUsage(SpeechUsageChars(seconds));
+                _speechWindow?.SetUsage(coordinator.SessionBillableChars);
             });
     }
-
-    // 流中回执和暂停后的最终回执都代表本轮累计秒数，按相同保底折算，不能各自累加。
-    private static long SpeechUsageChars(double seconds) =>
-        (long)(Math.Max(seconds, SpeechQuotaGate.MinBilledSeconds) * SpeechQuotaGate.CharsPerSecond);
 
     private void EndSpeechSession(string? error, bool paused = false)
     {
@@ -232,10 +232,15 @@ public partial class App
         if (resampler is not null && coordinator is not null) FlushSpeechTail(resampler, coordinator);
         var captureEnding = StopSpeechCaptureAsync(capture);
 
+        var awaitingTail = !paused && error is null && subtitles is not null
+            && _speechWindow is { Mode: SpeechMode.Standard }
+            && coordinator is { State: SpeechCoordinatorState.Streaming };
+        // 收尾可能同步完成，先画出等待态，避免把已经到达的确认又覆盖掉。
+        ShowSpeechEndState(error, paused, awaitingTail);
         var connectionEnding = Task.CompletedTask;
         if (coordinator is not null && subtitles is not null && _speechWindow is { } window)
         {
-            connectionEnding = FinishLiveSessionAsync(coordinator, connecting, subtitles, window, generation, paused);
+            connectionEnding = FinishSpeechSessionAsync(coordinator, connecting, subtitles, window, generation, paused, awaitingTail);
             subtitles = null;
         }
         else if (coordinator is not null)
@@ -251,7 +256,6 @@ public partial class App
         _speechSubtitles = null;
         _mainWindow?.SetSpeechTargetLocked(paused);
         subtitles?.Dispose();
-        ShowSpeechEndState(error, paused);
     }
 
     /// <summary>收尾失败时记录日志，旧会话的错误不应覆盖下一轮的准备状态。</summary>
@@ -295,11 +299,10 @@ public partial class App
         }
     }
 
-    private async Task FinishLiveSessionAsync(SpeechTranslationCoordinator coordinator, Task? connecting,
-        SpeechTranscriptService subtitles, SpeechWindow window, long generation, bool paused)
+    private async Task FinishSpeechSessionAsync(SpeechTranslationCoordinator coordinator, Task? connecting,
+        SpeechTranscriptService subtitles, SpeechWindow window, long generation, bool paused, bool awaitingTail)
     {
-        // v224：结束已解除采集和常规 UI 回调，但同传还要收尾句。这条路径不发 MT，
-        // 只在旧窗口仍属本轮时补齐一次快照；快速继续会等本任务结束才启动下一条连接。
+        // v224：结束采集后仍需接收尾句；只在窗口仍属本轮时补齐快照，重开不接收旧轮结果。
         using (subtitles)
         {
             await StopThenDisposeAsync(coordinator, connecting).ConfigureAwait(true);
@@ -307,12 +310,24 @@ public partial class App
                 || generation != Volatile.Read(ref _speechGeneration) && !(paused && window.IsPaused)) return;
             foreach (var line in subtitles.Snapshot())
                 window.ShowLine(line, _settings.SpeechMaxSentences);
-            if (paused && coordinator.SessionSeconds > 0)
-                window.CompletePausedUsage(SpeechUsageChars(coordinator.SessionSeconds));
-            if (coordinator.HasUnconfirmedTail && generation == Volatile.Read(ref _speechGeneration))
+            if (coordinator.SessionBillableChars > 0)
+                window.CompleteSessionUsage(coordinator.SessionBillableChars);
+            if (generation != Volatile.Read(ref _speechGeneration)) return;
+            // 结算回执到达后再读余额，预留还未归还时不能把最大占用显示成实际消费。
+            if (coordinator.SessionBillableChars > 0 && _account is { IsSignedIn: true } account)
+            {
+                account.UsageRefresh.Reset();
+                if (_mainWindow?.IsVisible == true) account.UsageRefresh.EnsureLoaded();
+            }
+            if (coordinator.HasUnconfirmedTail)
             {
                 window.ReportIncompleteTail();
-                _mainWindow?.SetSpeechState("同传结束时未收到确认，最后一句可能不完整。", isError: true);
+                _mainWindow?.SetSpeechState("语音结束时未收到确认，最后一句可能不完整。", isError: true);
+            }
+            else if (awaitingTail)
+            {
+                window.ConfirmTail();
+                _mainWindow?.SetSpeechState("已结束", isError: false);
             }
         }
     }

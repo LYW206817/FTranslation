@@ -7,6 +7,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using FastTranslation.Core;
 using FastTranslation.Core.Speech;
+using SpeechMode = FastTranslation.Core.Speech.SpeechMode;
 using FastTranslation.Platform.Windows;
 
 namespace FastTranslation.App.Speech;
@@ -54,7 +55,9 @@ public sealed partial class SpeechWindow : Window
     /// <summary>是否停在「已暂停」态：热键/托盘在这期间按「语音翻译」要接上继续，而不是当全新会话。</summary>
     public bool IsPaused => _paused;
 
-    /// <summary>同传目标随本轮会话固定，暂停后继续仍用原目标。</summary>
+    /// <summary>翻译目标随本轮会话固定，暂停后继续仍用原目标。</summary>
+    public SpeechMode Mode { get; private set; }
+    internal string ModeName => Mode == SpeechMode.Standard ? "标准翻译" : "实时同传";
     public string LiveTargetLanguage { get; private set; } = LanguageCatalog.ChineseCode;
 
     public SpeechWindow()
@@ -67,11 +70,12 @@ public sealed partial class SpeechWindow : Window
     }
 
     /// <summary>准备新会话时先显示浮窗，并保留上轮字幕直到连接成功。</summary>
-    public void PrepareSession(string liveTargetLanguage = LanguageCatalog.ChineseCode)
+    public void PrepareSession(SpeechMode mode, string liveTargetLanguage)
     {
+        Mode = mode;
         LiveTargetLanguage = liveTargetLanguage;
         LiveDot.Fill = (Brush)FindResource("TextMutedBrush");
-        StateText.Text = "正在连接实时同传…";
+        StateText.Text = $"正在连接{ModeName}…";
         SetStopButtonRunning(false);
         PauseButton.IsEnabled = false;
         RestartButton.IsEnabled = false;
@@ -116,7 +120,7 @@ public sealed partial class SpeechWindow : Window
         _sessionUsageChars = 0;
         _startedAt = DateTimeOffset.Now;
         LiveDot.Fill = (Brush)FindResource("BrandBrush");
-        StateText.Text = $"实时同传 · 译为{LanguageCatalog.LiveTranslationTargets[LiveTargetLanguage]} · 采集中";
+        StateText.Text = $"{ModeName} · 译为{LanguageCatalog.LiveTranslationTargets[LiveTargetLanguage]} · 采集中";
         SetStopButtonRunning(true);
         PauseButton.Content = "暂停";
         PauseButton.IsEnabled = true;
@@ -161,15 +165,17 @@ public sealed partial class SpeechWindow : Window
         ShowActivated = previous;
     }
 
-    /// <summary>会话真的结束（正常或失败）：停计时、灰状态点、可再点一次关闭窗口。暂停不走这里。</summary>
-    public void EndSession(string? error)
+    internal const string AwaitingTailText = "正在收尾…";
+
+    /// <summary>停止采集并保留字幕，标准模式可先等待尾句确认。暂停不走这里。</summary>
+    public void EndSession(string? error, bool awaitingTail = false)
     {
         CommitCounters();
         _running = false;
         _paused = false;
         _timer.Stop();
         LiveDot.Fill = (Brush)FindResource("TextMutedBrush");
-        StateText.Text = string.IsNullOrEmpty(error) ? "已结束" : error;
+        StateText.Text = string.IsNullOrEmpty(error) ? (awaitingTail ? AwaitingTailText : "已结束") : error;
         SetStopButtonRunning(false);
         PauseButton.IsEnabled = false;
         PauseButton.Content = "暂停";
@@ -240,18 +246,24 @@ public sealed partial class SpeechWindow : Window
         UsageText.Text = total > 0 ? $"已用 {total} 字符" : "";
     }
 
-    internal void CompletePausedUsage(long chars)
+    internal void CompleteSessionUsage(long chars)
     {
-        // 先暂停计时再收到同传最终用量，只补本轮差额，不能把整轮再加一次。
-        if (!_paused || chars <= _committedSessionChars) return;
-        _countedUsageChars += chars - _committedSessionChars;
-        _committedSessionChars = chars;
+        // 暂停或结束以后才收到最终用量；只补未计入窗口的差额，不重复加整轮。
+        if (_running) return;
+        _countedUsageChars += Math.Max(0, chars - _committedSessionChars);
+        _committedSessionChars = Math.Max(chars, _committedSessionChars);
         UsageText.Text = $"已用 {_countedUsageChars} 字符";
+    }
+
+    internal void ConfirmTail()
+    {
+        StateText.Text = "已结束";
+        RefreshView();
     }
 
     internal void ReportIncompleteTail()
     {
-        StateText.Text = _paused ? "已暂停 · 最后一句可能不完整" : "已结束 · 最后一句可能不完整";
+        StateText.Text = _paused ? "已暂停 · 最后一句可能不完整" : "未收到尾句确认 · 最后一句可能不完整";
         RefreshView();
     }
 
@@ -275,7 +287,8 @@ public sealed partial class SpeechWindow : Window
     {
         var current = _lines.LastOrDefault();
         // 同传下一条发言只有原文时也先保留整对。终稿确实未译则照常提示；标准模式继续立即显示原文。
-        var keepPrevious = current is { IsFinal: false, MovieTargetVisibility: Visibility.Hidden }
+        var keepPrevious = Mode == SpeechMode.Live
+            && current is { IsFinal: false, MovieTargetVisibility: Visibility.Hidden }
             && MoviePanel.DataContext is SpeechLineRow previous
             && previous.SentenceId < current.SentenceId && previous.MovieTargetVisibility == Visibility.Visible;
         if (IsMovie && SelectedCaption() is null && !keepPrevious && !ReferenceEquals(MoviePanel.DataContext, current))

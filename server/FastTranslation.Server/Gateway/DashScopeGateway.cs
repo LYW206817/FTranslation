@@ -26,6 +26,10 @@ public sealed class DashScopeGateway(GatewayOptions options, HttpMessageHandler?
     public async Task<GatewayResponse> SendChatAsync(string body, CancellationToken ct)
         => await SendAsync(options.EffectiveBaseUrl + "/chat/completions", body, ct).ConfigureAwait(false);
 
+    // 句级字幕超过尾句时限就保留原文；普通文本仍按原来的不丢回执结算策略。
+    internal Task<GatewayResponse> SendSpeechTranslationAsync(string body, CancellationToken ct)
+        => SendAsync(options.EffectiveBaseUrl + "/chat/completions", body, ct, boundedSpeech: true);
+
     public async Task<GatewayResponse> SendImageAsync(string body, CancellationToken ct)
         => await SendAsync(options.ImageBaseUrl, body, ct).ConfigureAwait(false);
 
@@ -81,7 +85,7 @@ public sealed class DashScopeGateway(GatewayOptions options, HttpMessageHandler?
         }
     }
 
-    private async Task<GatewayResponse> SendAsync(string url, string body, CancellationToken ct)
+    private async Task<GatewayResponse> SendAsync(string url, string body, CancellationToken ct, bool boundedSpeech = false)
     {
         ct.ThrowIfCancellationRequested();
         using var request = new HttpRequestMessage(HttpMethod.Post, url)
@@ -92,7 +96,8 @@ public sealed class DashScopeGateway(GatewayOptions options, HttpMessageHandler?
 
         int? status = null;
         string? upstreamRequestId = null;
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        using var deadline = boundedSpeech ? CancellationTokenSource.CreateLinkedTokenSource(stopping, ct)
+            : CancellationTokenSource.CreateLinkedTokenSource(stopping);
         deadline.CancelAfter(_timeout);
         try
         {

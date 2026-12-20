@@ -5,7 +5,7 @@ namespace FastTranslation.Server.Gateway;
 
 /// <summary>同传上游按模态报告累计 Token，用户沿用语音的秒数额度，两者独立结算。</summary>
 internal sealed class LiveTranslationUsage(SpeechOptions options, int sessionSeconds, AccountStore store,
-    ServerDatabase database, Guid userId, Guid deviceId, Guid quotaId, string speechSource)
+    ServerDatabase database, Guid userId, Guid deviceId, Guid quotaId, string speechSource, int rate)
 {
     private const int PcmBytesPerSecond = 16000 * 2;
     private int _audioTokens;
@@ -51,7 +51,7 @@ internal sealed class LiveTranslationUsage(SpeechOptions options, int sessionSec
         var delta = seconds - _seconds;
         if (delta == 0 && audio == _audioTokens && text == _textTokens) return null;
         var cost = options.LiveTranslation.CostMicros(audio, text);
-        if (!store.RecordUsage(userId, deviceId, checked(delta * options.QuotaCharsPerSecond),
+        if (!store.RecordUsage(userId, deviceId, checked(delta * rate),
             LiveTranslationOptions.Model, audio - _audioTokens, text - _textTokens, cost - _cost,
             database.NowUnix, speechSource, reservationId: quotaId, completeReservation: false))
             throw new InvalidOperationException("Speech reservation expired.");

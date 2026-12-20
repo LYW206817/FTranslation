@@ -112,6 +112,11 @@ public static class LanguageCatalog
             _ => ByCode[code].DisplayName
         }, StringComparer.Ordinal).AsReadOnly();
 
+    /// <summary>标准语音的目标语种取语音和文本翻译共同支持的范围。</summary>
+    public static IReadOnlyDictionary<string, string> StandardSpeechTargets { get; } =
+        LiveTranslationTargets.Where(entry => ByCode.ContainsKey(entry.Key))
+            .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal).AsReadOnly();
+
     public static bool TryGet(string code, out LanguageInfo info)
     {
         info = code is null ? null! : ByCode.GetValueOrDefault(code)!;

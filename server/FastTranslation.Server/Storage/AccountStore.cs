@@ -7,13 +7,14 @@ namespace FastTranslation.Server.Storage;
 /// <paramref name="PlanExpiresAt"/> 为 null 表示授权没有到期时间。至于为什么这表示
 /// “永久有效”而不是“已过期”，见 Domain/Entitlement。
 /// </summary>
-public sealed record UserRecord(Guid Id, string Email, string PasswordHash, PlanTier Plan, long? PlanExpiresAt, long CreatedAt, bool Disabled, string DisplayName = "");
+public sealed record UserRecord(Guid Id, string Email, string PasswordHash, PlanTier Plan, long? PlanExpiresAt,
+    long CreatedAt, bool Disabled, string DisplayName = "", int SpeechTermsVersion = 0);
 
 /// <summary>账号、设备与会话的持久化入口；额度判定交给 <see cref="QuotaPolicy"/>。</summary>
 public sealed partial class AccountStore(ServerDatabase database)
 {
     private const string UserQuery = """
-        SELECT id, email, password_hash, plan, plan_expires_at, created_at, disabled, display_name
+        SELECT id, email, password_hash, plan, plan_expires_at, created_at, disabled, display_name, speech_terms
         FROM users
         """;
 
@@ -36,13 +37,14 @@ public sealed partial class AccountStore(ServerDatabase database)
     /// <summary>使用规范化邮箱注册账号，首个额度周期从注册日的 UTC 零点开始。</summary>
     public UserRecord CreateUser(string email, string passwordHash, PlanTier plan, long? planExpiresAt = null)
     {
-        var record = new UserRecord(Guid.NewGuid(), NormalizeEmail(email), passwordHash, plan, planExpiresAt, database.NowUnix, false);
+        var record = new UserRecord(Guid.NewGuid(), NormalizeEmail(email), passwordHash, plan, planExpiresAt,
+            database.NowUnix, false, SpeechTermsVersion: plan == PlanTier.Free ? SpeechTerms.NeverSubscribed : SpeechTerms.Legacy);
 
         using var connection = database.Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO users (id, email, password_hash, plan, plan_expires_at, created_at, disabled, quota_anchor_at)
-            VALUES ($id, $email, $hash, $plan, $planExpiresAt, $createdAt, 0, $anchorAt)
+            INSERT INTO users (id, email, password_hash, plan, plan_expires_at, created_at, disabled, quota_anchor_at, speech_terms)
+            VALUES ($id, $email, $hash, $plan, $planExpiresAt, $createdAt, 0, $anchorAt, $terms)
             """;
         command.Parameters.AddWithValue("$id", record.Id.ToString("D"));
         command.Parameters.AddWithValue("$email", record.Email);
@@ -50,6 +52,7 @@ public sealed partial class AccountStore(ServerDatabase database)
         command.Parameters.AddWithValue("$plan", (int)record.Plan);
         command.Parameters.AddWithValue("$planExpiresAt", (object?)record.PlanExpiresAt ?? DBNull.Value);
         command.Parameters.AddWithValue("$createdAt", record.CreatedAt);
+        command.Parameters.AddWithValue("$terms", record.SpeechTermsVersion);
         command.Parameters.AddWithValue("$anchorAt", QuotaCycle.StartOfUtcDay(record.CreatedAt));
         command.ExecuteNonQuery();
         return record;
@@ -68,11 +71,14 @@ public sealed partial class AccountStore(ServerDatabase database)
             UPDATE users
             SET plan = $plan,
                 plan_expires_at = $expiresAt,
+                speech_terms = CASE WHEN speech_terms = 0 AND (plan != 0 OR $plan != 0)
+                    THEN $legacy ELSE speech_terms END,
                 quota_anchor_at = {QuotaAnchorSql}
             WHERE id = $id
             """;
         command.Parameters.AddWithValue("$plan", (int)plan);
         command.Parameters.AddWithValue("$expiresAt", (object?)expiresAtUnix ?? DBNull.Value);
+        command.Parameters.AddWithValue("$legacy", SpeechTerms.Legacy);
         command.Parameters.AddWithValue("$now", now);
         command.Parameters.AddWithValue("$todayStart", QuotaCycle.StartOfUtcDay(now));
         command.Parameters.AddWithValue("$id", userId.ToString("D"));
@@ -99,13 +105,15 @@ public sealed partial class AccountStore(ServerDatabase database)
     /// </summary>
     internal static bool ExtendPlan(
         SqliteConnection connection, SqliteTransaction? transaction,
-        Guid userId, PlanTier plan, int days, long nowUnix)
+        Guid userId, PlanTier plan, int days, long nowUnix, bool paidNewSpeechTerms = false)
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = $"""
             UPDATE users
             SET plan = $plan,
+                speech_terms = CASE WHEN speech_terms = 0 AND $plan != 0
+                    THEN CASE WHEN plan = 0 THEN $terms ELSE $legacy END ELSE speech_terms END,
                 plan_expires_at = CASE
                     WHEN plan_expires_at IS NOT NULL AND plan_expires_at > $now
                         THEN plan_expires_at + $seconds
@@ -115,6 +123,9 @@ public sealed partial class AccountStore(ServerDatabase database)
             WHERE id = $id
             """;
         command.Parameters.AddWithValue("$plan", (int)plan);
+        // 与到账同一事务。下单后若已兑换或获赠，订单不能追改其间取得的既有权益。
+        command.Parameters.AddWithValue("$terms", paidNewSpeechTerms ? SpeechTerms.Revised : SpeechTerms.Legacy);
+        command.Parameters.AddWithValue("$legacy", SpeechTerms.Legacy);
         command.Parameters.AddWithValue("$seconds", days * 86_400L);
         command.Parameters.AddWithValue("$now", nowUnix);
         command.Parameters.AddWithValue("$todayStart", QuotaCycle.StartOfUtcDay(nowUnix));
@@ -244,5 +255,6 @@ public sealed partial class AccountStore(ServerDatabase database)
         reader.IsDBNull(4) ? null : reader.GetInt64(4),
         reader.GetInt64(5),
         reader.GetInt32(6) != 0,
-        reader.GetString(7));
+        reader.GetString(7),
+        reader.GetInt32(8));
 }

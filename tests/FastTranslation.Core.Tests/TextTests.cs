@@ -1,4 +1,5 @@
 using FastTranslation.Core;
+using FastTranslation.Core.Speech;
 using Xunit;
 
 namespace FastTranslation.Core.Tests;
@@ -99,6 +100,24 @@ public class LanguageCatalogTests
 public class SettingsServiceTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "ft-tests-" + Guid.NewGuid().ToString("N"));
+
+    [Fact]
+    public void Speech_mode_and_targets_round_trip_separately_with_live_as_the_upgrade_default()
+    {
+        var service = new SettingsService(_dir);
+        var settings = service.Load();
+        Assert.Equal(SpeechMode.Live, settings.SpeechMode);
+        settings.SpeechLiveTargetLanguage = "ja";
+        settings.SpeechMode = SpeechMode.Standard;
+        settings.SpeechStandardTargetLanguage = "en";
+        service.Save(settings);
+        var saved = service.Load();
+        Assert.Equal(SpeechMode.Standard, saved.SpeechMode);
+        Assert.Equal("en", saved.SpeechStandardTargetLanguage);
+        Assert.Equal("ja", saved.SpeechLiveTargetLanguage);
+        saved.SpeechStandardTargetLanguage = "auto";
+        Assert.Equal("zh", saved.SpeechStandardTargetLanguage);
+    }
 
     [Fact]
     public void Old_settings_keep_the_default_caption_size_and_light_background()

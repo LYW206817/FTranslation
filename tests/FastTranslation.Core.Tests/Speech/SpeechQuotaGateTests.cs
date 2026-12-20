@@ -17,6 +17,19 @@ public sealed class SpeechQuotaGateTests
         PeriodStart: "2026-11-03",
         Day: "2026-11-03");
 
+    [Theory]
+    [InlineData(SpeechMode.Standard, 1499, false)]
+    [InlineData(SpeechMode.Standard, 1500, true)]
+    [InlineData(SpeechMode.Live, 4499, false)]
+    [InlineData(SpeechMode.Live, 4500, true)]
+    public void Each_mode_uses_thirty_seconds_of_its_own_quote(SpeechMode mode, int balance, bool allowed)
+    {
+        var usage = Usage(balance, null) with { StandardSpeechCharsPerSecond = 50, LiveSpeechCharsPerSecond = 150 };
+        Assert.Equal(allowed, SpeechQuotaGate.Refusal(usage, mode) is null);
+        Assert.Equal("30 秒", SpeechQuotaGate.DescribeDuration(4500, SpeechQuotaGate.Rate(usage, SpeechMode.Live)));
+        Assert.Equal("1 分钟", SpeechQuotaGate.DescribeDuration(4500, SpeechQuotaGate.Rate(usage, SpeechMode.Standard)));
+    }
+
     [Fact]
     public void A_full_free_tier_account_is_allowed_to_start()
     {

@@ -3,7 +3,7 @@ using FastTranslation.Core.Account;
 
 namespace FastTranslation.App;
 
-/// <summary>在 UI 线程合并账号页和套餐页的用量刷新。</summary>
+/// <summary>在 UI 线程合并账号、套餐和语音页的用量刷新。</summary>
 /// <remarks>会话和用量的边界见 docs/superpowers/specs/2026-11-26-account-plan-interaction.md。</remarks>
 internal sealed class AccountUsageRefresh(AccountCoordinator account)
 {
@@ -58,6 +58,13 @@ internal sealed class AccountUsageRefresh(AccountCoordinator account)
 
         // 换账号或套餐后，旧请求即使更晚返回也没有资格更新当前页面。
         if (_revision != revision || scope != (account.SessionGeneration, account.Session?.Profile.Plan)) return;
+        Publish(result);
+    }
+
+    // 语音预检会刚好拿到一份新快照。比它早发出的页面查询即使更晚回来，也不应覆盖最新报价。
+    internal void Publish(AccountApiResult<AccountUsage> result)
+    {
+        _revision++;
         Result = result;
         IsLoading = false;
         Changed?.Invoke();

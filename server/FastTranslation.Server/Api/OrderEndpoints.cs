@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace FastTranslation.Server.Api;
 
 /// <summary>
-/// 套餐订阅订单。金额、天数与可用收款方式全部由服务端决定；客户端只传套餐和周期。
+/// 套餐订阅订单。金额、天数与可用收款方式全部由服务端决定；客户端只传套餐、周期与条款展示能力。
 /// 付款成功没有回调，订单停在 pending_review，等运营在后台核对交易单号后确认开通。
 /// </summary>
 public static class OrderEndpoints
@@ -32,7 +32,7 @@ public static class OrderEndpoints
         AccountStore accounts,
         OrderStore orders,
         PaymentQrProvider payments,
-        ServerDatabase database)
+        ServerDatabase database, GatewayOptions gateway)
     {
         var user = accounts.FindUserById(principal.GetUserId());
         if (user is null) return Results.NotFound(new ErrorResponse("account_missing"));
@@ -74,21 +74,36 @@ public static class OrderEndpoints
                 statusCode: StatusCodes.Status503ServiceUnavailable);
         }
 
-        var order = orders.Create(user.Id, plan, cycle, OrderPricing.Days(cycle), amountCents, now);
+        var newSpeechTerms = user.SpeechTermsVersion == SpeechTerms.Revised
+            || gateway.Speech.LiveTranslation.NewPurchaseTermsEnabled
+                && user.SpeechTermsVersion == SpeechTerms.NeverSubscribed && user.Plan == PlanTier.Free;
+        // 付款码之前要能展示条款；老客户端不必升级就能继续按旧条款续费。
+        if (newSpeechTerms && request.SpeechTermsVersion != FastTranslation.Core.Speech.SpeechTermsProtocol.Version)
+            return Results.Conflict(new ErrorResponse("speech_terms_update_required"));
+
+        var order = orders.Create(user.Id, plan, cycle, OrderPricing.Days(cycle), amountCents, now, newSpeechTerms);
         return order is null
             ? Results.Conflict(new ErrorResponse("order_pending"))
-            : Results.Ok(ToDto(order, payments));
+            : Results.Ok(ToDto(order, payments, gateway));
     }
 
-    private static IResult Current(ClaimsPrincipal principal, OrderStore orders, PaymentQrProvider payments)
+    // v257：另一台旧客户端也能找回未付款的订单，不能让它在看不到新条款时展示付款码或提交。
+    private static bool NeedsUpdate(OrderRecord order, HttpRequest http) =>
+        order.NewSpeechTerms && order.Status == OrderStatus.PendingPayment && !SpeechTerms.CanDisplay(http);
+
+    private static IResult Present(OrderRecord order, HttpRequest http, PaymentQrProvider payments, GatewayOptions gateway) =>
+        NeedsUpdate(order, http) ? Results.Conflict(new ErrorResponse("speech_terms_update_required"))
+            : Results.Ok(ToDto(order, payments, gateway));
+
+    private static IResult Current(HttpRequest http, ClaimsPrincipal principal, OrderStore orders, PaymentQrProvider payments, GatewayOptions gateway)
     {
         var order = orders.FindCurrent(principal.GetUserId());
         return order is null
             ? Results.NotFound(new ErrorResponse("order_missing"))
-            : Results.Ok(ToDto(order, payments));
+            : Present(order, http, payments, gateway);
     }
 
-    private static IResult Get(Guid id, ClaimsPrincipal principal, OrderStore orders, PaymentQrProvider payments)
+    private static IResult Get(Guid id, HttpRequest http, ClaimsPrincipal principal, OrderStore orders, PaymentQrProvider payments, GatewayOptions gateway)
     {
         var order = orders.Find(id);
         if (order is null || order.UserId != principal.GetUserId())
@@ -96,16 +111,17 @@ public static class OrderEndpoints
             return Results.NotFound(new ErrorResponse("order_missing"));
         }
 
-        return Results.Ok(ToDto(order, payments));
+        return Present(order, http, payments, gateway);
     }
 
     private static IResult Submit(
         Guid id,
+        HttpRequest http,
         [FromBody] SubmitOrderRequest request,
         ClaimsPrincipal principal,
         OrderStore orders,
         PaymentQrProvider payments,
-        ServerDatabase database)
+        ServerDatabase database, GatewayOptions gateway)
     {
         var order = orders.Find(id);
         if (order is null || order.UserId != principal.GetUserId())
@@ -117,6 +133,9 @@ public static class OrderEndpoints
         {
             return Results.Conflict(new ErrorResponse("order_not_pending"));
         }
+
+        if (NeedsUpdate(order, http))
+            return Results.Conflict(new ErrorResponse("speech_terms_update_required"));
 
         var method = (request.PaymentMethod ?? string.Empty).Trim().ToLowerInvariant();
         if (!payments.TryGet(method, out _))
@@ -135,7 +154,7 @@ public static class OrderEndpoints
         {
             OrderStore.SubmitResult.DuplicateRef => Results.Conflict(new ErrorResponse("payment_ref_used")),
             OrderStore.SubmitResult.NotPending => Results.Conflict(new ErrorResponse("order_not_pending")),
-            _ => Results.Ok(ToDto(orders.Find(id)!, payments)),
+            _ => Results.Ok(ToDto(orders.Find(id)!, payments, gateway)),
         };
     }
 
@@ -187,7 +206,7 @@ public static class OrderEndpoints
         return best.Length >= 12 ? best.ToString() : compact;
     }
 
-    private static OrderDto ToDto(OrderRecord order, PaymentQrProvider payments)
+    private static OrderDto ToDto(OrderRecord order, PaymentQrProvider payments, GatewayOptions gateway)
     {
         var methods = payments.Methods
             .Select(qr => new PaymentMethodDto(qr.Method, qr.Label, qr.DataUrl))
@@ -206,6 +225,10 @@ public static class OrderEndpoints
             order.SubmittedAt,
             order.ConfirmedAt,
             order.CancelledAt,
-            order.CancelReason);
+            order.CancelReason,
+            // 首购付款前账号仍是免费档，不能拿当前账号的同传费率给新订单报价。
+            order.NewSpeechTerms,
+            order.NewSpeechTerms ? gateway.Speech.QuotaCharsPerSecond : null,
+            order.NewSpeechTerms ? SpeechTerms.RevisedLiveCharsPerSecond : null);
     }
 }

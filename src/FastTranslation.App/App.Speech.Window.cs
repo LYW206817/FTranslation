@@ -1,5 +1,4 @@
 using FastTranslation.App.Speech;
-using FastTranslation.Core.Account;
 using FastTranslation.Core.Speech;
 
 namespace FastTranslation.App;
@@ -69,27 +68,7 @@ public partial class App
         _mainWindow?.SetSpeechState(message, isError: true);
     }
 
-    // 日额度可能先于月额度用尽，预检与页面提示必须使用同一份快照。
-    private void SetSpeechQuotaHint(AccountUsage usage)
-    {
-        var monthly = SpeechQuotaGate.DescribeDuration(usage.RemainingMonthlyChars);
-        var remaining = usage.RemainingDailyChars is { } daily
-            ? $"今天可讲约 {SpeechQuotaGate.DescribeDuration(daily)},本月约 {monthly}"
-            : $"本月剩余可讲约 {monthly}";
-        _mainWindow?.SetSpeechQuota($"语音按 {SpeechQuotaGate.CharsPerSecond} 字符/秒计费，{remaining}");
-    }
-
-    private async Task RefreshSpeechQuotaHintAsync()
-    {
-        if (_account is not { IsSignedIn: true }) return;
-        var usage = await _account.ReadUsageAsync(CancellationToken.None).ConfigureAwait(true);
-        if (usage.Succeeded && usage.Value is not null)
-        {
-            SetSpeechQuotaHint(usage.Value);
-        }
-    }
-
-    private void ShowSpeechEndState(string? error, bool paused)
+    private void ShowSpeechEndState(string? error, bool paused, bool awaitingTail)
     {
         // 暂停保留累计值供「继续」，结束保留字幕供复制并提供「重新开始」。
         if (paused)
@@ -99,8 +78,8 @@ public partial class App
         }
         else
         {
-            _speechWindow?.EndSession(error);
-            _mainWindow?.SetSpeechState(error ?? "已结束", isError: error is not null);
+            _speechWindow?.EndSession(error, awaitingTail);
+            _mainWindow?.SetSpeechState(error ?? (awaitingTail ? SpeechWindow.AwaitingTailText : "已结束"), isError: error is not null);
         }
 
         // 截图期间被临时收起的浮窗，会话结束时必须露出来，否则错误状态永远看不见；

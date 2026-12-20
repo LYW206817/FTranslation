@@ -7,11 +7,11 @@ using FastTranslation.Server.Storage;
 
 namespace FastTranslation.Server.Gateway;
 
-/// <summary>旧版识别会话的记账结果。Recorded 表示本次扣除了字符额度，不表示上游是否报告过用量。</summary>
+/// <summary>识别和标准翻译会话的记账结果。Recorded 表示本次扣除了字符额度，不表示上游是否报告过用量。</summary>
 public sealed record SpeechRelayResult(bool Recorded, long QuotaChars, long CostMicros, double? DurationSeconds);
 
 /// <summary>
-/// 语音中继:客户端只认 5 种帧(设计 §6.1),DashScope 的 run-task 协议全部留在这里,
+/// 兼容识别和标准翻译共用 ASR 中继。DashScope 的 run-task 协议全部留在这里,
 /// 以后换讯飞/腾讯只改这一个类。上游用量只出现在 result-generated 帧上(会话累计,
 /// task-finished 帧没有——POC 实证),所以客户端半路断掉也要把见过的用量记账。
 /// </summary>
@@ -19,37 +19,44 @@ public sealed class DashScopeSpeechGateway
 {
     /// <summary>DashScope 一帧 result-generated 里报的用量(会话累计)。</summary>
     private readonly record struct AsrUsage(int DurationSeconds, long InputTokens, long OutputTokens);
+    private const int SampleRate = 16_000;
+    private const int BytesPerSecond = SampleRate * sizeof(short);
     private const int FrameBufferBytes = 64 * 1024;
     private static readonly TimeSpan FinishGrace = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan PumpGrace = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan ClientShutdownGrace = TimeSpan.FromSeconds(2);
 
     private readonly SpeechOptions _options;
-    private readonly string _apiKey;
     private readonly Func<CancellationToken, Task<WebSocket>> _connectUpstream;
 
     public DashScopeSpeechGateway(SpeechOptions options, string apiKey,
         Func<CancellationToken, Task<WebSocket>>? connectUpstream = null)
     {
         _options = options;
-        _apiKey = apiKey;
-        _connectUpstream = connectUpstream ?? ConnectDashScopeAsync;
+        _connectUpstream = connectUpstream ?? (ct => new StandardSpeechConnector().ConnectAsync(options, apiKey, ct));
     }
 
     /// <summary>转发旧版识别会话，并在上游收尾后结算已观察到的累计用量。</summary>
     /// <param name="sessionSeconds">本次会话允许的最长秒数（已按剩余额度截断，见 SpeechQuota）。</param>
-    public async Task<SpeechRelayResult> RelayAsync(WebSocket client, Guid userId, Guid deviceId,
-        AccountStore store, ServerDatabase database, int sessionSeconds, Guid? quotaId, string speechSource, CancellationToken requestAborted)
+    public Task<SpeechRelayResult> RelayAsync(WebSocket client, Guid userId, Guid deviceId,
+        AccountStore store, ServerDatabase database, int sessionSeconds, Guid? quotaId, string speechSource,
+        CancellationToken requestAborted) =>
+        RelayAsync(client, userId, deviceId, store, database, sessionSeconds, quotaId, speechSource, null, null, requestAborted);
+
+    internal async Task<SpeechRelayResult> RelayAsync(WebSocket client, Guid userId, Guid deviceId,
+        AccountStore store, ServerDatabase database, int sessionSeconds, Guid? quotaId, string speechSource,
+        StandardSpeechTranslation? standard, Action? releaseSession, CancellationToken requestAborted)
     {
         // 硬顶从进入中继开始计算，不能因等待 start 或上游握手而延长可用时长。
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(requestAborted);
         timeout.CancelAfter(TimeSpan.FromSeconds(sessionSeconds));
-        var recognition = new RecognitionTask(this);
-        var usage = new SessionUsage(_options, store, database, userId, deviceId, quotaId, speechSource);
+        var usage = new SessionUsage(_options, store, database, userId, deviceId, quotaId, speechSource,
+            sessionSeconds, standard is not null);
+        var recognition = new RecognitionTask(this, standard, usage);
         SpeechRelayResult result;
         try
         {
-            await recognition.ForwardAsync(client, usage, timeout.Token).ConfigureAwait(false);
+            await recognition.ForwardAsync(client, timeout.Token).ConfigureAwait(false);
         }
         catch (WebSocketException)
         {
@@ -67,35 +74,54 @@ public sealed class DashScopeSpeechGateway
         finally
         {
             // 上游最后一条 usage 可能晚于 stop，且关流不能抢在超时提示之前。
-            await recognition.FinishAsync().ConfigureAwait(false);
-            result = usage.Complete(sessionSeconds);
+            var confirmed = await recognition.FinishAsync().ConfigureAwait(false);
+            // 限时收尾失败时，仍在等待的句级翻译必须停在本连接，不能再写下一轮字幕。
+            if (!confirmed) timeout.Cancel();
+            result = usage.Complete();
+            if (standard is not null)
+            {
+                // v257：finished 是“尾句已确认、可以重开”的承诺，不用连接关闭代替它。
+                releaseSession?.Invoke();
+                await SendSettlementAsync(client, result.QuotaChars / _options.QuotaCharsPerSecond, confirmed, recognition.LimitReached)
+                    .ConfigureAwait(false);
+            }
             await CloseClientAsync(client).ConfigureAwait(false);
         }
         return result;
     }
 
-    /// <summary>默认上游:DashScope WebSocket。Key 是网关自己的,永远不发给客户端。</summary>
-    private async Task<WebSocket> ConnectDashScopeAsync(CancellationToken ct)
+    private static async Task SendSettlementAsync(WebSocket client, long seconds, bool confirmed, bool limitReached)
     {
-        var ws = new ClientWebSocket();
-        ws.Options.SetRequestHeader("Authorization", "Bearer " + _apiKey);
-        if (_options.WorkspaceId.Length > 0)
+        if (client.State != WebSocketState.Open) return;
+        try
         {
-            ws.Options.SetRequestHeader("X-DashScope-Workspace", _options.WorkspaceId);
+            using var grace = new CancellationTokenSource(ClientShutdownGrace);
+            if (seconds > 0)
+                await SendTextAsync(client, JsonSerializer.Serialize(new { type = "usage", seconds }), grace.Token)
+                    .ConfigureAwait(false);
+            // 播放中达到上限不是用户点了结束；显式告知，避免客户端把正常收口当成断网重连。
+            if (limitReached)
+                await TrySendErrorAsync(client, "session_limit", "本次语音已达时长上限，请重新开始。").ConfigureAwait(false);
+            else if (confirmed)
+                await SendTextAsync(client, """{"type":"finished"}""", grace.Token).ConfigureAwait(false);
         }
-        await ws.ConnectAsync(new Uri(_options.WsUrl), ct).ConfigureAwait(false);
-        return ws;
+        catch (Exception ex) when (ex is WebSocketException or IOException or OperationCanceledException)
+        {
+            // 账本已提交；掉线后不能因为无法送达回执再扣一次。
+        }
     }
 
-    private sealed class RecognitionTask(DashScopeSpeechGateway gateway)
+    private sealed class RecognitionTask(DashScopeSpeechGateway gateway, StandardSpeechTranslation? standard, SessionUsage usage)
     {
         private readonly byte[] _buffer = new byte[FrameBufferBytes];
         private WebSocket? _upstream;
-        private Task _pump = Task.CompletedTask;
+        private Task<bool>? _pump;
         private string _taskId = string.Empty;
         private bool _finishSent;
 
-        internal async Task ForwardAsync(WebSocket client, SessionUsage usage, CancellationToken ct)
+        internal bool LimitReached { get; private set; }
+
+        internal async Task ForwardAsync(WebSocket client, CancellationToken ct)
         {
             while (client.State == WebSocketState.Open && !ct.IsCancellationRequested)
             {
@@ -103,34 +129,53 @@ public sealed class DashScopeSpeechGateway
                 if (received.MessageType == WebSocketMessageType.Close) return;
                 if (received.MessageType != WebSocketMessageType.Text)
                 {
-                    if (_upstream is not null && received.Count > 0)
+                    if (_upstream is null || received.Count == 0) continue;
+                    // 墙钟只能限制连接时长。标准协议还要限制实际 PCM 长度，不能一次塞进超过预留的音频。
+                    var count = (int)Math.Min(received.Count, usage.AvailableBytes);
+                    await _upstream.SendAsync(new ArraySegment<byte>(_buffer, 0, count),
+                        WebSocketMessageType.Binary, received.EndOfMessage || count == usage.AvailableBytes, ct).ConfigureAwait(false);
+                    usage.Sent(count);
+                    if (usage.AvailableBytes == 0)
                     {
-                        await _upstream.SendAsync(new ArraySegment<byte>(_buffer, 0, received.Count),
-                            WebSocketMessageType.Binary, received.EndOfMessage, ct).ConfigureAwait(false);
+                        LimitReached = true;
+                        await RequestFinishAsync(_upstream, ct).ConfigureAwait(false);
+                        return;
                     }
                     continue;
                 }
 
                 var text = Encoding.UTF8.GetString(_buffer, 0, received.Count);
-                if (TryParseStart(text, out var sampleRate, out var language) && _upstream is null)
+                if (_upstream is null && TryParseStart(text, out var sampleRate, out var language, out var target))
                 {
+                    if (standard is not null && (sampleRate != SampleRate || !standard.SelectTarget(target)))
+                    {
+                        await TrySendErrorAsync(client, "invalid_standard_setup", "标准翻译的目标语言或音频格式不受支持。")
+                            .ConfigureAwait(false);
+                        return;
+                    }
                     _upstream = await gateway._connectUpstream(ct).ConfigureAwait(false);
-                    await SendRunTaskAsync(_upstream, sampleRate, language, ct).ConfigureAwait(false);
-                    _pump = PumpUpstreamAsync(client, _upstream, usage, ct);
+                    await SendRunTaskAsync(_upstream, sampleRate, standard is null ? language : "auto", ct).ConfigureAwait(false);
+                    _pump = PumpUpstreamAsync(client, _upstream, usage, standard, gateway._options.QuotaCharsPerSecond, ct);
                 }
                 else if (IsStop(text) && _upstream is not null)
                 {
-                    // 发送中断时无法确定对端是否收到了 finish-task，不能在收尾时再发一次。
-                    _finishSent = true;
-                    await SendFinishTaskAsync(_upstream, ct).ConfigureAwait(false);
+                    await RequestFinishAsync(_upstream, ct).ConfigureAwait(false);
                     return;
                 }
             }
         }
 
-        internal async Task FinishAsync()
+        private Task RequestFinishAsync(WebSocket upstream, CancellationToken ct)
         {
-            if (_upstream is null) return;
+            // 发送中断时无法确定对端是否收到了 finish-task，不能在收尾时再发一次。
+            _finishSent = true;
+            usage.StopProgress();
+            return SendFinishTaskAsync(upstream, ct);
+        }
+
+        internal async Task<bool> FinishAsync()
+        {
+            if (_upstream is null) return false;
             if (!_finishSent)
             {
                 try
@@ -146,13 +191,18 @@ public sealed class DashScopeSpeechGateway
             }
             try
             {
-                await _pump.WaitAsync(PumpGrace).ConfigureAwait(false);
+                return _pump is not null && await _pump.WaitAsync(PumpGrace).ConfigureAwait(false) && _finishSent;
             }
-            catch (Exception)
+            catch (Exception ex) when (ex is TimeoutException or WebSocketException or IOException
+                or OperationCanceledException or JsonException or InvalidOperationException or FormatException)
             {
-                // 泵超时或失败都不能跳过结算；未收到用量走旧版墙钟规则。
+                // 超时也要结算，未收到上游确认则只保留已交付的字幕，不宣称尾句完整。
+                return false;
             }
-            _upstream.Dispose();
+            finally
+            {
+                _upstream.Dispose();
+            }
         }
 
         private Task SendRunTaskAsync(WebSocket upstream, int sampleRate, string language, CancellationToken ct)
@@ -176,8 +226,15 @@ public sealed class DashScopeSpeechGateway
     }
 
     private sealed class SessionUsage(SpeechOptions options, AccountStore store, ServerDatabase database,
-        Guid userId, Guid deviceId, Guid? quotaId, string speechSource)
+        Guid userId, Guid deviceId, Guid? quotaId, string speechSource, int sessionSeconds, bool isStandard)
     {
+        private long _sentBytes;
+        private bool _settled;
+        private volatile bool _finishing;
+        internal void StopProgress() => _finishing = true;
+        internal long AvailableBytes => isStandard ? (long)sessionSeconds * BytesPerSecond - _sentBytes : long.MaxValue;
+        internal void Sent(int bytes) => Interlocked.Add(ref _sentBytes, bytes);
+
         private readonly DateTimeOffset _startedAtUtc = DateTimeOffset.UtcNow;
         // v127：泵的限时等待结束后，迟到的用量与最低时长结算仍可能并发。
         // 同一把锁覆盖读累计值、写入增量和推进游标，避免重复扣费或丢增量。
@@ -187,23 +244,30 @@ public sealed class DashScopeSpeechGateway
         private long _billedChars;
         private long _billedCost;
 
-        internal void Observe(AsrUsage usage)
+        internal int? Observe(AsrUsage usage)
         {
             lock (_gate)
             {
+                if (_settled) return null;
                 _latest = usage;
+                if (isStandard && Interlocked.Read(ref _sentBytes) == 0) return null;
+                var previous = _billed.DurationSeconds;
                 Bill(usage);
+                // 收尾时仍结算迟到的用量，由最后一帧统一回执，不能每条尾句都刷一次余额。
+                return !_finishing && _billed.DurationSeconds > previous ? _billed.DurationSeconds : null;
             }
         }
 
-        internal SpeechRelayResult Complete(int sessionSeconds)
+        internal SpeechRelayResult Complete()
         {
             lock (_gate)
             {
-                // v82：旧版 ASR 未报告用量时按墙钟兜底，防止连上就断绕过额度。
-                // 同传使用独立的 LiveTranslationUsage，不能套用这条规则。
-                var usage = _latest ?? new AsrUsage(
-                    Math.Min(Math.Max(0, (int)(DateTimeOffset.UtcNow - _startedAtUtc).TotalSeconds), sessionSeconds), 0, 0);
+                _settled = true;
+                // 兼容识别保留墙钟兜底。标准模式按已发送的 PCM 兜底，握手失败、空连接不产生保底扣款。
+                if (isStandard && _sentBytes == 0) return new SpeechRelayResult(false, 0, 0, null);
+                var fallback = isStandard ? (int)Math.Ceiling((double)_sentBytes / BytesPerSecond)
+                    : Math.Min(Math.Max(0, (int)(DateTimeOffset.UtcNow - _startedAtUtc).TotalSeconds), sessionSeconds);
+                var usage = _latest ?? new AsrUsage(fallback, 0, 0);
                 Bill(usage with { DurationSeconds = Math.Max(usage.DurationSeconds, options.MinSeconds) });
                 return new SpeechRelayResult(_billedChars > 0, _billedChars, _billedCost, usage.DurationSeconds);
             }
@@ -212,7 +276,7 @@ public sealed class DashScopeSpeechGateway
         private void Bill(AsrUsage usage)
         {
             // 上游给出会话累计量，按增量实时入账；额度按秒折算字符，网关成本按 token 估算。
-            var seconds = Math.Max(usage.DurationSeconds, _billed.DurationSeconds);
+            var seconds = Math.Clamp(usage.DurationSeconds, _billed.DurationSeconds, sessionSeconds);
             var deltaSeconds = seconds - _billed.DurationSeconds;
             var deltaIn = Math.Max(0L, usage.InputTokens - _billed.InputTokens);
             var deltaOut = Math.Max(0L, usage.OutputTokens - _billed.OutputTokens);
@@ -220,16 +284,18 @@ public sealed class DashScopeSpeechGateway
 
             var chars = (long)deltaSeconds * options.QuotaCharsPerSecond;
             var cost = Pricing.TextCostMicros(options.Model, deltaIn, deltaOut);
-            store.RecordUsage(userId, deviceId, (int)Math.Min(chars, int.MaxValue), options.Model,
+            if (!store.RecordUsage(userId, deviceId, (int)Math.Min(chars, int.MaxValue), options.Model,
                 (int)Math.Min(deltaIn, int.MaxValue), (int)Math.Min(deltaOut, int.MaxValue),
-                cost, database.NowUnix, source: speechSource, reservationId: quotaId, completeReservation: false);
-            _billed = usage with { DurationSeconds = seconds };
+                cost, database.NowUnix, source: speechSource, reservationId: quotaId, completeReservation: false))
+                throw new InvalidOperationException("Speech reservation expired.");
+            _billed = new AsrUsage(seconds, _billed.InputTokens + deltaIn, _billed.OutputTokens + deltaOut);
             _billedChars += chars;
             _billedCost += cost;
         }
     }
 
-    private static async Task PumpUpstreamAsync(WebSocket client, WebSocket upstream, SessionUsage usage, CancellationToken ct)
+    private static async Task<bool> PumpUpstreamAsync(WebSocket client, WebSocket upstream, SessionUsage usage,
+        StandardSpeechTranslation? standard, int rate, CancellationToken ct)
     {
         var buffer = new byte[FrameBufferBytes];
         // v82：带 words 的长句终稿可能跨帧，必须等整条消息拼完再解析，否则会丢失终稿。
@@ -239,7 +305,7 @@ public sealed class DashScopeSpeechGateway
             while (upstream.State == WebSocketState.Open && !ct.IsCancellationRequested)
             {
                 var received = await upstream.ReceiveAsync(new ArraySegment<byte>(buffer), ct).ConfigureAwait(false);
-                if (received.MessageType == WebSocketMessageType.Close) return;
+                if (received.MessageType == WebSocketMessageType.Close) return false;
                 if (received.MessageType != WebSocketMessageType.Text) continue;
 
                 textBuffer.Write(buffer, 0, received.Count);
@@ -252,26 +318,42 @@ public sealed class DashScopeSpeechGateway
 
                 using var json = JsonDocument.Parse(textBuffer.GetBuffer().AsMemory(0, (int)textBuffer.Length));
                 textBuffer.SetLength(0);
-                if (!await ForwardEventAsync(client, json.RootElement, usage, ct).ConfigureAwait(false)) return;
+                var root = json.RootElement;
+                if (root.Field("header").Field("event") is not { ValueKind: JsonValueKind.String } evt) continue;
+                if (evt.GetString() == "task-finished") return true;
+                if (!await ForwardEventAsync(client, root, evt.GetString(), usage, standard, rate, ct).ConfigureAwait(false))
+                    return false;
             }
         }
         catch (Exception) when (ct.IsCancellationRequested)
         {
             // 会话到期或请求中止，调用方统一收尾。
         }
+        return false;
     }
 
-    private static async Task<bool> ForwardEventAsync(WebSocket client, JsonElement root, SessionUsage usage, CancellationToken ct)
+    private static async Task<bool> ForwardEventAsync(WebSocket client, JsonElement root, string? kind, SessionUsage usage,
+        StandardSpeechTranslation? standard, int rate, CancellationToken ct)
     {
-        if (!root.TryGetProperty("header", out var header) || !header.TryGetProperty("event", out var evt))
-            return true;
-
-        switch (evt.GetString())
+        switch (kind)
         {
             case "task-started":
-                await SendTextAsync(client, "{\"type\":\"ready\"}", ct).ConfigureAwait(false);
+                var ready = standard is null ? """{"type":"ready"}"""
+                    : JsonSerializer.Serialize(new { type = "ready", targetLanguage = standard.Target, charsPerSecond = rate });
+                await SendTextAsync(client, ready, ct).ConfigureAwait(false);
                 break;
             case "result-generated":
+                if (standard is not null)
+                {
+                    // 翻译或下行可能超时；先记录上游用量，进度回执发累计秒数而非增量。
+                    var progress = TryReadUsage(root, out var observed) ? usage.Observe(observed) : null;
+                    if (TryReadSentence(root, out var id, out var text, out var done))
+                        await standard.SendCaptionAsync(client, id, text, done, ct).ConfigureAwait(false);
+                    if (progress is { } seconds)
+                        await SendTextAsync(client, JsonSerializer.Serialize(new { type = "usage", seconds }), ct)
+                            .ConfigureAwait(false);
+                    break;
+                }
                 if (TryReadSentence(root, out var sentenceId, out var sentenceText, out var final))
                 {
                     var frame = "{\"type\":\"sentence\",\"id\":" + sentenceId.ToString(CultureInfo.InvariantCulture)
@@ -287,9 +369,13 @@ public sealed class DashScopeSpeechGateway
                     await SendTextAsync(client, frame, ct).ConfigureAwait(false);
                 }
                 break;
-            case "task-finished":
-                return false;
             case "task-failed":
+                if (standard is not null)
+                {
+                    await TrySendErrorAsync(client, "recognition_failed", "标准翻译识别失败，请稍后重试。").ConfigureAwait(false);
+                    return false;
+                }
+                var header = root.GetProperty("header");
                 var code = header.TryGetProperty("error_code", out var errorCode)
                     ? errorCode.GetString() ?? "task_failed" : "task_failed";
                 var message = header.TryGetProperty("error_message", out var errorMessage)
@@ -335,12 +421,13 @@ public sealed class DashScopeSpeechGateway
         }
     }
 
-    private static Task SendTextAsync(WebSocket socket, string text, CancellationToken ct) =>
+    internal static Task SendTextAsync(WebSocket socket, string text, CancellationToken ct) =>
         socket.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(text)), WebSocketMessageType.Text, true, ct);
 
-    private static bool TryParseStart(string text, out int sampleRate, out string language)
+    private static bool TryParseStart(string text, out int sampleRate, out string language, out string? target)
     {
-        sampleRate = 16000;
+        sampleRate = SampleRate;
+        target = null;
         language = "auto";
         try
         {
@@ -356,6 +443,8 @@ public sealed class DashScopeSpeechGateway
             {
                 sampleRate = rate.GetInt32();
             }
+            if (json.RootElement.Field("targetLanguage") is { ValueKind: JsonValueKind.String } requested)
+                target = requested.GetString();
             if (json.RootElement.TryGetProperty("language", out var lang)
                 && lang.ValueKind == JsonValueKind.String)
             {
@@ -379,7 +468,7 @@ public sealed class DashScopeSpeechGateway
             using var json = JsonDocument.Parse(text);
             return json.RootElement.ValueKind == JsonValueKind.Object
                 && json.RootElement.TryGetProperty("type", out var type)
-                && type.GetString() == "stop";
+                && type.ValueKind == JsonValueKind.String && type.GetString() == "stop";
         }
         catch (JsonException)
         {

@@ -13,13 +13,17 @@ namespace FastTranslation.Server.Gateway;
 /// </summary>
 public static class SpeechEndpoints
 {
+    private const string StandardPath = "/v1/asr/standard";
     private const string LivePath = "/v1/asr/live";
     private static readonly TimeSpan SessionCheckInterval = TimeSpan.FromSeconds(5);
 
-    /// <summary>注册共享鉴权和语音名额的兼容识别与实时同传入口。</summary>
+    /// <summary>注册共享鉴权和语音名额的兼容识别、标准翻译与实时同传入口。</summary>
     public static void MapSpeechEndpoints(this IEndpointRouteBuilder app)
     {
         app.Map("/v1/asr", SpeechAsync)
+            .RequireAuthorization()
+            .WithTags("gateway");
+        app.Map(StandardPath, SpeechAsync)
             .RequireAuthorization()
             .WithTags("gateway");
         app.Map(LivePath, SpeechAsync)
@@ -30,7 +34,8 @@ public static class SpeechEndpoints
     private static Task SpeechAsync(HttpContext context, ClaimsPrincipal principal,
         AccountStore store, ServerDatabase database, GatewayOptions gateway, GatewayRateLimiter limiter,
         GatewayRequestCapacity capacity, GatewayBudgetGuard budget, GatewayDiagnostics diagnostics,
-        IHostApplicationLifetime appLifetime, ILiveTranslationConnector liveConnector)
+        IHostApplicationLifetime appLifetime, ILiveTranslationConnector liveConnector,
+        IStandardSpeechConnector standardConnector, DashScopeGateway translation)
     {
         diagnostics.RecordSpeechRequest();
         var speech = gateway.Speech;
@@ -53,7 +58,16 @@ public static class SpeechEndpoints
 
         var deviceId = principal.GetDeviceId();
         var tier = Entitlement.EffectiveTier(user.Plan, user.PlanExpiresAt, database.NowUnix);
-        var session = new SpeechSession(userId, deviceId, tier, endpoint, store, capacity.Speech, budget, diagnostics);
+        // v257：只用服务端记录决定折算。旧客户端没有新同传报价展示能力，不能让它按旧价显示、新价扣费。
+        if (isLive && tier != PlanTier.Free && user.SpeechTermsVersion == SpeechTerms.Revised
+            && !SpeechTerms.CanDisplay(context.Request))
+            return RejectAsync(context, diagnostics, "speech_terms_update_required", StatusCodes.Status409Conflict);
+
+        var rate = isLive ? SpeechTerms.Rate(user.SpeechTermsVersion, tier, speech.QuotaCharsPerSecond)
+            : speech.QuotaCharsPerSecond;
+        var standard = context.Request.Path.StartsWithSegments(StandardPath) ? translation : null;
+        var session = new SpeechSession(userId, deviceId, tier, endpoint, store, capacity.Speech, budget, diagnostics,
+            standardConnector, standard, rate);
         return session.RunAsync(context, principal, gateway, database, appLifetime, liveConnector);
     }
 
@@ -69,7 +83,8 @@ public static class SpeechEndpoints
 
     // 一次连接独占一组预留，不能把额度、预算和名额的释放标记放到共享服务上。
     private sealed class SpeechSession(Guid userId, Guid deviceId, PlanTier tier, Uri? endpoint,
-        AccountStore store, GatewayPool pool, GatewayBudgetGuard budget, GatewayDiagnostics diagnostics)
+        AccountStore store, GatewayPool pool, GatewayBudgetGuard budget, GatewayDiagnostics diagnostics,
+        IStandardSpeechConnector standardConnector, DashScopeGateway? translation, int rate)
     {
         // 开场时的有效档位同时决定预算和落账，续签或到期不把同一场成本拆进两个桶。
         private readonly PlanTier _tier = tier;
@@ -120,14 +135,15 @@ public static class SpeechEndpoints
 
         private QuotaPolicy.Decision ReserveQuota(SpeechOptions speech, long dailyBudget)
         {
-            var minimum = speech.MinSeconds * speech.QuotaCharsPerSecond;
+            var minimum = checked(speech.MinSeconds * rate);
             var usage = store.ReadUsage(userId, deviceId);
             var decision = QuotaPolicy.Evaluate(_tier, usage.MonthlyChars, usage.DailyChars, minimum);
             if (!decision.Allowed) return decision;
 
             // v81：预检只看最短会话；整场额度须一次占用，否则并发文本请求会花掉尚未记账的语音额度。
             var remaining = Math.Min(decision.RemainingMonthly, decision.RemainingDaily ?? int.MaxValue);
-            _seconds = SpeechQuota.SessionSeconds(remaining, speech.QuotaCharsPerSecond,
+            // Evaluate 返回的是假设已经扣去最低时长后的余额，实际还没有预留，不能少算一次保底。
+            _seconds = SpeechQuota.SessionSeconds(remaining + minimum, rate,
                 speech.MinSeconds, speech.MaxSecondsPerSession);
             if (endpoint is not null && dailyBudget > 0)
             {
@@ -136,7 +152,7 @@ public static class SpeechEndpoints
                 _seconds = (int)Math.Clamp(available / speech.LiveTranslation.EstimateMicros(1), speech.MinSeconds, _seconds);
             }
 
-            var chars = checked(_seconds * speech.QuotaCharsPerSecond);
+            var chars = checked(_seconds * rate);
             return store.TryReserveQuota(userId, deviceId, chars, _tier, out _quotaId);
         }
 
@@ -189,13 +205,16 @@ public static class SpeechEndpoints
                 {
                     var relay = new DashScopeLiveTranslationGateway(gateway.Speech, liveConnector, endpoint, gateway.ApiKey);
                     await relay.RelayAsync(socket, userId, deviceId, store, database, _seconds,
-                        _quotaId, _source, Release, lifetime.Token).ConfigureAwait(false);
+                        _quotaId, _source, rate, Release, lifetime.Token).ConfigureAwait(false);
                 }
                 else
                 {
-                    var relay = new DashScopeSpeechGateway(gateway.Speech, gateway.ApiKey);
+                    var relay = new DashScopeSpeechGateway(gateway.Speech, gateway.ApiKey,
+                        ct => standardConnector.ConnectAsync(gateway.Speech, gateway.ApiKey, ct));
+                    var standard = translation is null ? null
+                        : new StandardSpeechTranslation(translation, store, database, userId, deviceId, _source);
                     await relay.RelayAsync(socket, userId, deviceId, store, database, _seconds,
-                        _quotaId, _source, lifetime.Token).ConfigureAwait(false);
+                        _quotaId, _source, standard, Release, lifetime.Token).ConfigureAwait(false);
                 }
             }
             finally

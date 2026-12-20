@@ -266,7 +266,7 @@
                       <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
                     <Ellipse Width="4" Height="4" Fill="{DynamicResource BrandBrush}" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="1" Text="语音约 5 小时" FontSize="13" Margin="10,0,0,0"
+                    <TextBlock Grid.Column="1" Text="标准语音约 5 小时" FontSize="13" Margin="10,0,0,0"
                                TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}"/>
                   </Grid>
                 </StackPanel>
@@ -358,7 +358,7 @@
                       <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
                     <Ellipse Width="4" Height="4" Fill="{DynamicResource BrandBrush}" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="1" Text="语音约 10 小时" FontSize="13" Margin="10,0,0,0"
+                    <TextBlock Grid.Column="1" Text="标准语音约 10 小时" FontSize="13" Margin="10,0,0,0"
                                TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}"/>
                   </Grid>
                 </StackPanel>
@@ -443,7 +443,7 @@
                       <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
                     <Ellipse Width="4" Height="4" Fill="{DynamicResource BrandBrush}" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="1" Text="语音约 21 小时" FontSize="13" Margin="10,0,0,0"
+                    <TextBlock Grid.Column="1" Text="标准语音约 21 小时" FontSize="13" Margin="10,0,0,0"
                                TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}"/>
                   </Grid>
                 </StackPanel>
@@ -493,7 +493,7 @@
         <Border Style="{StaticResource Card}" Padding="16,15,18,16" Grid.Column="4">
           <StackPanel>
             <TextBlock Text="额度" Style="{StaticResource FactTitle}"/>
-            <TextBlock Text="付费档每月 88 万 / 188 万 / 388 万字符，不再受每日上限限制。" Style="{StaticResource FactBody}"/>
+            <TextBlock Text="付费档每月 88 万 / 188 万 / 388 万字符，无每日额度限制。标准翻译与实时同传共用月额度，折算以订单和语音页显示为准。" Style="{StaticResource FactBody}"/>
           </StackPanel>
         </Border>
       </Grid>

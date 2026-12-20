@@ -44,6 +44,8 @@ public sealed class SpeechTranslationCoordinator : IAsyncDisposable
     // 断线前的累计用量。服务端每个 WebSocket 会话各自从 0 计费，重连后新会话的 usage
     // 必须叠加这个基数，否则「已用 N 字符」会停在断线前的值。
     private double _usageBase;
+    private long _charsBase;
+    private int _rate;
 
     public SpeechTranslationCoordinator(ISpeechTransport transport, SpeechTranscriptService subtitles, TimeProvider? time = null)
     {
@@ -68,6 +70,8 @@ public sealed class SpeechTranslationCoordinator : IAsyncDisposable
     /// <summary>同传结束后未收到上游收尾确认，尾句可能仍是草稿。</summary>
     public bool HasUnconfirmedTail { get; private set; }
     public double SessionSeconds { get; private set; }
+    /// <summary>各连接的计费字符相加；单独应用各自的最低时长与确认费率。</summary>
+    public long SessionBillableChars { get; private set; }
 
     /// <summary>采集线程的音频入口。输入为单声道 PCM16，返回后允许复用原缓冲。</summary>
     public void PushAudio(byte[] block)
@@ -209,12 +213,23 @@ public sealed class SpeechTranslationCoordinator : IAsyncDisposable
         {
             case SpeechTransportKind.Ready:
                 // v226：旧同传网关忽略新目标且不回显语言，实际上只译成中文。不能在用户选了其他语种时开始送音。
-                if (!string.Equals(e.TargetLanguage ?? LiveTargetCodes.Default,
+                if ((_options.Mode == SpeechMode.Standard && e.TargetLanguage is null)
+                    || !string.Equals(e.TargetLanguage ?? LiveTargetCodes.Default,
                         _options.LiveTargetLanguage, StringComparison.Ordinal))
                 {
                     OnFatal("网关未确认所选目标语言，请更新网关后重试。");
                     return;
                 }
+                // v257：预检后若刚好换了权益（或重连到旧网关），报价变化必须重开确认，不能先送音。
+                // 仅旧实时入口可能不回显折算率；它只能按旧口径使用。
+                if ((_options.Mode == SpeechMode.Standard && e.CharsPerSecond is null)
+                    || (e.CharsPerSecond ?? SpeechQuotaGate.CharsPerSecond) != _options.QuotedCharsPerSecond
+                    || _options.QuotedCharsPerSecond <= 0)
+                {
+                    OnFatal("语音额度折算已变化或未确认，请刷新后重新开始。");
+                    return;
+                }
+                _rate = _options.QuotedCharsPerSecond;
                 _ready.TrySetResult(true);
                 break;
             case SpeechTransportKind.Caption:
@@ -230,6 +245,7 @@ public sealed class SpeechTranslationCoordinator : IAsyncDisposable
                 if (_usageBase + e.Seconds > SessionSeconds)
                 {
                     SessionSeconds = _usageBase + e.Seconds;
+                    SessionBillableChars = _charsBase + (long)(Math.Max(e.Seconds, SpeechQuotaGate.MinBilledSeconds) * _rate);
                     UsageObserved?.Invoke(SessionSeconds);
                 }
                 break;
@@ -336,6 +352,7 @@ public sealed class SpeechTranslationCoordinator : IAsyncDisposable
         }
         _reconnected = true;
         _usageBase = SessionSeconds;
+        _charsBase = SessionBillableChars;
         _sentenceIdOffset = null;
         _state = SpeechCoordinatorState.Connecting;
         _ready = CreateReadySource();

@@ -45,9 +45,9 @@ internal sealed class DashScopeLiveTranslationGateway(SpeechOptions options, ILi
     private Task<Frame>? _modelRead;
 
     internal async Task RelayAsync(WebSocket client, Guid userId, Guid deviceId, AccountStore store,
-        ServerDatabase database, int sessionSeconds, Guid quotaId, string speechSource, Action releaseSession, CancellationToken ct)
+        ServerDatabase database, int sessionSeconds, Guid quotaId, string speechSource, int rate, Action releaseSession, CancellationToken ct)
     {
-        var usage = new LiveTranslationUsage(options, sessionSeconds, store, database, userId, deviceId, quotaId, speechSource);
+        var usage = new LiveTranslationUsage(options, sessionSeconds, store, database, userId, deviceId, quotaId, speechSource, rate);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         lifetime.CancelAfter(SetupTimeout);
         var finished = false;
@@ -57,7 +57,7 @@ internal sealed class DashScopeLiveTranslationGateway(SpeechOptions options, ILi
             _targetLanguage = ReadTarget(await ReceiveAsync(client, _input, lifetime.Token).ConfigureAwait(false));
             using var model = await connector.ConnectAsync(endpoint, apiKey, lifetime.Token).ConfigureAwait(false);
             await ConfigureAsync(model, lifetime.Token).ConfigureAwait(false);
-            await SendAsync(client, new { type = "ready", targetLanguage = _targetLanguage }, lifetime.Token).ConfigureAwait(false);
+            await SendAsync(client, new { type = "ready", targetLanguage = _targetLanguage, charsPerSecond = rate }, lifetime.Token).ConfigureAwait(false);
             var duration = TimeSpan.FromSeconds(sessionSeconds);
             lifetime.CancelAfter(duration + FinishTimeout);
             limit = await StreamAsync(client, model, usage, duration, lifetime).ConfigureAwait(false);

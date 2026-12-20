@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace FastTranslation.Core.Account;
@@ -29,7 +30,7 @@ public sealed partial class AccountApiClient
     private sealed record PasswordBody(
         string CurrentPassword, string NewPassword, string? DeviceFingerprint, string? DeviceName);
 
-    private sealed record CreateOrderBody(string Plan, string Cycle);
+    private sealed record CreateOrderBody(string Plan, string Cycle, int SpeechTermsVersion = Speech.SpeechTermsProtocol.Version);
 
     private sealed record SubmitOrderBody(string PaymentMethod, string PaymentRef);
 
@@ -71,11 +72,21 @@ public sealed partial class AccountApiClient
         [JsonPropertyName("confirmedAt")] public long? ConfirmedAt { get; init; }
         [JsonPropertyName("cancelledAt")] public long? CancelledAt { get; init; }
         [JsonPropertyName("cancelReason")] public string CancelReason { get; init; } = string.Empty;
+        [JsonPropertyName("newSpeechTerms")] public bool NewSpeechTerms { get; init; }
+        [JsonPropertyName("standardSpeechCharsPerSecond")] public int? StandardSpeechCharsPerSecond { get; init; }
+        [JsonPropertyName("liveSpeechCharsPerSecond")] public int? LiveSpeechCharsPerSecond { get; init; }
 
-        public AccountOrder ToOrder() => new(
-            Id, Plan, Cycle, Days, AmountCents, Status,
-            PaymentMethods.Select(item => item.ToMethod()).ToList(),
-            PaymentMethod, PaymentRef, CreatedAt, SubmittedAt, ConfirmedAt, CancelledAt, CancelReason);
+        public AccountOrder ToOrder()
+        {
+            // 旧网关没有双模式报价。只有明确适用新条款的订单才必须在付款前拿到两种有效费率。
+            if (NewSpeechTerms && (StandardSpeechCharsPerSecond is not > 0 || LiveSpeechCharsPerSecond is not > 0))
+                throw new JsonException("Missing speech rates for revised order terms.");
+
+            return new AccountOrder(Id, Plan, Cycle, Days, AmountCents, Status,
+                PaymentMethods.Select(item => item.ToMethod()).ToList(),
+                PaymentMethod, PaymentRef, CreatedAt, SubmittedAt, ConfirmedAt, CancelledAt, CancelReason,
+                NewSpeechTerms, StandardSpeechCharsPerSecond, LiveSpeechCharsPerSecond);
+        }
     }
 
     private sealed class PaymentMethodResponse
@@ -129,8 +140,11 @@ public sealed partial class AccountApiClient
         [JsonPropertyName("periodStart")] public string PeriodStart { get; init; } = string.Empty;
         [JsonPropertyName("day")] public string Day { get; init; } = string.Empty;
 
+        [JsonPropertyName("standardSpeechCharsPerSecond")] public int? StandardSpeechCharsPerSecond { get; init; }
+        [JsonPropertyName("liveSpeechCharsPerSecond")] public int? LiveSpeechCharsPerSecond { get; init; }
+
         public AccountUsage ToUsage() => new(
             UsedMonthlyChars, UsedDailyChars, QuotaMonthlyChars, QuotaDailyChars,
-            RemainingMonthlyChars, RemainingDailyChars, PeriodStart, Day);
+            RemainingMonthlyChars, RemainingDailyChars, PeriodStart, Day, StandardSpeechCharsPerSecond, LiveSpeechCharsPerSecond);
     }
 }

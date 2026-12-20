@@ -63,12 +63,14 @@ public sealed record UsageDto(
     int RemainingMonthlyChars,
     int? RemainingDailyChars,
     string PeriodStart,
-    string Day);
+    string Day,
+    int? StandardSpeechCharsPerSecond = null,
+    int? LiveSpeechCharsPerSecond = null);
 
 public sealed record ErrorResponse(string Error, string? Message = null);
 
 /// <summary>订阅订单：客户端只传套餐与周期，金额、天数由服务端算。</summary>
-public sealed record CreateOrderRequest(string? Plan, string? Cycle);
+public sealed record CreateOrderRequest(string? Plan, string? Cycle, int? SpeechTermsVersion = null);
 
 public sealed record SubmitOrderRequest(string? PaymentMethod, string? PaymentRef);
 
@@ -91,7 +93,10 @@ public sealed record OrderDto(
     long? SubmittedAt,
     long? ConfirmedAt,
     long? CancelledAt,
-    string CancelReason);
+    string CancelReason,
+    bool NewSpeechTerms = false,
+    int? StandardSpeechCharsPerSecond = null,
+    int? LiveSpeechCharsPerSecond = null);
 
 /// <summary>后台订单行带账号邮箱；交易单号只发给管理端，不在用户列表接口里额外暴露。</summary>
 public sealed record AdminOrderDto(

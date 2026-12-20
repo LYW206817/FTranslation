@@ -25,9 +25,6 @@ public partial class MainWindow
     /// <summary>FT_UITEST 探针与侧栏共用同一首页，即使探针在页面显示前读控件。</summary>
     public MainPage PageHome => (MainPage)Build(MainPageId.Home);
 
-    /// <summary>额度提示由 App 取数后转发，页面本身不访问账号。</summary>
-    public void SetSpeechQuota(string text) => CachedSpeech?.SetQuota(text);
-
     /// <summary>工具条也可以先于语音页启动会话，懒加载时要补上锁定状态。</summary>
     public void SetSpeechTargetLocked(bool locked)
     {
@@ -170,7 +167,7 @@ public partial class MainWindow
 
     private SpeechPage CreateSpeech()
     {
-        var page = new SpeechPage(_settings, _settingsService);
+        var page = new SpeechPage(_settings, _settingsService, _account);
         page.SetTargetLocked(_speechTargetLocked);
         page.SpeechStartRequested += () => SpeechRequested?.Invoke();
         if (_speechState is not null) page.SetState(_speechState, _speechStateIsError);

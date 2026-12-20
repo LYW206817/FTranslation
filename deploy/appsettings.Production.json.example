@@ -37,6 +37,7 @@
         "Model": "qwen-audio-3.1-asr-flash-streaming",
         "LiveTranslation": {
           "Enabled": false,
+          "NewPurchaseTermsEnabled": true,
           "AudioInputPerMillionTokens": 0,
           "TextOutputPerMillionTokens": 0
         },

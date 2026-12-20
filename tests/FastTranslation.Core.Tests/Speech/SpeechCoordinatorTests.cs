@@ -190,6 +190,8 @@ public sealed class SpeechCoordinatorTests
         // 新连接的服务端 usage 从 0 重新计；显示值必须是 3 + 1，而不是停在 3。
         transport.Emit(new SpeechTransportEvent(SpeechTransportKind.Usage, Seconds: 1));
         Assert.Equal(4d, reported[^1]);
+        // 两条连接各自有最低计费时长，重连只接着累计，不按合并的秒数重新计价。
+        Assert.Equal(500, coordinator.SessionBillableChars);
     }
 
     [Fact]
@@ -396,6 +398,38 @@ public sealed class SpeechCoordinatorTests
         Assert.Equal(SpeechCoordinatorState.Idle, coordinator.State);
     }
 
+    [Theory]
+    [InlineData(SpeechMode.Standard, 50, 50, "zh", true)]
+    [InlineData(SpeechMode.Standard, 50, null, "zh", false)]
+    [InlineData(SpeechMode.Standard, 50, 50, null, false)]
+    [InlineData(SpeechMode.Live, 50, null, null, true)]
+    [InlineData(SpeechMode.Live, 150, null, "zh", false)]
+    [InlineData(SpeechMode.Live, 50, 150, "zh", false)]
+    [InlineData(SpeechMode.Live, 150, 50, "zh", false)]
+    [InlineData(SpeechMode.Live, 150, 150, "zh", true)]
+    public async Task Audio_waits_for_the_selected_mode_target_and_account_quote(
+        SpeechMode mode, int quote, int? confirmedRate, string? target, bool allowed)
+    {
+        var transport = new FakeTransport { ConfirmedTarget = target, ConfirmedRate = confirmedRate };
+        var options = Options() with { Mode = mode, QuotedCharsPerSecond = quote };
+        using var subtitles = new SpeechTranscriptService(options);
+        await using var coordinator = new SpeechTranslationCoordinator(transport, subtitles, SilentTime);
+        await coordinator.StartAsync(options);
+        Assert.Equal(allowed ? SpeechCoordinatorState.Streaming : SpeechCoordinatorState.Failed, coordinator.State);
+        if (!allowed)
+        {
+            Assert.Empty(transport.SentAudio);
+            Assert.Equal(0, coordinator.SessionBillableChars);
+            return;
+        }
+
+        transport.Emit(new(SpeechTransportKind.Usage, Seconds: 10));
+        transport.Emit(new(SpeechTransportKind.Usage, Seconds: 4));
+        transport.Emit(new(SpeechTransportKind.Usage, Seconds: 10));
+        Assert.Equal(10 * quote, coordinator.SessionBillableChars);
+        await coordinator.StopAsync();
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         for (var i = 0; i < 500 && !condition(); i++)
@@ -409,6 +443,7 @@ public sealed class SpeechCoordinatorTests
         public int ConnectCount;
         public string? ConnectFailure;
         public string? ConfirmedTarget;
+        public int? ConfirmedRate;
         public bool StopCalled;
         public Action? OnStop;
         public Func<Task>? HoldFirst;
@@ -423,7 +458,7 @@ public sealed class SpeechCoordinatorTests
         {
             ConnectCount++;
             if (ConnectFailure is not null) throw new InvalidOperationException(ConnectFailure);
-            if (AutoReady) Emit(new SpeechTransportEvent(SpeechTransportKind.Ready, TargetLanguage: ConfirmedTarget));
+            if (AutoReady) Emit(new SpeechTransportEvent(SpeechTransportKind.Ready, TargetLanguage: ConfirmedTarget, CharsPerSecond: ConfirmedRate));
             return Task.CompletedTask;
         }
 

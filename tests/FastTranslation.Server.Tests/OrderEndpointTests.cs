@@ -33,11 +33,12 @@ public class OrderEndpointTests : IClassFixture<ServerFactory>, IClassFixture<Or
         register.EnsureSuccessStatusCode();
         var auth = (await register.Content.ReadFromJsonAsync<AuthResponse>())!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        client.DefaultRequestHeaders.Add("X-FT-Speech-Terms", "2");
         return (client, auth);
     }
 
     private static Task<HttpResponseMessage> CreateOrderAsync(HttpClient client, string plan, string cycle) =>
-        client.PostAsJsonAsync("/api/v1/orders", new CreateOrderRequest(plan, cycle));
+        client.PostAsJsonAsync("/api/v1/orders", new CreateOrderRequest(plan, cycle, SpeechTerms.Revised));
 
     private static Task<HttpResponseMessage> SubmitAsync(HttpClient client, Guid id, string method, string reference) =>
         client.PostAsJsonAsync($"/api/v1/orders/{id}/submit", new SubmitOrderRequest(method, reference));

@@ -321,7 +321,6 @@ public partial class App
         var window = TryShowMainWindow();
         if (window is null) return;
         window.ShowPage(page);
-        if (page == MainPageId.Speech) _ = RefreshSpeechQuotaHintAsync();
     }
 
     /// <summary>

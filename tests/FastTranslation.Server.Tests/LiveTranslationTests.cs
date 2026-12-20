@@ -14,7 +14,7 @@ using Xunit;
 
 namespace FastTranslation.Server.Tests;
 
-public sealed class LiveTranslationTests
+public sealed partial class LiveTranslationTests
 {
     private const string Path = "/v1/asr/live";
     private const string Start = """{"type":"start","sampleRate":16000}""";
@@ -537,20 +537,6 @@ public sealed class LiveTranslationTests
         Assert.DoesNotContain(dashboard.Buckets, row => row.Source == "speech" || row.Source == "speech_paid");
     }
 
-    private static async Task CompleteBillableSessionAsync(LiveFactory factory, HttpClient http)
-    {
-        using var upstream = factory.UpstreamSocket;
-        using var socket = await ReadyAsync(factory, http);
-        await socket.SendBinaryAsync(new byte[32000]);
-        await ReceiveAsync(upstream, "input_audio_buffer.append");
-        await upstream.SendTextAsync("""{"type":"response.done","response":{"usage":{"input_tokens_details":{"audio_tokens":35},"output_tokens":10}}}""");
-        Assert.Equal(5, (await ReceiveAsync(socket, "usage")).GetProperty("seconds").GetInt32());
-        await socket.SendTextAsync("""{"type":"stop"}""");
-        await ReceiveAsync(upstream, "session.finish");
-        await upstream.SendTextAsync("""{"type":"session.finished"}""");
-        await ReceiveAsync(socket, "finished");
-    }
-
     [Fact]
     public async Task Five_accounts_hold_the_voice_pool_until_a_session_releases_its_slot()
     {
@@ -565,7 +551,7 @@ public sealed class LiveTranslationTests
             // 升级后尚未发 start 的连接也占位，不能靠拖慢握手挤入第六路。
             sockets.Add(await ReadyAsync(factory, accounts[0]));
             foreach (var account in accounts.Skip(1).Take(4)) sockets.Add(await ConnectAsync(factory, account));
-            foreach (var route in new[] { Path, "/v1/asr" })
+            foreach (var route in new[] { Path, "/v1/asr", "/v1/asr/standard" })
             {
                 using var busy = await accounts[5].GetAsync(route);
                 Assert.Equal(HttpStatusCode.TooManyRequests, busy.StatusCode);
@@ -588,21 +574,45 @@ public sealed class LiveTranslationTests
         }
     }
 
-    private static async Task<WebSocket> ConnectAsync(LiveFactory factory, HttpClient client)
+    private static async Task CompleteBillableSessionAsync(LiveFactory factory, HttpClient http, int seconds = 5, int? expectedRate = null)
     {
-        var ws = factory.Server.CreateWebSocketClient();
-        ws.ConfigureRequest = request => request.Headers.Authorization = client.DefaultRequestHeaders.Authorization?.ToString();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        return await ws.ConnectAsync(new Uri("ws://localhost" + Path), timeout.Token);
+        using var upstream = factory.UpstreamSocket;
+        using var socket = await ReadyAsync(factory, http, expectedRate);
+        await socket.SendBinaryAsync(new byte[32000]);
+        await ReceiveAsync(upstream, "input_audio_buffer.append");
+        await upstream.SendTextAsync(JsonSerializer.Serialize(new
+        {
+            type = "response.done",
+            response = new { usage = new { input_tokens_details = new { audio_tokens = seconds * 7 }, output_tokens = 10 } }
+        }));
+        Assert.Equal(seconds, (await ReceiveAsync(socket, "usage")).GetProperty("seconds").GetInt32());
+        await socket.SendTextAsync("""{"type":"stop"}""");
+        await ReceiveAsync(upstream, "session.finish");
+        await upstream.SendTextAsync("""{"type":"session.finished"}""");
+        await ReceiveAsync(socket, "finished");
     }
 
-    private static async Task<WebSocket> ReadyAsync(LiveFactory factory, HttpClient client)
+    private static async Task<WebSocket> ConnectAsync(LiveFactory factory, HttpClient client, string path = Path)
+    {
+        var ws = factory.Server.CreateWebSocketClient();
+        ws.ConfigureRequest = request =>
+        {
+            request.Headers.Authorization = client.DefaultRequestHeaders.Authorization?.ToString();
+            if (client.DefaultRequestHeaders.TryGetValues("X-FT-Speech-Terms", out var terms))
+                request.Headers["X-FT-Speech-Terms"] = terms.Single();
+        };
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        return await ws.ConnectAsync(new Uri("ws://localhost" + path), timeout.Token);
+    }
+
+    private static async Task<WebSocket> ReadyAsync(LiveFactory factory, HttpClient client, int? expectedRate = null)
     {
         var socket = await ConnectAsync(factory, client);
         await socket.SendTextAsync(Start);
         await ReceiveAsync(factory.UpstreamSocket, "session.update");
         await factory.UpstreamSocket.SendTextAsync(Updated);
-        await ReceiveAsync(socket, "ready");
+        var ready = await ReceiveAsync(socket, "ready");
+        if (expectedRate is { } rate) Assert.Equal(rate, ready.GetProperty("charsPerSecond").GetInt32());
         return socket;
     }
 
@@ -624,17 +634,26 @@ public sealed class LiveTranslationTests
         return frame;
     }
 
-    private sealed class LiveFactory(string workspace = "workspace", string rate = "2", int maxSeconds = 30, int dailyBudgetMicros = 2_000_000)
-        : SpeechGatewayFactory, ILiveTranslationConnector
+    private sealed class LiveFactory(string workspace = "workspace", string rate = "2", int maxSeconds = 30, int dailyBudgetMicros = 2_000_000, bool enableNewTerms = false)
+        : SpeechGatewayFactory, ILiveTranslationConnector, IStandardSpeechConnector
     {
         private readonly (FakeWebSocket Model, FakeWebSocket Gateway) _pair = FakeWebSocket.CreatePair();
 
+        private (FakeWebSocket Model, FakeWebSocket Gateway) _standard = FakeWebSocket.CreatePair();
+        protected override int QuotaCharsPerSecond => enableNewTerms ? 50 : 20;
+        private readonly string _qr = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ft-voice-" + Guid.NewGuid().ToString("N") + ".png");
+        public FakeWebSocket StandardSocket => _standard.Model;
+
+        internal void PrepareNextStandardSession() => _standard = FakeWebSocket.CreatePair();
         public FakeWebSocket UpstreamSocket => _pair.Model;
         public Uri? Endpoint { get; private set; }
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);
+            if (enableNewTerms)
+                File.WriteAllBytes(_qr, Convert.FromBase64String(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII="));
             const string prefix = "Server:Gateway:Speech:";
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
@@ -643,11 +662,29 @@ public sealed class LiveTranslationTests
                 // 留够第二次预检的额度，以便单独验证两种模式共享并发名额。
                 [prefix + "MaxSecondsPerSession"] = maxSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 [prefix + "LiveTranslation:Enabled"] = "true",
+                [prefix + "LiveTranslation:NewPurchaseTermsEnabled"] = enableNewTerms ? "true" : "false",
+                ["Server:Payment:WeChatQrPath"] = enableNewTerms ? _qr : "",
                 // 合成费率仅用于审计增量换算，与实际运营配置无关。
                 [prefix + "LiveTranslation:AudioInputPerMillionTokens"] = rate,
                 [prefix + "LiveTranslation:TextOutputPerMillionTokens"] = "3"
             }));
-            builder.ConfigureTestServices(services => services.AddSingleton<ILiveTranslationConnector>(this));
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<ILiveTranslationConnector>(this);
+                services.AddSingleton<IStandardSpeechConnector>(this);
+            });
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing && enableNewTerms) File.Delete(_qr);
+        }
+
+        public Task<WebSocket> ConnectAsync(SpeechOptions options, string apiKey, CancellationToken ct)
+        {
+            Assert.Equal(UpstreamKey, apiKey);
+            return Task.FromResult<WebSocket>(_standard.Gateway);
         }
 
         public Task<WebSocket> ConnectAsync(Uri endpoint, string apiKey, CancellationToken ct)

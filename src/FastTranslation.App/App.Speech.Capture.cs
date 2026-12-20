@@ -15,8 +15,8 @@ public partial class App
     // v210: 设备连续失效会并发触发两次重建，两个采集线程共用非线程安全的重采样器。
     private int _speechCaptureRestarting;
 
-    private static AudioResampler CreateSpeechResampler(int sampleRate, int channels) =>
-        new(sampleRate, channels, boostQuietSpeech: true);
+    private AudioResampler CreateSpeechResampler(int sampleRate, int channels) =>
+        new(sampleRate, channels, boostQuietSpeech: _speechWindow?.Mode == FastTranslation.Core.Speech.SpeechMode.Live);
 
     // 回环采集：设备给的是混音格式（典型 48k×2ch float32），重采样成 16k mono PCM16 喂给协调器。
     // 独立成方法是为了设备切换时只重建采集，字幕与网络连接都保得住

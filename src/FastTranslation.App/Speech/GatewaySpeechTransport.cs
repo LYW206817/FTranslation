@@ -10,7 +10,7 @@ using FastTranslation.Core.Speech;
 namespace FastTranslation.App.Speech;
 
 /// <summary>
-/// 对自建网关的实时同传 WebSocket 传输。
+/// 标准翻译与实时同传共用的网关 WebSocket 传输。
 /// DashScope 的头与 payload 全留在服务端,这里换供应商不用动。
 /// </summary>
 public sealed class GatewaySpeechTransport : ISpeechTransport
@@ -47,16 +47,17 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
         Interlocked.Exchange(ref _socket, null)?.Dispose();
         var token = await _accessToken().ConfigureAwait(false)
             ?? throw new InvalidOperationException("speech requires sign-in");
-        var asr = LiveUri();
+        var asr = SpeechUri(options.Mode);
         var probeUri = new UriBuilder(asr) { Scheme = asr.Scheme == "wss" ? "https" : "http" }.Uri;
         // 预检自己限时 10 秒:共享 HttpClient 的 Timeout 是 45 秒,不能让它拖着开始会话
         using var probeTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         probeTimeout.CancelAfter(ProbeTimeout);
-        await ProbeAsync(probeUri, token, probeTimeout.Token).ConfigureAwait(false);
+        await ProbeAsync(probeUri, token, options.Mode, probeTimeout.Token).ConfigureAwait(false);
 
         var socket = new ClientWebSocket();
         socket.Options.SetRequestHeader("Authorization", "Bearer " + token);
         socket.Options.SetRequestHeader("X-FT-Device", _deviceFingerprint);
+        socket.Options.SetRequestHeader(SpeechTermsProtocol.Header, SpeechTermsProtocol.HeaderValue);
         try
         {
             await socket.ConnectAsync(asr, ct).ConfigureAwait(false);
@@ -111,17 +112,17 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
         return ValueTask.CompletedTask;
     }
 
-    private Uri LiveUri()
+    private Uri SpeechUri(SpeechMode mode)
     {
         var scheme = _gatewayBaseUri.Scheme == "https" ? "wss" : "ws";
-        // base 已含 /v1，不能再拼一次。新客户端从不请求旧 ASR 路径。
-        var path = _gatewayBaseUri.AbsolutePath.TrimEnd('/') + "/asr/live";
+        // base 已含 /v1。标准模式用双语协议，不向只返回识别原文的旧入口回退。
+        var path = _gatewayBaseUri.AbsolutePath.TrimEnd('/') + (mode == SpeechMode.Standard ? "/asr/standard" : "/asr/live");
         return new UriBuilder(_gatewayBaseUri) { Scheme = scheme, Path = path }.Uri;
     }
 
     // 普通 GET 只有在闸门全过后才会因不是 WebSocket 请求收到 400；
     // 提前读出其他状态的拒绝原因，避免额度错误被握手失败掩盖。
-    private async Task ProbeAsync(Uri uri, string token, CancellationToken ct)
+    private async Task ProbeAsync(Uri uri, string token, SpeechMode mode, CancellationToken ct)
     {
         var client = _sharedClient ?? new HttpClient();
         try
@@ -129,9 +130,10 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
             using var probe = new HttpRequestMessage(HttpMethod.Get, uri);
             probe.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             probe.Headers.Add("X-FT-Device", _deviceFingerprint);
+            probe.Headers.Add(SpeechTermsProtocol.Header, SpeechTermsProtocol.HeaderValue);
             using var response = await client.SendAsync(probe, ct).ConfigureAwait(false);
             if (response.StatusCode != HttpStatusCode.BadRequest)
-                throw new InvalidOperationException(await DescribeRefusalAsync(response).ConfigureAwait(false));
+                throw new InvalidOperationException(await DescribeRefusalAsync(response, mode).ConfigureAwait(false));
         }
         finally
         {
@@ -140,10 +142,12 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
     }
 
     // 把网关在升级前给的状态码翻译成用户能懂的话;400 之外都视为拒绝
-    private static async Task<string> DescribeRefusalAsync(HttpResponseMessage response)
+    private static async Task<string> DescribeRefusalAsync(HttpResponseMessage response, SpeechMode mode)
     {
         if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.ServiceUnavailable)
-            return "实时同传暂不可用，请稍后重试；若使用自建网关，请更新并启用实时同传。";
+            return mode == SpeechMode.Standard ? "标准翻译暂不可用；若使用自建网关，请更新网关。"
+                : "实时同传暂不可用，请稍后重试；若使用自建网关，请更新并启用实时同传。";
+        if (response.StatusCode == HttpStatusCode.Conflict) return "当前实时同传权益需要更新客户端后才能使用。";
         if (response.StatusCode == HttpStatusCode.Forbidden) return "账号状态异常，请重新登录";
         if (response.StatusCode == HttpStatusCode.Unauthorized) return "登录已过期，请重新登录";
         if (response.StatusCode == HttpStatusCode.TooManyRequests)
@@ -156,7 +160,7 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
                 return SpeechQuotaGate.DescribeQuotaReason(reasons.FirstOrDefault());
             }
             if (body.Contains("speech_busy", StringComparison.Ordinal)) return "已有语音会话在进行，请稍后再试";
-            if (body.Contains("speech_capacity", StringComparison.Ordinal)) return "同传名额暂满，请稍后再试";
+            if (body.Contains("speech_capacity", StringComparison.Ordinal)) return "语音名额暂满，请稍后再试";
             if (body.Contains("budget_exhausted", StringComparison.Ordinal)) return "今日语音服务繁忙，明天再试";
             return "语音请求太频繁，请稍后再试";
         }
@@ -237,7 +241,8 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
 
     private static SpeechTransportEvent? ReadEvent(JsonElement root) => ReadOptionalString(root, "type") switch
     {
-        "ready" => new(SpeechTransportKind.Ready, TargetLanguage: ReadOptionalString(root, "targetLanguage")),
+        "ready" => new(SpeechTransportKind.Ready, TargetLanguage: ReadOptionalString(root, "targetLanguage"),
+            CharsPerSecond: ReadInt32(root, "charsPerSecond")),
         "finished" => new(SpeechTransportKind.Finished),
         "caption" => ReadCaption(root),
         "usage" => new(SpeechTransportKind.Usage,

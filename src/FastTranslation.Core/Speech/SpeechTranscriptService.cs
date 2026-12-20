@@ -16,11 +16,15 @@ public sealed partial record SpeechTranscriptLine(int SentenceId, string Source,
     public bool IsUntranslated => IsFinal && string.IsNullOrWhiteSpace(Target);
 }
 
-/// <summary>实时同传会话参数；目标语种只用于译文，不作为识别提示。</summary>
+/// <summary>语音翻译模式；固定到本轮会话，暂停时不会切换。</summary>
+public enum SpeechMode { Live, Standard }
+
+/// <summary>语音会话参数；目标语种只用于译文，不作为识别提示。</summary>
 public sealed record SpeechSessionOptions(
     int SourceRate,
     int MaxSentences = 200,
-    string LiveTargetLanguage = LiveTargetCodes.Default);
+    string LiveTargetLanguage = LiveTargetCodes.Default,
+    SpeechMode Mode = SpeechMode.Live, int QuotedCharsPerSecond = SpeechQuotaGate.CharsPerSecond);
 
 /// <summary>保存同传模型的双语快照和片段边界，供字幕与全文共享。</summary>
 public sealed class SpeechTranscriptService : IDisposable

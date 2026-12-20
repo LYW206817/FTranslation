@@ -329,6 +329,9 @@ public sealed partial class AccountApiClient
     {
         using var request = new HttpRequestMessage(method, _baseUrl + "/" + path);
         AccountApiJson.ConfigureRequest(request, accessToken, body);
+        // 订单可能在另一台设备上创建，读回付款码时也要确认当前客户端能解释扣费规则。
+        if (path.StartsWith("api/v1/orders/", StringComparison.Ordinal))
+            request.Headers.Add(Speech.SpeechTermsProtocol.Header, Speech.SpeechTermsProtocol.HeaderValue);
         if (!string.IsNullOrWhiteSpace(deviceFingerprint))
         {
             request.Headers.TryAddWithoutValidation(DeviceHeaderName, deviceFingerprint.Trim());
@@ -398,6 +401,7 @@ public sealed partial class AccountApiClient
         "confirmation_mismatch" => AccountErrorCode.ConfirmationMismatch,
         "mail_unavailable" => AccountErrorCode.MailUnavailable,
         "reset_invalid" => AccountErrorCode.ResetInvalid,
+        "speech_terms_update_required" => AccountErrorCode.SpeechTermsUpdateRequired,
         "order_pending" => AccountErrorCode.OrderPending,
         "order_missing" => AccountErrorCode.OrderMissing,
         "order_not_pending" => AccountErrorCode.OrderNotPending,

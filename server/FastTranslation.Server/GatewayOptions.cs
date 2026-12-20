@@ -128,9 +128,7 @@ public sealed class SpeechOptions
     /// <summary>独立开关，未配置同传的部署仍只提供标准语音翻译。</summary>
     public LiveTranslationOptions LiveTranslation { get; set; } = new();
 
-    /// <summary>额度折算:一秒音频折成多少字符(与文本翻译同池子,只是换算口径)。
-    /// v109: 20→50。20 字符/秒只覆盖 ASR 成本的 26%~73%，50 覆盖 65%~181%；
-    /// 客户端 FastTranslation.Core/Speech/SpeechQuotaGate.CharsPerSecond 是同值镜像,必须一起改。</summary>
+    /// <summary>标准翻译及原权益的每秒字符数。新购实时同传单独报价，仍扣同一月额度。</summary>
     public int QuotaCharsPerSecond { get; set; } = 50;
 
     /// <summary>最短按多少秒起算:讲半秒也说了一句话,不能按 0 记。
@@ -147,7 +145,7 @@ public sealed class SpeechOptions
     /// 限流器按请求数计数,拦不住并发会话带来的成本放大——这是第二道闸(v81)。</summary>
     public int MaxConcurrentSessionsPerUser { get; set; } = 1;
 
-    /// <summary>旧语音和实时同传共享的全站连接数，包括已升级但尚未收到开始帧的连接。</summary>
+    /// <summary>兼容识别、标准翻译和实时同传共享的全站连接数，包括已升级但尚未收到开始帧的连接。</summary>
     public int MaxConcurrentSessions { get; set; } = 5;
 
     /// <summary>免费语音共享日预算（微元），与其他免费功能独立。会员语音只使用自身套餐额度。</summary>
@@ -157,6 +155,9 @@ public sealed class SpeechOptions
 /// <summary>同传的音频和文本各有费率，不套用普通文本模型的默认价。</summary>
 public sealed class LiveTranslationOptions
 {
+    /// <summary>只影响尚未生成的首购订单；续费和已确认权益不重新报价。</summary>
+    public bool NewPurchaseTermsEnabled { get; set; } = true;
+
     internal const string Model = "qwen3.8-livetranslate-flash-realtime";
     internal const int AudioTokensPerSecond = 7;
     // 译文长度随语速变化。仅在闸门做预留，结算以累计用量为准。

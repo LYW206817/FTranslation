@@ -12,13 +12,19 @@
     <!-- 标题整宽在页顶；语音页在效果图里是整宽单列，所以 Columns=1 -->
     <StackPanel MaxWidth="1440" Margin="{StaticResource PagePadding}" HorizontalAlignment="Center">
       <StackPanel Margin="0,0,0,14">
-        <TextBlock Text="实时同传" Style="{StaticResource PageTitle}"/>
-        <TextBlock Style="{StaticResource PageSub}" Text="自动识别电脑正在播放的语种，实时显示原文和译文，不播放译音。"/>
+        <TextBlock Text="语音翻译" Style="{StaticResource PageTitle}"/>
+        <TextBlock Style="{StaticResource PageSub}" Text="选择标准翻译或实时同传，只显示原文和译文，不播放译音。"/>
       </StackPanel>
       <local:CardBoard Columns="1">
 
         <Border Style="{StaticResource Card}">
           <StackPanel>
+            <WrapPanel Margin="0,0,0,10">
+              <TextBlock Text="翻译模式" Style="{StaticResource FieldLabel}" Width="120" VerticalAlignment="Center"/>
+              <local:FtComboBox x:Name="ModeCombo" Width="200" SelectedValuePath="Tag"
+                                AutomationProperties.Name="语音翻译模式" SelectionChanged="ModeCombo_SelectionChanged"/>
+            </WrapPanel>
+            <TextBlock x:Name="ModeHint" Style="{StaticResource Hint}" Margin="0,0,0,10"/>
             <WrapPanel>
               <Button x:Name="StartButton" Content="开始实时同传" Style="{StaticResource PrimaryButton}"
                       Padding="20,6" Click="Start_Click"/>
@@ -39,7 +45,7 @@
               <TextBlock Text="自动识别" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
               <TextBlock Text="→" Margin="14,0" Foreground="{DynamicResource BrandTextBrush}" VerticalAlignment="Center"/>
               <local:FtComboBox x:Name="LiveTargetCombo" Width="200" SelectedValuePath="Tag"
-                                AutomationProperties.Name="实时同传目标语言" TextSearch.TextPath="Content"
+                                AutomationProperties.Name="语音翻译目标语言" TextSearch.TextPath="Content"
                                 SelectionChanged="LiveTargetCombo_SelectionChanged"/>
             </WrapPanel>
             <Grid Height="40">

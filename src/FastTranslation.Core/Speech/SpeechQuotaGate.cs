@@ -9,11 +9,7 @@ namespace FastTranslation.Core.Speech;
 /// </summary>
 public static class SpeechQuotaGate
 {
-    /// <summary>一秒音频折算的字符数，与服务端 Gateway:Speech:QuotaCharsPerSecond 同口径。
-    /// v109: 20→50。20 字符/秒的 ASR 额度值 0.224 元/小时，ASR 实测/保守成本
-    /// 0.31~0.86 元/小时，只覆盖 26%~73%；50 字符/秒值 0.56 元/小时，覆盖 65%~181%。
-    /// 加上译文段后总覆盖约 70%~156%。仍低于市场语音翻译 0.077~1.7 元/分钟，
-    /// 语音依然是补贴项，但没有 20 那么亏。</summary>
+    /// <summary>没有分模式报价的旧网关沿用原来的折算率。</summary>
     public const int CharsPerSecond = 50;
 
     /// <summary>服务端最短计费秒数的镜像（Gateway:Speech:MinSeconds，v98 起为 5）：
@@ -27,7 +23,22 @@ public static class SpeechQuotaGate
     /// 用户讲两句就被掐掉，体验比直接拒绝更差。v109 从 1 分钟降到 30 秒：50 字符/秒下
     /// 一分钟要 3,000 字符，而免费档日额度只有 2,000，按 1 分钟会把免费用户全部挡在门外；
     /// 30 秒（1,500）仍能挡住「只剩几秒」的情况，免费档也能讲约 40 秒。</summary>
-    public const int MinStartChars = CharsPerSecond * 30;
+    private const int MinStartSeconds = 30;
+
+    /// <summary>旧网关的开场门槛（字符）。</summary>
+    public const int MinStartChars = CharsPerSecond * MinStartSeconds;
+
+    /// <summary>读取本账号当前模式的服务器报价，不根据套餐名称推测新旧权益。</summary>
+    public static int Rate(AccountUsage usage, SpeechMode mode)
+    {
+        ArgumentNullException.ThrowIfNull(usage);
+        var rate = mode == SpeechMode.Standard ? usage.StandardSpeechCharsPerSecond : usage.LiveSpeechCharsPerSecond;
+        return rate is > 0 and <= (int.MaxValue / MinStartSeconds) ? rate.Value : CharsPerSecond;
+    }
+
+    /// <summary>两种模式都要求余额至少够本次报价的 30 秒。</summary>
+    public static string? Refusal(AccountUsage usage, SpeechMode mode) =>
+        Refusal(usage, Rate(usage, mode) * MinStartSeconds);
 
     /// <summary>可以开始返回 <see langword="null"/>；否则返回该显示给用户的中文原因。</summary>
     /// <param name="usage">服务端上报的额度快照。</param>
@@ -47,9 +58,9 @@ public static class SpeechQuotaGate
     /// 把剩余字符折成用户能读的时长。50 字符/秒下免费档一天只有 2,000 字符（40 秒），
     /// 继续只按分钟整除会显示「0 分钟」，所以不足一分钟时改显示秒。
     /// </summary>
-    public static string DescribeDuration(int chars)
+    public static string DescribeDuration(int chars, int charsPerSecond = CharsPerSecond)
     {
-        var seconds = Math.Max(0, chars) / CharsPerSecond;
+        var seconds = Math.Max(0, chars) / charsPerSecond;
         return seconds >= 60 ? $"{seconds / 60} 分钟" : $"{seconds} 秒";
     }
 

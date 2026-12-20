@@ -43,6 +43,13 @@ public sealed class AppSettings
     public string DocumentLastFolder { get; set; } = "";
     // 同传目标与取词翻译独立；旧配置缺少同传目标或值不可用时保持默认译为中文。
     public string SpeechHotkey { get; set; } = "Ctrl+Alt+V";
+    public Speech.SpeechMode SpeechMode { get; set; }
+    public string SpeechStandardTargetLanguage
+    {
+        get;
+        set => field = value is not null && LanguageCatalog.StandardSpeechTargets.ContainsKey(value) ? value : LanguageCatalog.ChineseCode;
+    } = LanguageCatalog.ChineseCode;
+
     public string SpeechLiveTargetLanguage
     {
         get;

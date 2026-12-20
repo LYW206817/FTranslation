@@ -32,7 +32,8 @@ public sealed record OrderRecord(
     long? SubmittedAt,
     long? ConfirmedAt,
     long? CancelledAt,
-    string CancelReason);
+    string CancelReason,
+    bool NewSpeechTerms = false);
 
 /// <summary>后台订单列表的一行；带账号邮箱，运营不需要再查一次用户表。</summary>
 public sealed record AdminOrderRow(
@@ -62,14 +63,14 @@ public sealed class OrderStore(ServerDatabase database)
     /// 活动订单唯一索引是最终防线，撞上就返回 null，由端点按 order_pending 处理。
     /// </summary>
     public OrderRecord? Create(
-        Guid userId, PlanTier plan, string cycle, int days, int amountCents, long now)
+        Guid userId, PlanTier plan, string cycle, int days, int amountCents, long now, bool newSpeechTerms = false)
     {
         var id = Guid.NewGuid();
         using var connection = database.Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO orders (id, user_id, plan, cycle, days, amount_cents, status, created_at)
-            VALUES ($id, $userId, $plan, $cycle, $days, $amountCents, $status, $createdAt)
+            INSERT INTO orders (id, user_id, plan, cycle, days, amount_cents, status, created_at, new_speech_terms)
+            VALUES ($id, $userId, $plan, $cycle, $days, $amountCents, $status, $createdAt, $newSpeechTerms)
             """;
         command.Parameters.AddWithValue("$id", id.ToString("D"));
         command.Parameters.AddWithValue("$userId", userId.ToString("D"));
@@ -79,6 +80,7 @@ public sealed class OrderStore(ServerDatabase database)
         command.Parameters.AddWithValue("$amountCents", amountCents);
         command.Parameters.AddWithValue("$status", OrderStatus.PendingPayment);
         command.Parameters.AddWithValue("$createdAt", now);
+        command.Parameters.AddWithValue("$newSpeechTerms", newSpeechTerms);
         try
         {
             command.ExecuteNonQuery();
@@ -90,7 +92,7 @@ public sealed class OrderStore(ServerDatabase database)
 
         return new OrderRecord(
             id, userId, plan, cycle, days, amountCents, OrderStatus.PendingPayment,
-            string.Empty, string.Empty, now, null, null, null, string.Empty);
+            string.Empty, string.Empty, now, null, null, null, string.Empty, newSpeechTerms);
     }
 
     public OrderRecord? Find(Guid id)
@@ -105,7 +107,7 @@ public sealed class OrderStore(ServerDatabase database)
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT id, user_id, plan, cycle, days, amount_cents, status, payment_method,
-                   payment_ref, created_at, submitted_at, confirmed_at, cancelled_at, cancel_reason
+                   payment_ref, created_at, submitted_at, confirmed_at, cancelled_at, cancel_reason, new_speech_terms
             FROM orders
             WHERE user_id = $userId AND status IN ($pendingPayment, $pendingReview)
             ORDER BY created_at DESC LIMIT 1
@@ -236,7 +238,8 @@ public sealed class OrderStore(ServerDatabase database)
 
         // 只有首次确认才能延展套餐；开通失败时，订单状态和触发器累计的实收要一起回滚。
         if (!TryMarkFulfilled(connection, transaction, id, now, receipt)
-            || !AccountStore.ExtendPlan(connection, transaction, order.UserId, order.Plan, order.Days, now))
+            || !AccountStore.ExtendPlan(connection, transaction, order.UserId, order.Plan, order.Days, now,
+                paidNewSpeechTerms: order.NewSpeechTerms && receipt == "paid"))
         {
             transaction.Rollback();
             return ConfirmResult.NotPending;
@@ -315,7 +318,7 @@ public sealed class OrderStore(ServerDatabase database)
         command.Transaction = transaction;
         command.CommandText = """
             SELECT id, user_id, plan, cycle, days, amount_cents, status, payment_method,
-                   payment_ref, created_at, submitted_at, confirmed_at, cancelled_at, cancel_reason
+                   payment_ref, created_at, submitted_at, confirmed_at, cancelled_at, cancel_reason, new_speech_terms
             FROM orders WHERE id = $id
             """;
         command.Parameters.AddWithValue("$id", id.ToString("D"));
@@ -337,5 +340,6 @@ public sealed class OrderStore(ServerDatabase database)
         reader.IsDBNull(10) ? null : reader.GetInt64(10),
         reader.IsDBNull(11) ? null : reader.GetInt64(11),
         reader.IsDBNull(12) ? null : reader.GetInt64(12),
-        reader.GetString(13));
+        reader.GetString(13),
+        reader.GetBoolean(14));
 }

@@ -11,6 +11,7 @@ internal sealed class AccountHttpStub(HttpStatusCode status, string body, Except
     public string LastBody { get; private set; } = string.Empty;
     public AuthenticationHeaderValue? LastAuthorization { get; private set; }
     public string? LastDeviceHeader { get; private set; }
+    public string? LastSpeechTerms { get; private set; }
 
     protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, CancellationToken cancellationToken)
@@ -21,6 +22,7 @@ internal sealed class AccountHttpStub(HttpStatusCode status, string body, Except
         LastDeviceHeader = request.Headers.TryGetValues("X-FT-Device", out var deviceValues)
             ? deviceValues.FirstOrDefault()
             : null;
+        LastSpeechTerms = request.Headers.TryGetValues("X-FT-Speech-Terms", out var terms) ? terms.Single() : null;
         LastBody = request.Content is null
             ? string.Empty
             : await request.Content.ReadAsStringAsync(cancellationToken);

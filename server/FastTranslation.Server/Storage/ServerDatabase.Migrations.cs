@@ -36,6 +36,23 @@ public sealed partial class ServerDatabase
                 created_at - (created_at % 86400))
             WHERE quota_anchor_at = 0
             """);
+        InitializeSpeechTerms(connection);
+    }
+
+    private static void InitializeSpeechTerms(SqliteConnection connection)
+    {
+        // 旧订单缺少新条款，按原费率履约。-1 仅代表尚未分类，异常退出后下次启动可继续，
+        // 不反复扫描新注册的免费账号，也不按当前档位重定价已付费的周期。
+        EnsureColumn(connection, "orders", "new_speech_terms", "INTEGER NOT NULL DEFAULT 0");
+        EnsureColumn(connection, "users", "speech_terms", "INTEGER NOT NULL DEFAULT -1");
+        ExecuteMigration(connection, """
+            UPDATE users SET speech_terms = CASE WHEN
+                plan != 0 OR quota_anchor_at != created_at - (created_at % 86400)
+                OR id IN (SELECT redeemed_by FROM redeem_codes WHERE redeemed_by IS NOT NULL)
+                OR id IN (SELECT user_id FROM orders WHERE status = 'fulfilled')
+                OR id IN (SELECT user_id FROM usage_events WHERE source IN ('gateway_paid', 'speech_paid'))
+            THEN 1 ELSE 0 END WHERE speech_terms = -1
+            """);
     }
 
     private static void InitializeAccess(SqliteConnection connection)

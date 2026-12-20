@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using FastTranslation.Core;
+using FastTranslation.Core.Speech;
 using FastTranslation.Platform.Windows;
 
 namespace FastTranslation.App.Pages;
@@ -15,30 +16,41 @@ public sealed partial class SpeechPage : UserControl
     private readonly SettingsService _settingsService;
     private bool _loading;
 
-    /// <summary>「开始实时同传」被点；会话的组装、额度预检与采集都在 App 层做。</summary>
+    /// <summary>「开始」被点；会话的组装、额度预检与采集都在 App 层做。</summary>
     public event Action? SpeechStartRequested;
 
-    public SpeechPage(Func<AppSettings> settings, SettingsService settingsService)
+    public SpeechPage(Func<AppSettings> settings, SettingsService settingsService, AccountCoordinator account)
     {
         InitializeComponent();
         _settings = settings;
         _settingsService = settingsService;
         _loading = true;
-        foreach (var (code, name) in LanguageCatalog.LiveTranslationTargets)
-            LiveTargetCombo.Items.Add(new ComboBoxItem { Content = name, Tag = code });
-        LiveTargetCombo.SelectedValue = _settings().SpeechLiveTargetLanguage;
+        ModeCombo.Items.Add(new ComboBoxItem { Content = "实时同传", Tag = SpeechMode.Live });
+        ModeCombo.Items.Add(new ComboBoxItem { Content = "标准翻译", Tag = SpeechMode.Standard });
+        ModeCombo.SelectedValue = _settings().SpeechMode == SpeechMode.Standard ? SpeechMode.Standard : SpeechMode.Live;
+        ApplyMode();
         MaxSentencesCombo.ItemsSource = new[] { 100, 200, 500 };
         MaxSentencesCombo.SelectedItem = _settings().SpeechMaxSentences is 100 or 200 or 500
             ? _settings().SpeechMaxSentences
             : 200;
         HotkeyBox.Text = _settings().SpeechHotkey;
         _loading = false;
+
+        // 侧栏切换直接经过 MainWindow，不一定走托盘的 ShowPage。页面可见才订阅同一份账号用量。
+        var refresh = account.UsageRefresh;
+        void ShowQuota()
+        {
+            refresh.EnsureLoaded();
+            RenderQuota(refresh);
+        }
+        AccountPageEvents.Bind(this, account, ShowQuota, () => RenderQuota(refresh), ShowQuota);
     }
 
     internal void SetTargetLocked(bool locked)
     {
         // 暂停后会重新连接，但仍属于同一轮；不可悄悄把后半段改成另一种语言。
         LiveTargetCombo.IsEnabled = !locked;
+        ModeCombo.IsEnabled = !locked;
     }
 
     /// <summary>
@@ -55,15 +67,54 @@ public sealed partial class SpeechPage : UserControl
         });
     }
 
-    // 额度提示由 App 异步取数后推进来,页面自己不碰账号
-    public void SetQuota(string text) => QuotaText.Text = text;
+    private void RenderQuota(AccountUsageRefresh refresh)
+    {
+        if (refresh.Result?.Value is not { } usage)
+        {
+            QuotaText.Text = refresh.IsLoading ? "正在读取额度…" : refresh.Result?.Error is not null
+                ? "暂时读不到额度，开始前会重新检查。" : "";
+            return;
+        }
+        var standard = SpeechQuotaGate.Rate(usage, SpeechMode.Standard);
+        var live = SpeechQuotaGate.Rate(usage, SpeechMode.Live);
+        var monthly = usage.RemainingMonthlyChars;
+        var text = $"本月共享余额 {monthly:N0} 字符";
+        if (usage.RemainingDailyChars is { } daily) text += $"，今日剩余 {daily:N0} 字符";
+        var available = Math.Min(monthly, usage.RemainingDailyChars ?? monthly);
+        string Estimate(int rate) => $"{rate} 字符/秒（约 {SpeechQuotaGate.DescribeDuration(available, rate)}）";
+        QuotaText.Text = $"{text}\n标准 {Estimate(standard)} · 实时 {Estimate(live)}";
+    }
+
+    private void ModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || ModeCombo.SelectedValue is not SpeechMode mode) return;
+        _settings().SpeechMode = mode;
+        _loading = true;
+        ApplyMode();
+        _loading = false;
+        _settingsService.Save(_settings());
+    }
+
+    private void ApplyMode()
+    {
+        var standard = _settings().SpeechMode == SpeechMode.Standard;
+        StartButton.Content = standard ? "开始标准翻译" : "开始实时同传";
+        ModeHint.Text = standard
+            ? "先识别原文，句子说完后翻译；与实时同传共用月额度。"
+            : "原文和译文流式显示；与标准翻译共用月额度。";
+        LiveTargetCombo.Items.Clear();
+        foreach (var (code, name) in standard ? LanguageCatalog.StandardSpeechTargets : LanguageCatalog.LiveTranslationTargets)
+            LiveTargetCombo.Items.Add(new ComboBoxItem { Content = name, Tag = code });
+        LiveTargetCombo.SelectedValue = standard ? _settings().SpeechStandardTargetLanguage : _settings().SpeechLiveTargetLanguage;
+    }
 
     private void Start_Click(object sender, RoutedEventArgs e) => SpeechStartRequested?.Invoke();
 
     private void LiveTargetCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_loading || LiveTargetCombo.SelectedValue is not string code) return;
-        _settings().SpeechLiveTargetLanguage = code;
+        if (_settings().SpeechMode == SpeechMode.Standard) _settings().SpeechStandardTargetLanguage = code;
+        else _settings().SpeechLiveTargetLanguage = code;
         _settingsService.Save(_settings());
     }
 
