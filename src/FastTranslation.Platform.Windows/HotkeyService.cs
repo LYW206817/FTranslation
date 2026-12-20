@@ -7,12 +7,16 @@ namespace FastTranslation.Platform.Windows;
 public sealed class HotkeyService : IDisposable
 {
     private const int WM_HOTKEY = 0x0312;
+    private const uint ModNoRepeat = 0x4000;
     private const int HotkeyId = 0x5446; // "TF"——由两个 ASCII 字符组成的标识
 
     private readonly HwndSource _source;
     private uint _modifiers;
     private uint _vk;
     private int _registeredId = -1;
+
+    /// <summary>按住热键时是否只触发一次；仅在需要切换状态的入口启用。</summary>
+    public bool IsAutoRepeatSuppressed { get; init; }
 
     public event Action? Pressed;
 
@@ -50,11 +54,11 @@ public sealed class HotkeyService : IDisposable
         var wasRegistered = _registeredId >= 0;
         Unregister();
         if (!TryParse(hotkey, out _modifiers, out _vk) ||
-            !NativeMethods.RegisterHotKey(_source.Handle, HotkeyId, _modifiers, _vk))
+            !TryRegister(_modifiers, _vk))
         {
             // 重新注册失败时不能让应用一个热键都不剩
             // (bugbot P1：设置失败时提示「保留旧值」，但旧值其实从未重新注册)
-            if (wasRegistered && NativeMethods.RegisterHotKey(_source.Handle, HotkeyId, previousModifiers, previousVk))
+            if (wasRegistered && TryRegister(previousModifiers, previousVk))
             {
                 _vk = previousVk;
                 _modifiers = previousModifiers;
@@ -65,6 +69,10 @@ public sealed class HotkeyService : IDisposable
         _registeredId = HotkeyId;
         return true;
     }
+
+    // v244：语音热键连发会让刚结束的会话再次启动。注册与回退都交给系统按松键区分，不屏蔽快速的第二次按键。
+    private bool TryRegister(uint modifiers, uint vk) =>
+        NativeMethods.RegisterHotKey(_source.Handle, HotkeyId, IsAutoRepeatSuppressed ? modifiers | ModNoRepeat : modifiers, vk);
 
     public void Unregister()
     {

@@ -348,8 +348,8 @@ public partial class App : Application, IResultPresenter
         }
 
         // 第三个热键实例：HotkeyService 每个实例自建 message-only 窗口，(hwnd,id) 互不冲突
-        _speechHotkey = new HotkeyService();
-        _speechHotkey.Pressed += RunSpeechTranslation;
+        _speechHotkey = new HotkeyService { IsAutoRepeatSuppressed = true };
+        _speechHotkey.Pressed += OnSpeechHotkeyPressed;
         if (!_speechHotkey.Register(_settings.SpeechHotkey))
         {
             _tray.ShowBalloon("Fast Translation", $"语音翻译热键 {_settings.SpeechHotkey} 被占用，请到设置里换一个");
@@ -2045,6 +2045,15 @@ public partial class App : Application, IResultPresenter
 
     // v210: 设备连续失效会并发触发两次重建，两个采集线程共用非线程安全的重采样器。
     private int _speechCaptureRestarting;
+
+    private void OnSpeechHotkeyPressed()
+    {
+        // v244：只有热键是开始/结束开关；工具条和托盘仍可以在不打断采集时唤起字幕窗。
+        if (_speechCoordinator is { State: SpeechCoordinatorState.Streaming })
+            EndSpeechSession(null);
+        else
+            RunSpeechTranslation();
+    }
 
     private void RunSpeechTranslation()
     {
