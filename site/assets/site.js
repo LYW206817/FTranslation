@@ -4,6 +4,7 @@
   // 演示只切换本地示意，不请求翻译接口，避免访客把营销演示当成真实翻译结果。
   const tabs = [...document.querySelectorAll('[data-demo]')];
   const instructions = {
+    live: '「字幕」看当前句 · 「全文」回看本轮译文',
     sentence: '选中文字 → 点「翻译」→ 查看译文',
     word: '单个英文单词 → 本地词典 → 保存与复习',
     image: '框选屏幕 → 识别文字 → 对照译图'
@@ -30,6 +31,39 @@
       event.preventDefault();
       selectDemo(tabs[next]);
       tabs[next].focus();
+    });
+  });
+
+  document.querySelectorAll('.contexts a[href="#how"], .reading-example a').forEach((link) => {
+    link.addEventListener('click', () => selectDemo(document.getElementById('tab-sentence')));
+  });
+
+  // 两个示例只展开各自的前文，不请求麦克风或在线同传。
+  document.querySelectorAll('.history-toggle').forEach((button) => {
+    const earlier = document.getElementById(button.getAttribute('aria-controls'));
+    // 网课示例在无脚本时直接展示全文，能交互时才从当前句开始。
+    earlier.hidden = button.getAttribute('aria-expanded') === 'false';
+    button.addEventListener('click', () => {
+      earlier.hidden = !earlier.hidden;
+      button.setAttribute('aria-expanded', String(!earlier.hidden));
+      button.textContent = earlier.hidden ? '全文' : '字幕';
+    });
+  });
+
+  // 转发规范地址，避免把预览域名、分享参数或当前锚点带到电脑上。
+  const siteUrl = document.querySelector('link[rel="canonical"]').href;
+  document.querySelectorAll('.copy-site').forEach((button) => {
+    const status = button.closest('.hero, .mobile-transfer').querySelector('.handoff');
+    button.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(siteUrl);
+        status.textContent = '已复制官网链接，请发到 Windows 电脑上打开。';
+      } catch {
+        // 内置浏览器可能禁用剪贴板，保留可长按选择的完整地址。
+        const address = document.createElement('span');
+        address.textContent = siteUrl;
+        status.replaceChildren('请长按复制到 Windows 电脑：', address);
+      }
     });
   });
 
@@ -169,7 +203,7 @@
     const motion = matchMedia('(prefers-reduced-motion: reduce)');
     // v168：主题开关和问答按钮保持位置，避免入场位移让刚滚到这里的第一次点击落空。
     const scenes = {
-      rise: '.contexts a, .section-heading > *, .speech-feature, .interface-toolbar > span, .interface-notes, ' +
+      rise: '.contexts a, .section-heading > *, .speech-feature, .reading-feature, .interface-toolbar > span, .interface-notes, ' +
             '.center-heading, .plan, .plans-note, .download-option',
       left: '.capture-feature, .learning-copy, .faq-section > div:first-child, .download-intro',
       right: '.document-feature, .learning-visual',

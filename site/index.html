@@ -3,19 +3,29 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Fast Translation — 读到哪里，译到哪里</title>
-  <meta name="description" content="为 Windows 打造的桌面翻译工具。选中文字，点一下翻译，在原处继续阅读。支持截图翻译、文档翻译、实时双语字幕、本地词典与单词复习。">
+  <title>Fast Translation — 边听边翻，翻完还能回看</title>
+  <meta name="description" content="Windows 桌面翻译工具。网课、会议和视频都有实时双语字幕，点「全文」回看本轮原文和译文。也支持划词、截图、文档翻译与单词复习。">
   <link rel="icon" href="assets/img/icon.png">
   <link rel="canonical" href="https://ftranslation.cn/">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Fast Translation — 读到哪里，译到哪里">
-  <meta property="og:description" content="划词、截图、文档、语音，把翻译放回正在做的事里。为 Windows 打造，免费下载。">
-  <meta property="og:image" content="https://ftranslation.cn/assets/img/og.png?v=9cf55e5bc556">
+  <meta property="og:url" content="https://ftranslation.cn/">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:title" content="Fast Translation — 边听边翻，翻完还能回看">
+  <meta property="og:description" content="Windows 桌面翻译工具。网课、会议和视频都有实时双语字幕，点「全文」回看本轮原文和译文。也支持划词、截图、文档翻译与单词复习。">
+  <meta property="og:image" content="https://ftranslation.cn/assets/img/og.png?v=c597631ee6cf">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Fast Translation 实时同传示意：湖畔日出画面上，浮窗同时显示英文原文与中文译文。">
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Fast Translation — 边听边翻，翻完还能回看">
+  <meta name="twitter:description" content="Windows 桌面翻译工具。网课、会议和视频都有实时双语字幕，点「全文」回看本轮原文和译文。也支持划词、截图、文档翻译与单词复习。">
+  <meta name="twitter:image" content="https://ftranslation.cn/assets/img/og.png?v=c597631ee6cf">
+  <meta name="twitter:image:alt" content="Fast Translation 实时同传示意：湖畔日出画面上，浮窗同时显示英文原文与中文译文。">
   <meta name="theme-color" content="#F8F7FF">
   <!-- v168：assets 缓存一年，脚本与样式都带内容摘要，避免新版页面配到旧入场逻辑。 -->
-  <link rel="stylesheet" href="assets/site.css?v=4a3ad6a18ecd">
-  <script src="assets/site.js?v=abe5de3ea2c8" defer></script>
+  <link rel="stylesheet" href="assets/site.css?v=b162fc511fb0">
+  <script src="assets/site.js?v=4b7f5a88598c" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -38,7 +48,7 @@
   <header class="nav"><div class="wrap nav-inner">
     <a class="brand" href="#top" aria-label="Fast Translation 首页"><img src="assets/img/icon.png" alt="" width="32" height="32"><span>Fast Translation</span></a>
     <nav aria-label="页面导航"><a href="#how">使用体验</a><a href="#features">功能</a><a href="#words">单词与复习</a><a href="#look">软件界面</a><a href="#plans">套餐</a><a href="#faq">FAQ</a><a href="assets/img/contact-wechat.jpg?v=439a8b4c6362" data-contact>联系我们</a></nav>
-    <a class="nav-download" href="#download">免费下载<svg class="icon"><use href="#i-down"/></svg></a>
+    <a class="nav-download" href="#download">Windows 版<svg class="icon"><use href="#i-down"/></svg></a>
   </div></header>
 
   <nav class="section-nav enhanced-only" aria-label="分节导航">
@@ -57,21 +67,40 @@
     <div class="hero-shell wrap" id="top">
     <section class="hero" aria-labelledby="hero-title">
       <a class="release-pill" href="#download"><span class="release-dot"></span>为 Windows 打造<span class="release-version">v1.5.10<svg class="icon"><use href="#i-arrow"/></svg></span></a>
-      <h1 id="hero-title">读到哪里，<br><span>译到哪里。</span></h1>
-      <p class="hero-lede">选中文字，译文就在眼前。<span>轻量常驻，单词本地快查。</span></p>
-      <div class="hero-actions"><a class="button primary" href="#download"><svg class="icon"><use href="#i-windows"/></svg>免费下载 Windows 版</a><a class="button secondary" href="#how">看看如何使用<svg class="icon"><use href="#i-arrow"/></svg></a></div>
+      <h1 id="hero-title">边听边翻，<br><span>翻完还能回看。</span></h1>
+      <p class="hero-lede">网课、会议、视频，实时显示双语字幕。<span>浮窗记下本轮译文，点「全文」就能回看。</span></p>
+      <div class="hero-actions">
+        <a class="button primary" href="#download"><svg class="icon"><use href="#i-windows"/></svg>免费下载 Windows 版</a>
+        <button class="button primary copy-site" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>复制官网链接</button>
+        <a class="button secondary" href="#speech">看实时同传<svg class="icon"><use href="#i-arrow"/></svg></a>
+      </div>
       <p class="hero-meta">1.5.10 · 约 49 MB · Windows 10 / 11 · 无需另装运行时</p>
+      <p class="handoff" role="status">仅支持 Windows 电脑。复制链接，发到电脑上打开。</p>
     </section>
 
     <section class="showcase" id="how" aria-label="产品交互演示">
       <div class="demo-header"><span><svg class="icon" aria-hidden="true"><use href="#i-bolt"/></svg>翻译就在当前窗口</span><span>交互演示</span></div>
       <div class="demo-tabs enhanced-only" role="tablist" aria-label="选择演示场景">
-        <button id="tab-sentence" role="tab" aria-selected="true" aria-controls="demo-sentence" data-demo="sentence"><svg class="icon"><use href="#i-bolt"/></svg>划词翻译</button>
+        <button id="tab-live" role="tab" aria-selected="true" aria-controls="demo-live" data-demo="live"><svg class="icon"><use href="#i-wave"/></svg>实时同传</button>
+        <button id="tab-sentence" role="tab" aria-selected="false" tabindex="-1" aria-controls="demo-sentence" data-demo="sentence"><svg class="icon"><use href="#i-bolt"/></svg>划词翻译</button>
         <button id="tab-word" role="tab" aria-selected="false" aria-controls="demo-word" tabindex="-1" data-demo="word"><svg class="icon"><use href="#i-book"/></svg>离线查词</button>
         <button id="tab-image" role="tab" aria-selected="false" aria-controls="demo-image" tabindex="-1" data-demo="image"><svg class="icon"><use href="#i-scan"/></svg>截图翻译</button>
       </div>
       <div class="demo-stage"><div class="stage-orbit" aria-hidden="true"></div>
-        <div class="demo-panel" id="demo-sentence" role="tabpanel" aria-labelledby="tab-sentence">
+        <div class="demo-panel" id="demo-live" role="tabpanel" aria-labelledby="tab-live">
+          <div class="live-window">
+            <div class="live-bar">
+              <svg class="icon" aria-hidden="true"><use href="#i-wave"/></svg>实时同传示意 · 英语 → 中文
+              <button type="button" class="history-toggle enhanced-only" aria-controls="lake-history" aria-expanded="false">全文</button>
+            </div>
+            <div id="lake-history" hidden>
+              <p class="cue"><span lang="en">The lake is still.</span>湖面一片平静。</p>
+              <p class="cue"><span lang="en">The birds are waking up.</span>鸟儿陆续醒来。</p>
+            </div>
+            <p class="cue"><span lang="en">Light spills over the mountains.</span>阳光漫过山脊。</p>
+          </div>
+        </div>
+        <div class="demo-panel" id="demo-sentence" role="tabpanel" aria-labelledby="tab-sentence" hidden>
           <div class="reader-window"><div class="window-bar"><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>留一点时间，读点好内容</span><svg class="icon"><use href="#i-book"/></svg></div>
             <div class="reader-body"><p class="reader-category">阅读随记</p><h2>A little room for curiosity.</h2><p>There is always something new to discover.<br>Sometimes, all it takes is a different perspective.</p>
               <p class="reader-selection"><mark>Keep your curiosity close.</mark><svg class="demo-cursor" viewBox="0 0 24 28" aria-hidden="true"><path d="m2 2 18 13-8 1-3 8Z"/></svg></p>
@@ -93,7 +122,7 @@
           <div class="scene-note"><span class="note-line"></span>框选屏幕区域，得到译图和可编辑的文字。</div>
         </div>
       </div>
-      <div class="demo-caption"><p><span class="caption-dot"></span><span id="demo-instruction" aria-live="polite">选中文字 → 点「翻译」→ 查看译文</span><button class="demo-reset enhanced-only" type="button">重新选词</button></p><span>交互示意 · 不发送在线翻译请求</span></div>
+      <div class="demo-caption"><p><span class="caption-dot"></span><span id="demo-instruction" aria-live="polite">「字幕」看当前句 · 「全文」回看本轮译文</span><button class="demo-reset enhanced-only" type="button" hidden>重新选词</button></p><span>交互示意 · 不发送在线翻译请求</span></div>
     </section>
 
     </div>
@@ -102,7 +131,7 @@
       <a href="#how"><span class="context-icon"><svg class="icon" aria-hidden="true"><use href="#i-bolt"/></svg></span><span><strong>划词翻译</strong><small>选中即用</small></span><svg class="icon context-arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
       <a href="#capture"><span class="context-icon"><svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg></span><span><strong>截图翻译</strong><small>所见可译</small></span><svg class="icon context-arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
       <a href="#doc"><span class="context-icon"><svg class="icon" aria-hidden="true"><use href="#i-file"/></svg></span><span><strong>文档翻译</strong><small>结构保留</small></span><svg class="icon context-arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
-      <a href="#speech"><span class="context-icon"><svg class="icon" aria-hidden="true"><use href="#i-wave"/></svg></span><span><strong>实时字幕</strong><small>边听边看</small></span><svg class="icon context-arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+      <a href="#speech"><span class="context-icon"><svg class="icon" aria-hidden="true"><use href="#i-wave"/></svg></span><span><strong>实时同传</strong><small>字幕与回看</small></span><svg class="icon context-arrow" aria-hidden="true"><use href="#i-arrow"/></svg></a>
     </nav>
 
     <!-- v170：数字按已测场景展示。内存区分渲染模式，查词计时到返回词条为止，避免被读作弹窗速度。 -->
@@ -132,16 +161,61 @@
     </ul>
 
     <section class="section wrap" id="features" aria-labelledby="features-title">
-      <div class="section-heading"><div><span class="section-label chapter-label">01 / 翻译场景</span><h2 id="features-title">不管文字在哪里，<br>都有办法读懂。</h2></div><p>能选中的，随手翻译。选不中的，截个图。<br>一份文档、一堂网课，也有顺手的打开方式。</p></div>
+      <div class="section-heading">
+        <div><span class="section-label chapter-label">01 / 翻译场景</span><h2 id="features-title">一堂英文网课，<br>从听讲到复习。</h2></div>
+        <p>老师问：“天空为什么是蓝色的？”<br>跟着字幕听讲，漏听了就回看，课后再读讲义。</p>
+      </div>
       <div class="feature-grid">
-        <article class="feature-card capture-feature" id="capture"><div class="feature-copy"><div class="feature-label"><svg class="icon"><use href="#i-scan"/></svg>截图翻译<kbd>Ctrl + Alt + S</kbd></div><h3>选不中的文字，<br>框起来就好。</h3><p>图片、扫描件、视频里的文字，框选后一起看译图、原文和译文。识别到的文字还可以编辑。</p></div><div class="capture-art" aria-label="截图翻译效果示意"><div class="capture-original"><span>图片原文</span><p>A fresh perspective<br>changes everything.</p><div class="crop-corner top-left"></div><div class="crop-corner bottom-right"></div></div><div class="capture-translated"><svg class="icon"><use href="#i-scan"/></svg><p>换个视角，<br>一切焕然一新。</p><span>译图示意</span></div></div><p class="feature-footnote">适合清晰、疏朗的排版；密集小字与多栏图片可能错位。</p></article>
-        <article class="feature-card document-feature" id="doc"><div class="feature-copy"><div class="feature-label"><svg class="icon"><use href="#i-file"/></svg>文档翻译</div><h3>整份读懂，<br>原文件好好留着。</h3><p>拖入文件，译成新的那一份。保留段落、表格等结构，中途断开也能接着译。</p></div><div class="document-art" aria-label="文档翻译流程示意"><div class="document-sheet"><svg class="icon"><use href="#i-file"/></svg><span>一份阅读笔记.docx</span><i></i><i></i><i></i></div><span class="file-transfer"><svg class="icon"><use href="#i-arrow"/></svg></span><div class="document-sheet translated-sheet"><svg class="icon"><use href="#i-file"/></svg><span>一份阅读笔记.en.docx</span><i></i><i></i><i></i><span class="file-done"><svg class="icon"><use href="#i-check"/></svg>新文件已生成</span></div></div><p class="feature-footnote">支持 .docx / .txt / .md；局部加粗与超链接等格式可能合并。</p></article>
-        <article class="speech-feature" id="speech"><div class="feature-copy"><div class="feature-label"><svg class="icon"><use href="#i-wave"/></svg>实时语音字幕<kbd>Ctrl + Alt + V</kbd></div><h3>听见的，也能看懂。</h3><p>电脑播放的会议、网课和视频，变成屏幕上的双语字幕。采集系统声音，不占用麦克风。</p><span class="speech-note">需联网识别与翻译，音频经服务端转发。</span></div><div class="subtitle-art"><div class="subtitle-top"><span class="record-indicator"></span>双语字幕示意<div class="waveform" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><p>Every new idea begins with a little curiosity.</p><p>每一个新想法，都始于一点好奇心。</p><div class="subtitle-progress" aria-hidden="true"><span></span></div></div></article>
+        <article class="speech-feature" id="speech" aria-labelledby="speech-title">
+          <div class="feature-copy">
+            <div class="feature-label"><svg class="icon"><use href="#i-wave"/></svg>实时同传<kbd>Ctrl + Alt + V</kbd></div>
+            <h3 id="speech-title">边听英文，边看中文。</h3>
+            <ol class="speech-steps">
+              <li><strong>在电脑上播放网课</strong>
+                <p>打开「语音」，选择中文，点「开始实时同传」。只采集电脑声音，不占用麦克风。</p>
+              </li>
+              <li><strong>看浮窗里的双语字幕</strong>
+                <p>老师讲到蓝光散射时，浮窗里英文在上、中文在下，随讲解更新。</p>
+              </li>
+              <li><strong>点「全文」，回看刚才那句</strong>
+                <p>鼠标移到浮窗上，点「全文」对照本轮原文和译文。点「字幕」回到当前句。</p>
+              </li>
+            </ol>
+            <span class="speech-note">需登录联网，音频经服务端转发，不播放译音。</span>
+          </div>
+          <div class="subtitle-art">
+            <div class="lesson-sky"><span>自然课 · 光与颜色</span><strong lang="en">Why is the sky blue?</strong></div>
+            <div class="subtitle-top"><span class="record-indicator"></span>网课同传示意<div class="waveform" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              <button type="button" class="history-toggle enhanced-only" aria-controls="lesson-history" aria-expanded="false">全文</button>
+            </div>
+            <div id="lesson-history">
+              <p class="cue"><span lang="en">Why is the sky blue?</span>天空为什么是蓝色的？</p>
+              <p class="cue"><span lang="en">Sunlight contains many colors.</span>阳光中有许多种颜色。</p>
+            </div>
+            <p class="cue"><span lang="en">Air scatters blue light more easily.</span>空气更容易散射蓝光。</p>
+            <div class="subtitle-progress" aria-hidden="true"><span></span></div>
+            <p class="history-scope">暂停或结束后，仍能在原浮窗回看本轮保留的字幕。清空、关窗或成功开始新一轮后，旧字幕不再显示。</p>
+          </div>
+        </article>
+        <article class="reading-feature" aria-labelledby="reading-title">
+          <div class="feature-copy">
+            <div class="feature-label"><svg class="icon"><use href="#i-bolt"/></svg>划词翻译<kbd>Ctrl + Alt + T</kbd></div>
+            <h3 id="reading-title">选中一句，原地看译文。</h3>
+            <p>在网页或文档里选中一句话，点工具条上的「翻译」，就在原文旁读译文。想记下来，可以直接复制译文。</p>
+          </div>
+          <div class="reading-example">
+            <p lang="en"><mark>Blue light scatters in all directions.</mark></p>
+            <p>蓝光向四面八方散射。</p>
+            <a href="#how">试试划词翻译<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+          </div>
+        </article>
+        <article class="feature-card capture-feature" id="capture"><div class="feature-copy"><div class="feature-label"><svg class="icon"><use href="#i-scan"/></svg>截图翻译<kbd>Ctrl + Alt + S</kbd></div><h3>课件上的字，<br>选不中就框起来。</h3><p>框选课件里的图表或视频画面，对照译图读标注。识别出的原文可以编辑，文字译文还能复制到笔记里。</p></div><div class="capture-art" aria-label="截图翻译效果示意"><div class="capture-original"><span>图片原文</span><p>Blue light<br>scattering</p><div class="crop-corner top-left"></div><div class="crop-corner bottom-right"></div></div><div class="capture-translated"><svg class="icon"><use href="#i-scan"/></svg><p>蓝光<br>散射</p><span>译图示意</span></div></div><p class="feature-footnote">适合清晰、疏朗的排版；密集小字与多栏图片可能错位。</p></article>
+        <article class="feature-card document-feature" id="doc"><div class="feature-copy"><div class="feature-label"><svg class="icon"><use href="#i-file"/></svg>文档翻译</div><h3>一整份讲义，<br>译成一个新文件。</h3><p>把讲义拖到「文档」页，译文另存，原文件不变。Word 的段落和表格会保留。中途断网，对同一文件再点开始就能续译。</p></div><div class="document-art" aria-label="文档翻译流程示意"><div class="document-sheet"><svg class="icon"><use href="#i-file"/></svg><span>光学讲义.docx</span><i></i><i></i><i></i></div><span class="file-transfer"><svg class="icon"><use href="#i-arrow"/></svg></span><div class="document-sheet translated-sheet"><svg class="icon"><use href="#i-file"/></svg><span>光学讲义.en.docx</span><i></i><i></i><i></i><span class="file-done"><svg class="icon"><use href="#i-check"/></svg>新文件已生成</span></div></div><p class="feature-footnote">支持 .docx / .txt / .md；局部加粗与超链接等格式可能合并。</p></article>
       </div>
     </section>
 
     <section class="learning-section" id="words" aria-labelledby="words-title"><div class="wrap learning-grid">
-      <div class="learning-copy"><span class="section-label chapter-label">02 / 单词与复习</span><h2 id="words-title">查过的单词，<br>不止一面之缘。</h2><p>单个英文单词译成中文时，本地词典直接给出音标、词性和多种释义。没有网络，也能查。</p><ul class="learning-points"><li><svg class="icon"><use href="#i-check"/></svg>保存时，连同词典快照一起收好</li><li><svg class="icon"><use href="#i-check"/></svg>单词、短语、语句自动归类</li><li><svg class="icon"><use href="#i-check"/></svg>按记忆情况安排下次复习，跨设备同步</li></ul><p class="entitlement-note">本地查词免费；保存、同步与复习需 Lite 或以上套餐。</p></div>
+      <div class="learning-copy"><span class="section-label chapter-label">02 / 单词与复习</span><h2 id="words-title">课上遇到的生词，<br>课后再练一遍。</h2><p>读讲义时，选中一个英文单词译成中文。本地词典离线也能查音标、词性和多种释义。</p><p>把想记住的词存进单词本。复习时先回想意思，按空格看译文，再按记忆情况评分，安排下次复习。</p><ul class="learning-points"><li><svg class="icon"><use href="#i-check"/></svg>从词典卡保存，音标和释义一起保留</li><li><svg class="icon"><use href="#i-check"/></svg>单词、短语、语句自动归类</li><li><svg class="icon"><use href="#i-check"/></svg>换电脑登录同一账号，接着复习</li></ul><p class="entitlement-note">本地查词免费；保存、同步与复习需 Lite 或以上套餐。</p></div>
       <div class="learning-visual"><span class="learning-visual-label">软件实际词典卡</span><img src="assets/img/word-card.png" alt="实际词典卡：charge 的音标、按词性分组的义项、词形变化与考试标签" width="735" height="341" loading="lazy"><div class="review-sample"><div><span>今天，再见一面</span><span>复习评分示意</span></div><p>这次记得怎么样？</p><div class="review-ratings"><span>忘记<small>10 分钟后</small></span><span>模糊<small>1 天后</small></span><span>熟悉<small>3 天后</small></span><span>记住<small>7 天后起</small></span></div></div></div>
     </div></section>
 
@@ -174,6 +248,7 @@
     </div></section>
 
     <section class="section wrap faq-section" id="faq" aria-labelledby="faq-title"><div><span class="section-label">开始之前</span><h2 id="faq-title">你可能还想知道。</h2></div><div class="faq-list">
+      <details><summary>结束同传后，怎么回看译文？<span aria-hidden="true">+</span></summary><p>先别关浮窗。点「全文」可以查看本轮保留的原文和译文，也能划选复制。可回看的条数取决于设置。清空、关闭浮窗或成功开始新一轮同传后，就不能再从这个窗口找回上轮字幕。</p></details>
       <details><summary>需要自己申请 API Key 吗？<span aria-hidden="true">+</span></summary><p>不需要。注册账号即可使用免费额度。你也可以在设置中填入自己的阿里云百炼 API Key；Key 经 Windows 本机加密保存，使用自己的 Key 时按对应服务商规则计费。</p></details>
       <details><summary>安装后怎么更新？<span aria-hidden="true">+</span></summary><p>升级时，请从本页下载最新版安装包并运行。运行时已内置，无需另装 .NET。</p></details>
       <details><summary>哪些内容可以离线翻译？<span aria-hidden="true">+</span></summary><p>本地词典支持单个英文单词的英译中查询，不消耗在线额度，也不提供例句。句子、短语、截图、文档和语音翻译需要联网，相关文本、图片或音频会发送至翻译或识别服务处理。</p></details>
@@ -182,7 +257,12 @@
       <details><summary>首次运行为什么会提示未知发布者？<span aria-hidden="true">+</span></summary><p>当前安装包尚未进行代码签名，Windows 可能显示未知发布者提示。请只从本页下载，不要安装来源不明的副本。</p></details>
     </div></section>
 
-    <section class="download-section wrap" id="download" aria-labelledby="download-title"><div class="download-intro"><img src="assets/img/icon.png" alt="" width="56" height="56" loading="lazy"><h2 id="download-title">下一次遇见外语，<br>让阅读继续。</h2><p>Windows 10 1903+ / Windows 11，64 位。<br>无需管理员权限，无需另装 .NET。</p></div><div class="download-options">
+    <section class="download-section wrap" id="download" aria-labelledby="download-title"><div class="download-intro"><img src="assets/img/icon.png" alt="" width="56" height="56" loading="lazy"><h2 id="download-title">在 Windows 上，<br>边听边翻。</h2><p>Windows 10 1903+ / Windows 11，64 位。<br>无需管理员权限，无需另装 .NET。</p></div><div class="download-options">
+      <noscript>请在 Windows 电脑上打开 https://ftranslation.cn/ 下载。</noscript>
+      <div class="mobile-transfer">
+        <button class="button primary copy-site" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>复制官网链接</button>
+        <p class="handoff" role="status">把官网链接发到 Windows 电脑上，再下载安装。</p>
+      </div>
       <a class="download-option" href="https://download.ftranslation.cn/FastTranslation-1.5.10-Setup.exe"><div><span class="download-label">Windows 安装版</span><strong>免费下载 Windows 版</strong><span class="download-filename">FastTranslation-1.5.10-Setup.exe</span><span class="download-description">约 49 MB · 内置 .NET 运行时</span></div><span class="download-icon"><svg class="icon"><use href="#i-down"/></svg></span></a>
       <p class="download-help">首次安装或从旧版迁移前，请<a href="https://github.com/LYW206817/FTranslation#%E5%AE%89%E8%A3%85">核对安装包 SHA-256 和项目公钥指纹</a>。</p>
     </div></section>
