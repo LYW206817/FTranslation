@@ -1,16 +1,13 @@
-using System.Net.Http;
-using System.Net.Sockets;
-using System.Text;
 using System.Text.Json;
-using System.Threading;
 using FastTranslation.Core;
 
 namespace FastTranslation.Providers.QwenMt;
 
 public sealed class QwenOcrOptions
 {
-    public string BaseUrl { get; init; } =
-        "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation";
+    internal const string DefaultBaseUrl = "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation";
+
+    public string BaseUrl { get; init; } = DefaultBaseUrl;
 
     public string Model { get; init; } = "qwen-vl-ocr";
 
@@ -29,122 +26,44 @@ public sealed class QwenOcrOptions
 /// </summary>
 public sealed class QwenOcrClient : IImageOcrProvider
 {
-    private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(400);
-
-    private static readonly IReadOnlyDictionary<string, string> EmptyHeaders = new Dictionary<string, string>();
-
-    private readonly HttpClient _http;
-    private readonly Func<string?> _apiKeyAccessor;
+    private readonly Func<string?>? _apiKeyAccessor;
     private readonly QwenOcrOptions _options;
-    private readonly bool _ownsHttp;
+    private readonly QwenTransport _transport;
 
     public QwenOcrClient(Func<string?> apiKeyAccessor, QwenOcrOptions? options = null, HttpClient? http = null)
     {
-        _apiKeyAccessor = apiKeyAccessor ?? (() => null);
+        _apiKeyAccessor = apiKeyAccessor;
         _options = options ?? new QwenOcrOptions();
-        _ownsHttp = http is null;
-        // 同 QwenMtProvider / QwenMtImageTranslator：复用外部 client 时不能再设 Timeout，
-        // 否则 InvalidOperationException 会让整条 OCR 链路静默失败。
-        _http = http ?? new HttpClient { Timeout = TimeSpan.FromSeconds(_options.TimeoutSeconds) };
+        _transport = new QwenTransport(QwenEndpoint.Ocr, http, _options.TimeoutSeconds, _options.ExtraHeaders);
     }
 
     public async Task<ImageOcrResult> RecognizeAsync(ImageOcrRequest request, CancellationToken cancellationToken)
     {
         var started = Environment.TickCount64;
-        if (request.PngBytes is null || request.PngBytes.Length == 0)
+        if (request.PngBytes is not { Length: > 0 })
         {
             return ImageOcrResult.Failed(TranslationError.InvalidResponse("空图片"), started);
         }
 
-        var apiKey = _apiKeyAccessor();
+        var apiKey = _apiKeyAccessor?.Invoke();
         if (string.IsNullOrWhiteSpace(apiKey))
         {
             return ImageOcrResult.Failed(TranslationError.Authentication(), started);
         }
 
-        var payload = BuildPayload(request, _options.Model);
-        var previousAttemptUnconfirmed = false;
+        var (body, error) = await _transport.PostAsync(
+            BuildUri(), apiKey, BuildPayload(request, _options.Model), cancellationToken).ConfigureAwait(false);
+        if (error is not null) return ImageOcrResult.Failed(error, started);
 
-        for (var attempt = 0; attempt < 2; attempt++)
-        {
-            try
-            {
-                using var httpRequest = new HttpRequestMessage(HttpMethod.Post, BuildUri());
-                httpRequest.Headers.TryAddWithoutValidation("Authorization", $"Bearer {apiKey}");
-                foreach (var header in _options.ExtraHeaders ?? EmptyHeaders)
-                {
-                    httpRequest.Headers.TryAddWithoutValidation(header.Key, header.Value);
-                }
-                httpRequest.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+        // 成功响应没有文字可能只是图片本身无字，不当作网络错误重发。
+        if (!TryReadText(body, out var text))
+            return ImageOcrResult.Failed(TranslationError.InvalidResponse("图里没有识别到文字"), started);
 
-                using var response = await _http
-                    .SendAsync(httpRequest, HttpCompletionOption.ResponseContentRead, cancellationToken)
-                    .ConfigureAwait(false);
-                if (GatewayRequestOutcome.Read(response, _options.ExtraHeaders, previousAttemptUnconfirmed) is { } unavailable)
-                {
-                    return ImageOcrResult.Failed(unavailable, started);
-                }
-                var body = await SafeReadBodyAsync(response, cancellationToken).ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode)
-                {
-                    if (QuotaRefusal.Describe(body) is { } quota)
-                    {
-                        return ImageOcrResult.Failed(
-                            new TranslationError(TranslationErrorCode.QuotaExhausted, quota), started);
-                    }
-
-                    var error = QwenMtImageTranslator.ClassifyStatus((int)response.StatusCode, body);
-                    if (error.Code == TranslationErrorCode.RateLimited && attempt == 0)
-                    {
-                        await Task.Delay(RetryDelay, cancellationToken).ConfigureAwait(false);
-                        continue;
-                    }
-
-                    return ImageOcrResult.Failed(error, started);
-                }
-
-                if (!TryReadText(body, out var text))
-                {
-                    // 成功状态码但没有文字：截图里可能本来就没有可识别的字，这不是网络故障。
-                    return ImageOcrResult.Failed(TranslationError.InvalidResponse("图里没有识别到文字"), started);
-                }
-
-                return new ImageOcrResult(text, Environment.TickCount64 - started, string.Empty);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                return ImageOcrResult.Failed(TranslationError.Cancelled(), started);
-            }
-            catch (TaskCanceledException) // HttpClient 超时
-            {
-                var error = GatewayRequestOutcome.TransportFailure(_options.ExtraHeaders, "请求超时");
-                if (attempt == 0)
-                {
-                    previousAttemptUnconfirmed = error.Code == TranslationErrorCode.GatewayResultUnavailable;
-                    await Task.Delay(RetryDelay, cancellationToken).ConfigureAwait(false);
-                    continue;
-                }
-                return ImageOcrResult.Failed(error, started);
-            }
-            catch (Exception ex) when (ex is HttpRequestException or IOException or SocketException)
-            {
-                var error = GatewayRequestOutcome.TransportFailure(_options.ExtraHeaders, ex.Message,
-                    previousAttemptUnconfirmed ? null : ex);
-                if (attempt == 0)
-                {
-                    previousAttemptUnconfirmed = error.Code == TranslationErrorCode.GatewayResultUnavailable;
-                    await Task.Delay(RetryDelay, cancellationToken).ConfigureAwait(false);
-                    continue;
-                }
-                return ImageOcrResult.Failed(error, started);
-            }
-        }
-
-        return ImageOcrResult.Failed(TranslationError.Network("重试后仍失败"), started);
+        return new ImageOcrResult(text, Environment.TickCount64 - started, string.Empty);
     }
 
     private string BuildUri() =>
-        string.IsNullOrWhiteSpace(_options.BaseUrl) ? new QwenOcrOptions().BaseUrl : _options.BaseUrl.Trim();
+        string.IsNullOrWhiteSpace(_options.BaseUrl) ? QwenOcrOptions.DefaultBaseUrl : _options.BaseUrl.Trim();
 
     /// <summary>
     /// PNG 以 base64 data URI 放进 input.messages[0].content[0].image；不带 prompt 就是纯取字。
@@ -163,7 +82,7 @@ public sealed class QwenOcrClient : IImageOcrProvider
                     role = "user",
                     content = new object[]
                     {
-                        new { image = "data:image/png;base64," + Convert.ToBase64String(request.PngBytes) },
+                        new { image = QwenImagePayload.PngDataUri(request.PngBytes) },
                     },
                 },
             },
@@ -175,83 +94,41 @@ public sealed class QwenOcrClient : IImageOcrProvider
     /// <c>{"ocr_result":{"processed_text":"..."}}</c>（qwen-vl-ocr 实测形态）或 <c>{"text":"..."}</c>
     /// （OpenAI 兼容 / 普通 VL 模型），content 本身也可能是纯字符串。任何一层缺失都返回 false。
     /// </summary>
-    internal static bool TryReadText(string json, out string text)
+    internal static bool TryReadText(string? json, out string text) =>
+        QwenImagePayload.TryReadOutput(json, ReadText, out text);
+
+    private static string? ReadText(JsonElement output)
     {
-        text = string.Empty;
-        if (string.IsNullOrWhiteSpace(json)) return false;
+        if (!output.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array
+            || choices.GetArrayLength() == 0) return null;
 
-        try
+        var first = choices[0];
+        if (first.ValueKind != JsonValueKind.Object
+            || !first.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object
+            || !message.TryGetProperty("content", out var content)) return null;
+        if (content.ValueKind == JsonValueKind.String) return content.GetString()?.Trim();
+        if (content.ValueKind != JsonValueKind.Array) return null;
+
+        var parts = new List<string>();
+        foreach (var part in content.EnumerateArray())
         {
-            using var document = JsonDocument.Parse(json);
-            if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
-            if (!document.RootElement.TryGetProperty("output", out var output) || output.ValueKind != JsonValueKind.Object) return false;
-            if (!output.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array) return false;
-            if (choices.GetArrayLength() == 0) return false;
-
-            var first = choices[0];
-            if (first.ValueKind != JsonValueKind.Object) return false;
-            if (!first.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object) return false;
-            if (!message.TryGetProperty("content", out var content)) return false;
-
-            if (content.ValueKind == JsonValueKind.Array)
-            {
-                var parts = new List<string>();
-                foreach (var part in content.EnumerateArray())
-                {
-                    if (part.ValueKind != JsonValueKind.Object) continue;
-                    if (ReadOcrText(part) is { } value) parts.Add(value);
-                }
-
-                text = string.Join("\n", parts).Trim();
-                return text.Length > 0;
-            }
-
-            if (content.ValueKind == JsonValueKind.String)
-            {
-                text = (content.GetString() ?? string.Empty).Trim();
-                return text.Length > 0;
-            }
-
-            return false;
+            if (part.ValueKind == JsonValueKind.Object && ReadOcrText(part) is { } value) parts.Add(value);
         }
-        catch (JsonException)
-        {
-            return false;
-        }
+        return string.Join("\n", parts).Trim();
     }
 
     /// <summary>优先 ocr_result.processed_text，其次 text；都空则返回 null 让调用方跳过这个分片。</summary>
     private static string? ReadOcrText(JsonElement part)
     {
-        if (part.TryGetProperty("ocr_result", out var ocr)
-            && ocr.ValueKind == JsonValueKind.Object
-            && ocr.TryGetProperty("processed_text", out var processed)
-            && processed.ValueKind == JsonValueKind.String
-            && processed.GetString() is { Length: > 0 } processedText
-            && !string.IsNullOrWhiteSpace(processedText))
-        {
-            return processedText.Trim();
-        }
-
-        if (part.TryGetProperty("text", out var node)
-            && node.ValueKind == JsonValueKind.String
-            && node.GetString() is { Length: > 0 } raw
-            && !string.IsNullOrWhiteSpace(raw))
-        {
-            return raw.Trim();
-        }
-
-        return null;
+        var processed = part.TryGetProperty("ocr_result", out var ocr) && ocr.ValueKind == JsonValueKind.Object
+            ? ReadNonBlank(ocr, "processed_text")
+            : null;
+        return processed ?? ReadNonBlank(part, "text");
     }
 
-    private static async Task<string> SafeReadBodyAsync(HttpResponseMessage response, CancellationToken cancellationToken)
-    {
-        try { return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false); }
-        catch { return string.Empty; }
-    }
+    private static string? ReadNonBlank(JsonElement part, string name) =>
+        part.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            && value.GetString()?.Trim() is { Length: > 0 } text ? text : null;
 
-    public void Dispose()
-    {
-        if (_ownsHttp) _http.Dispose();
-    }
+    public void Dispose() => _transport.Dispose();
 }

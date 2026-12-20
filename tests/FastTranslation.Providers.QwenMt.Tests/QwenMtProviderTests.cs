@@ -10,46 +10,19 @@ namespace FastTranslation.Providers.QwenMt.Tests;
 /// <summary>本地 HttpListener 上的假上游——不联网,也不需要真 Key。</summary>
 public sealed class FakeQwenServer : IDisposable
 {
-    private readonly HttpListener _listener = new();
+    private const int MaxBindAttempts = 20;
+    private readonly HttpListener _listener;
     public Func<HttpListenerRequest, (int status, string body)> Handler = _ =>
         (200, "{\"choices\":[{\"message\":{\"content\":\"你好\"}}]}");
     public List<string> Bodies = new();
     public List<string> AuthHeaders = new();
 
-    public string Url { get; } = "";
+    public string Url { get; }
     public HttpListenerException? ListenerException { get; private set; }
 
-    public FakeQwenServer()
+    public FakeQwenServer(int? firstPort = null)
     {
-        // 通过重试来绑定:随机端口可能已被另一次测试运行或残留
-        // 进程占用,而 HttpListener.Start 会直接抛异常,不会自己另选空闲端口。
-        var started = false;
-        ListenerException = null;
-        for (var attempt = 0; attempt < 20 && !started; attempt++)
-        {
-            var port = 18500 + Random.Shared.Next(2000);
-            var candidate = $"http://127.0.0.1:{port}/";
-            _listener.Prefixes.Clear();
-            _listener.Prefixes.Add(candidate);
-            try
-            {
-                _listener.Start();
-                Url = candidate + "v1";
-                started = true;
-            }
-            catch (HttpListenerException ex)
-            {
-                ListenerException = ex;
-            }
-        }
-
-        if (!started)
-        {
-            throw new InvalidOperationException(
-                $"could not bind a local HttpListener port after 20 attempts: {ListenerException?.Message}",
-                ListenerException);
-        }
-
+        (_listener, Url) = StartListener(firstPort);
         _ = Task.Run(async () =>
         {
             while (_listener.IsListening)
@@ -70,11 +43,51 @@ public sealed class FakeQwenServer : IDisposable
     }
 
     public void Dispose() { try { _listener.Stop(); _listener.Close(); } catch { } }
+
+    private (HttpListener Listener, string Url) StartListener(int? firstPort)
+    {
+        for (var attempt = 0; attempt < MaxBindAttempts; attempt++)
+        {
+            // v1.5.10：并发测试抢到同一端口时 Start 会关闭监听器，换端口也要换实例。
+            var listener = new HttpListener();
+            var port = attempt == 0 && firstPort.HasValue ? firstPort.Value : Random.Shared.Next(18500, 20500);
+            var candidate = $"http://127.0.0.1:{port}/";
+            listener.Prefixes.Add(candidate);
+            try
+            {
+                listener.Start();
+                return (listener, candidate + "v1");
+            }
+            catch (HttpListenerException ex)
+            {
+                listener.Close();
+                ListenerException = ex;
+            }
+        }
+
+        throw new InvalidOperationException(
+            $"Could not bind a local HttpListener port after {MaxBindAttempts} attempts: {ListenerException?.Message}",
+            ListenerException);
+    }
 }
 
 public class QwenMtProviderTests
 {
     private static TranslationRequest Request() => new("hello", "auto", "Chinese", "qwen-mt-flash");
+
+    [Fact]
+    public async Task Concurrent_test_servers_can_translate_even_when_the_first_port_is_busy()
+    {
+        using var occupied = new FakeQwenServer();
+        using var server = new FakeQwenServer(new Uri(occupied.Url).Port);
+        using var provider = new QwenMtProvider(() => "test-key", new QwenMtOptions { BaseUrl = server.Url });
+
+        var result = await provider.TranslateAsync(Request(), CancellationToken.None);
+
+        Assert.True(result.Succeeded);
+        Assert.Empty(occupied.Bodies);
+        Assert.Single(server.Bodies);
+    }
 
     [Fact]
     public async Task Success_ParsesContent()

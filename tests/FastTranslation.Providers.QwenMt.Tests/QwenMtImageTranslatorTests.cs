@@ -78,31 +78,36 @@ public class QwenMtImageTranslatorTests
     [InlineData(429, TranslationErrorCode.RateLimited)]
     [InlineData(400, TranslationErrorCode.InvalidResponse)]
     [InlineData(500, TranslationErrorCode.ServerError)]
-    public void ClassifyStatus_MapsStatusCode(int statusCode, TranslationErrorCode expected)
+    public async Task Image_request_maps_the_status_code(int statusCode, TranslationErrorCode expected)
     {
-        var body = "{\"request_id\":\"r1\",\"code\":\"InvalidParameter.DataInspection\","
-                   + "\"message\":\"<400> InternalError.Algo.InvalidParameter.DataInspection: blocked\"}";
-        var error = QwenMtImageTranslator.ClassifyStatus(statusCode, body);
+        var error = await RequestErrorAsync(statusCode, """{"code":"InvalidParameter.DataInspection","message":"blocked"}""");
         Assert.Equal(expected, error.Code);
     }
 
     [Fact]
-    public void ClassifyStatus_PutsUpstreamCodeIntoMessage()
+    public async Task Image_request_limits_the_combined_upstream_code_and_message_to_200_characters()
     {
-        var body = "{\"request_id\":\"r1\",\"code\":\"InvalidParameter.DataInspection\","
-                   + "\"message\":\"<400> InternalError.Algo.InvalidParameter.DataInspection: blocked\"}";
-        var error = QwenMtImageTranslator.ClassifyStatus(400, body);
-
-        Assert.Contains("InvalidParameter.DataInspection", error.Message);
-        Assert.Contains("blocked", error.Message);
+        const string code = "InvalidParameter.DataInspection";
+        var message = "blocked " + new string('a', 200);
+        var error = await RequestErrorAsync(400, JsonSerializer.Serialize(new { code, message }));
+        var detail = $"{code}:{message}";
+        Assert.Equal($"响应异常:请求被拒绝(400):{detail[..200]}", error.Message);
     }
 
     [Fact]
-    public void ClassifyStatus_FallsBackToBodyWhenNotJson()
+    public async Task Image_request_shows_the_trimmed_error_page_when_not_json()
     {
-        var error = QwenMtImageTranslator.ClassifyStatus(502, "  <html>bad gateway</html>  ");
+        var error = await RequestErrorAsync(502, "  <html>bad gateway</html>  ");
         Assert.Equal(TranslationErrorCode.ServerError, error.Code);
-        Assert.Contains("bad gateway", error.Message);
+        Assert.Equal("服务端错误(502):<html>bad gateway</html>", error.Message);
+    }
+
+    private static async Task<TranslationError> RequestErrorAsync(int statusCode, string body)
+    {
+        using var server = new FakeQwenServer { Handler = _ => (statusCode, body) };
+        using var translator = new QwenMtImageTranslator(() => "test-key", new QwenMtImageOptions { BaseUrl = server.Url });
+        var result = await translator.TranslateImageAsync(Request(), CancellationToken.None);
+        return Assert.IsType<TranslationError>(result.Error);
     }
 
     [Theory]
@@ -286,7 +291,8 @@ public class QwenMtImageTranslatorTests
         var result = await translator.TranslateImageAsync(Request(), cts.Token);
         Assert.Equal(TranslationErrorCode.Cancelled, result.Error?.Code);
     }
-[Fact]
+
+    [Fact]
     public async Task GatewayQuotaRefusal_MapsToQuotaExhausted()
     {
         using var server = new FakeQwenServer

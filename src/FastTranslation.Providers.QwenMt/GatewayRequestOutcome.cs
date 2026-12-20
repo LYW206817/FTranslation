@@ -29,14 +29,19 @@ internal static class GatewayRequestOutcome
     public static TranslationError TransportFailure(
         IReadOnlyDictionary<string, string>? headers, string details, Exception? failure = null)
     {
-        var socket = failure as SocketException ?? failure?.InnerException as SocketException;
         // DNS 失败和连接被拒发生在请求发送前，仍能按原策略走自带 Key。
         if (!IsGateway(headers) || failure is HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError }
-            || socket?.SocketErrorCode is SocketError.ConnectionRefused or SocketError.HostNotFound or SocketError.NoData)
+            || IsSocketUnreachable(failure))
         {
             return TranslationError.Network(details);
         }
         return new TranslationError(TranslationErrorCode.GatewayResultUnavailable, Unconfirmed);
+    }
+
+    internal static bool IsSocketUnreachable(Exception? failure)
+    {
+        var socket = failure as SocketException ?? failure?.InnerException as SocketException;
+        return socket?.SocketErrorCode is SocketError.ConnectionRefused or SocketError.HostNotFound or SocketError.NoData;
     }
 
     internal static bool IsGateway(IReadOnlyDictionary<string, string>? headers) =>
