@@ -1,44 +1,12 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
-using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
-using ShapesPath = System.Windows.Shapes.Path;
 
 namespace FastTranslation.Platform.Windows;
-
-/// <summary>译图窗用于显示和保存的 OCR 译文、语种与模型。</summary>
-public sealed record ImageNoteContext(string TargetText, string SourceLang, string TargetLang, string Model)
-{
-    public static readonly ImageNoteContext Empty = new(string.Empty, string.Empty, string.Empty, string.Empty);
-}
-
-/// <summary>点「保存到单词本」时带出的载荷：原文取识别框里当前的内容，译文只在原文没被改过时才带。</summary>
-public sealed record ImageNoteDraft(string SourceText, string TargetText, string SourceLang, string TargetLang, string Model)
-{
-    /// <summary>
-    /// 用户改了识别文本后语义可能分叉，此时宁可留空也不要存一句对不上的译文；
-    /// 模型名跟着译文一起丢，否则单词本会显示「这句是 qwen-mt-flash 翻的」而其实没有。
-    /// </summary>
-    public static ImageNoteDraft Create(string? originalText, string? editedText, ImageNoteContext? context)
-    {
-        var source = editedText?.Trim() ?? string.Empty;
-        var note = context ?? ImageNoteContext.Empty;
-        var keepTranslation = note.TargetText.Trim().Length > 0
-            && string.Equals(source, originalText?.Trim(), StringComparison.Ordinal);
-        return new ImageNoteDraft(
-            source,
-            keepTranslation ? note.TargetText.Trim() : string.Empty,
-            note.SourceLang,
-            note.TargetLang,
-            keepTranslation ? note.Model : string.Empty);
-    }
-}
 
 /// <summary>
 /// 译图浮窗。图片翻译不在原位置覆盖译文（用户决策），译后图单独开一个可拖动的窗口展示：
@@ -48,19 +16,13 @@ public sealed record ImageNoteDraft(string SourceText, string TargetText, string
 /// </summary>
 public sealed partial class ImageResultWindow : IDisposable
 {
-    /// <summary>首次打开的目标尺寸。小屏幕上由 <see cref="SizeToDefault"/> 收窄。</summary>
-    private const double DefaultWidth = 780;
-    private const double DefaultHeight = 620;
-
     private const double DefaultOriginalPanelHeight = 156;
     private const double DefaultBilingualPanelHeight = 96;
     private const double MinTextPanelHeight = 72;
     private const double MinPictureHeight = 80;
     private const double TextResizeStep = 16;
 
-    private static readonly Thickness ContentMargin = new(14, 12, 14, 14);
-    private static readonly Thickness WindowBorder = new(1);
-
+    private const string SaveNoteLabel = "保存到单词本";
     private const string LoadingText = "正在快马加鞭翻译~";
 
     /// <summary>文字已经上屏、译图还在路上时的占位文案。</summary>
@@ -97,7 +59,7 @@ public sealed partial class ImageResultWindow : IDisposable
     private readonly TextBox _translated = ResultTextBox(isReadOnly: true);
     private readonly Button _copy = Pill("复制图片", FtTheme.Primary());
     private readonly Button _saveAs = Pill("另存为…", FtTheme.Ghost());
-    private readonly Button _saveNote = Pill("保存到单词本", FtTheme.Ghost());
+    private readonly Button _saveNote = Pill(SaveNoteLabel, FtTheme.Ghost());
     private readonly RowDefinition _imageRow = new() { Height = new GridLength(1, GridUnitType.Star) };
     private readonly RowDefinition _textRow = new() { Height = GridLength.Auto };
     // 保存反馈留在窗口里，用户不必到通知区找托盘气泡。
@@ -119,9 +81,7 @@ public sealed partial class ImageResultWindow : IDisposable
     /// 已经存过的笔记不能被第二遍刷回「保存到单词本」。</summary>
     private bool _saved;
 
-    /// <summary>点了「保存到单词本」。原文取识别框当前内容，译文是否作数由 <see cref="ImageNoteDraft.Create"/> 判断。</summary>
-    public event Action<ImageNoteDraft>? SaveRequested;
-
+    /// <summary>创建复用的译图浮窗，等待框选后再显示。</summary>
     public ImageResultWindow()
     {
         _spinner = CreateSpinner(_spinnerRotate);
@@ -151,94 +111,8 @@ public sealed partial class ImageResultWindow : IDisposable
         BindWindowEvents(root);
     }
 
-    private static Ellipse CreateSpinner(RotateTransform rotation) => new Ellipse
-    {
-        Width = 18,
-        Height = 18,
-        StrokeThickness = 2,
-        // 虚线单位是线宽的倍数：{34,10} 等于「68 虚线 + 20 空隙」，而 18px 圆的周长只有 56，
-        // 整圈画满没有空隙，转起来看像素几乎不变（实测四帧只差 4 个像素）。改成三段短弧才看得见转。
-        StrokeDashArray = new DoubleCollection { 6, 2.5 },
-        HorizontalAlignment = HorizontalAlignment.Center,
-        Margin = new Thickness(0, 0, 0, 12),
-        RenderTransform = rotation,
-        RenderTransformOrigin = new Point(0.5, 0.5),
-        Visibility = Visibility.Collapsed,
-    }.Bind(Shape.StrokeProperty, FtTheme.Keys.Brand);
-
-    private Grid CreateImageHost()
-    {
-        _loadingPanel.Children.Add(_spinner);
-        _loadingPanel.Children.Add(_loadingText);
-
-        // 转圈和图片同一格：等待时占位、出图时互换，窗口尺寸不变，不会先缩后张。
-        return new Grid { Children = { _image, _loadingPanel } };
-    }
-
-    private DockPanel CreateHeader()
-    {
-        _copy.Click += (_, _) => CopyImage();
-        _saveAs.Click += (_, _) => SaveImage();
-        _saveNote.Click += (_, _) => RequestSave();
-        var close = Pill("关闭", FtTheme.PillGhost());
-        close.Click += (_, _) => Hide();
-
-        var actions = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Children = { _copy, _saveAs, _saveNote, close },
-        };
-        DockPanel.SetDock(actions, Dock.Right);
-        return new DockPanel { Margin = new Thickness(0, 0, 0, 10), Children = { actions, _caption } };
-    }
-
-    private Border CreateContent()
-    {
-        var imageHost = CreateImageHost();
-        var content = new Grid { Margin = ContentMargin };
-        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        content.RowDefinitions.Add(_imageRow);
-        content.RowDefinitions.Add(_textRow);
-        content.Children.Add(_header);
-        content.Children.Add(imageHost);
-        Grid.SetRow(imageHost, 1);
-        content.Children.Add(_textHost);
-        Grid.SetRow(_textHost, 2);
-
-        var outer = new Grid();
-        outer.Children.Add(content);
-        AddResizeGrips(outer);
-
-        return new Border
-        {
-            BorderThickness = WindowBorder,
-            CornerRadius = new CornerRadius(10),
-            Child = outer,
-        }.Bind(Border.BackgroundProperty, FtTheme.Keys.Surface)
-         .Bind(Border.BorderBrushProperty, FtTheme.Keys.Hair);
-    }
-
-    private void BindWindowEvents(Border root)
-    {
-        _window.SizeChanged += (_, _) => FitTextPanels();
-
-        // 无边框窗口没有标题栏可抓：标题条和图片区的空白都用来拖动。
-        // 缩放手柄自己会吃掉鼠标事件，这里的兜底判断防止它冒泡上来时变成移动窗口。
-        root.MouseLeftButtonDown += (_, e) =>
-        {
-            if (e.ButtonState != MouseButtonState.Pressed) return;
-            if (e.OriginalSource is DependencyObject source && FindAncestor<Thumb>(source) is not null) return;
-            _window.DragMove();
-        };
-        // 浮窗是唯一需要键盘的窗口（另存为对话框 / Esc），所以不像工具栏那样用 WS_EX_NOACTIVATE
-        _window.KeyDown += (_, e) =>
-        {
-            if (e.Key != Key.Escape) return;
-            e.Handled = true;
-            Hide();
-        };
-    }
+    /// <summary>点了「保存到单词本」。原文取识别框当前内容，译文是否作数由 <see cref="ImageNoteDraft.Create"/> 判断。</summary>
+    public event Action<ImageNoteDraft>? SaveRequested;
 
     /// <summary>
     /// 等待态：框选结束后立刻开窗，别让用户对着空屏猜程序是不是卡了。
@@ -253,9 +127,7 @@ public sealed partial class ImageResultWindow : IDisposable
         StartSpinner(LoadingText);
 
         // 等待时只留「关闭」：其他按钮都还没有可作用的对象
-        _copy.Visibility = Visibility.Collapsed;
-        _saveAs.Visibility = Visibility.Collapsed;
-        _saveNote.Visibility = Visibility.Collapsed;
+        SetActionVisibility(Visibility.Collapsed, Visibility.Collapsed);
         // 新的一张截图：保存状态在这里归零，ShowResult 也就不会被二次展示干扰
         _saved = false;
         ResetSaveState();
@@ -263,8 +135,7 @@ public sealed partial class ImageResultWindow : IDisposable
         ShowText(null);
         _preferredOriginalHeight = null;
         _preferredTranslationHeight = null;
-        _imageRow.Height = new GridLength(1, GridUnitType.Star);
-        _textRow.Height = GridLength.Auto;
+        SetPictureRows(reservePicture: true);
 
         Present();
     }
@@ -279,9 +150,7 @@ public sealed partial class ImageResultWindow : IDisposable
         StopSpinner();
         _loadingText.Text = message;
         _loadingPanel.Visibility = Visibility.Visible;
-        _copy.Visibility = Visibility.Collapsed;
-        _saveAs.Visibility = Visibility.Collapsed;
-        _saveNote.Visibility = Visibility.Collapsed;
+        SetActionVisibility(Visibility.Collapsed, Visibility.Collapsed);
         _textHost.Visibility = Visibility.Collapsed;
         Present();
     }
@@ -302,28 +171,11 @@ public sealed partial class ImageResultWindow : IDisposable
     {
         _caption.Text = caption;
 
-        _copy.Visibility = showActions ? Visibility.Visible : Visibility.Collapsed;
-        _saveAs.Visibility = showActions ? Visibility.Visible : Visibility.Collapsed;
-        _saveNote.Visibility = Visibility.Visible;
+        SetActionVisibility(showActions ? Visibility.Visible : Visibility.Collapsed, Visibility.Visible);
         _noteContext = note ?? ImageNoteContext.Empty;
         if (!_saved) ResetSaveState();
         ShowText(recognized);
-
-        var bitmap = imageBytes is { Length: > 0 } ? Decode(imageBytes) : null;
-        var hasImage = bitmap is { PixelWidth: > 0, PixelHeight: > 0 };
-        _jpegBytes = hasImage ? imageBytes : null;
-        _image.Source = hasImage ? bitmap : null;
-        _image.Visibility = hasImage ? Visibility.Visible : Visibility.Collapsed;
-        if (!hasImage && picturePending) StartSpinner(PictureLoadingText);
-        else StopSpinner();
-
-        // 译图回来前先保留图区，避免排好的文本框跳动；译图失败后再把空间交给文字。
-        _hasPictureSpace = hasImage || picturePending;
-        var fill = new GridLength(1, GridUnitType.Star);
-        _imageRow.Height = _hasPictureSpace ? fill : new GridLength(0);
-        _textRow.Height = _hasPictureSpace ? GridLength.Auto : fill;
-        FitTextPanels();
-
+        ShowPicture(imageBytes, picturePending);
         Present();
     }
 
@@ -337,18 +189,53 @@ public sealed partial class ImageResultWindow : IDisposable
     }
 
     /// <summary>保存失败（未登录、额度用尽、网络）时的窗内提示，可重试所以按钮保持可用。</summary>
-    public void ShowSaveError(string message) => ShowSaveStatus(message, FtTheme.Keys.Danger);
-
-    private void ShowSaveStatus(string text, string brushKey)
+    public void ShowSaveError(string message)
     {
-        _noteStatus.Text = text;
-        _noteStatus.SetResourceReference(TextBlock.ForegroundProperty, brushKey);
+        _noteStatus.Text = message;
+        _noteStatus.SetResourceReference(TextBlock.ForegroundProperty, FtTheme.Keys.Danger);
         _noteStatus.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>收起复用窗口，同时停止仍在运行的等待动画。</summary>
+    public void Hide()
+    {
+        if (!_window.IsVisible) return;
+        StopSpinner();
+        _window.Hide();
+    }
+
+    /// <summary>主题/强调色在设置里改掉后立即重刷。</summary>
+    public void RefreshTheme() => FtTheme.Refresh();
+
+    /// <summary>退出应用时关闭窗口并释放其原生句柄。</summary>
+    public void Dispose() => _window.Close();
+
+    private void SetActionVisibility(Visibility picture, Visibility note)
+    {
+        _copy.Visibility = picture;
+        _saveAs.Visibility = picture;
+        _saveNote.Visibility = note;
+    }
+
+    private void ShowPicture(byte[]? imageBytes, bool picturePending)
+    {
+        var bitmap = imageBytes is { Length: > 0 } ? Decode(imageBytes) : null;
+        var hasImage = bitmap is { PixelWidth: > 0, PixelHeight: > 0 };
+        _jpegBytes = hasImage ? imageBytes : null;
+        _image.Source = hasImage ? bitmap : null;
+        _image.Visibility = hasImage ? Visibility.Visible : Visibility.Collapsed;
+        if (!hasImage && picturePending) StartSpinner(PictureLoadingText);
+        else StopSpinner();
+
+        // 译图回来前先保留图区，避免排好的文本框跳动；译图失败后再把空间交给文字。
+        _hasPictureSpace = hasImage || picturePending;
+        SetPictureRows(_hasPictureSpace);
+        FitTextPanels();
     }
 
     private void ResetSaveState()
     {
-        _saveNote.Content = "保存到单词本";
+        _saveNote.Content = SaveNoteLabel;
         ClearSaveStatus();
     }
 
@@ -363,69 +250,6 @@ public sealed partial class ImageResultWindow : IDisposable
         var draft = ImageNoteDraft.Create(_recognizedOriginal, _recognized.Text, _noteContext);
         if (draft.SourceText.Length > 0) SaveRequested?.Invoke(draft);
     }
-
-    private void Present()
-    {
-        if (!_window.IsVisible)
-        {
-            var (x, y) = KeepInsideWorkArea();
-            _window.Show();
-            // Show 之前窗口没有句柄，且跨屏时 DIP 会按旧 DPI 换算；句柄建好后按物理坐标落位。
-            MonitorWorkArea.SetPhysicalPosition(_window, x, y);
-        }
-        _window.Topmost = true;
-        _window.Activate(); // Esc 和另存为对话框都要焦点
-    }
-
-    /// <summary>
-    /// 窗口被拖到副屏或分辨率变化后，重新开窗时别落到看不见的地方。
-    /// v129: 按窗口所在显示器的工作区（物理像素）夹取，返回落位坐标；原来取
-    /// SystemParameters.WorkArea 只会把副屏上的窗口拉回主屏。
-    /// </summary>
-    private (int X, int Y) KeepInsideWorkArea()
-    {
-        var monitor = CurrentMonitor();
-        var work = monitor.WorkPhysical;
-        var width = (int)Math.Round(_window.Width * monitor.ScaleX);
-        var height = (int)Math.Round(_window.Height * monitor.ScaleY);
-
-        int x, y;
-        var hwnd = new WindowInteropHelper(_window).Handle;
-        if (hwnd != IntPtr.Zero
-            && NativeMethods.GetWindowRect(hwnd, out var rect)
-            && rect.Right > rect.Left && rect.Bottom > rect.Top)
-        {
-            // 用物理矩形恢复上次位置：Left/Top 是 DIP，跨屏或缩放变化后不能直接换算。
-            x = rect.Left;
-            y = rect.Top;
-        }
-        else
-        {
-            // 从未显示过：在光标所在屏居中。
-            x = work.X + (work.Width - width) / 2;
-            y = work.Y + (work.Height - height) / 2;
-        }
-
-        x = Math.Clamp(x, work.X, Math.Max(work.X, work.X + work.Width - width));
-        y = Math.Clamp(y, work.Y, Math.Max(work.Y, work.Y + work.Height - height));
-        // 先按 DIP 放一次，Show 时不会被创建到屏幕外；Present 之后再用物理坐标纠正。
-        _window.Left = x / monitor.ScaleX;
-        _window.Top = y / monitor.ScaleY;
-        return (x, y);
-    }
-
-    private void SizeToDefault()
-    {
-        var monitor = CurrentMonitor();
-        // 固定尺寸在 1366x768 这类屏上会超出工作区，收窄到九折以内
-        _window.Width = Math.Min(DefaultWidth, monitor.Width * 0.9);
-        _window.Height = Math.Min(DefaultHeight, monitor.Height * 0.9);
-    }
-
-    private MonitorWorkArea.Placement CurrentMonitor() =>
-        new WindowInteropHelper(_window).Handle != IntPtr.Zero
-            ? MonitorWorkArea.ForWindow(_window)
-            : MonitorWorkArea.ForPoint(WindowsSelectionCapture.CurrentCursorPoint());
 
     private void StartSpinner(string text)
     {
@@ -448,74 +272,6 @@ public sealed partial class ImageResultWindow : IDisposable
         _spinner.Visibility = Visibility.Collapsed;
         _loadingPanel.Visibility = Visibility.Collapsed;
     }
-
-    /// <summary>
-    /// 右边、下边、右下角三个缩放手柄。AllowsTransparency 的无边框窗口拿不到系统的
-    /// 缩放边框（窗口矩形里全是透明像素，命中测试落不到真边框上），所以自己用 Thumb 实现。
-    /// </summary>
-    private void AddResizeGrips(Grid outer)
-    {
-        const double Edge = 6;
-        const double Corner = 18;
-
-        var right = Grip(Cursors.SizeWE, HorizontalAlignment.Right, VerticalAlignment.Stretch, Edge, double.NaN);
-        right.DragDelta += (_, e) => ResizeBy(e.HorizontalChange, 0);
-        var bottom = Grip(Cursors.SizeNS, HorizontalAlignment.Stretch, VerticalAlignment.Bottom, double.NaN, Edge);
-        bottom.DragDelta += (_, e) => ResizeBy(0, e.VerticalChange);
-        var corner = Grip(Cursors.SizeNWSE, HorizontalAlignment.Right, VerticalAlignment.Bottom, Corner, Corner);
-        corner.DragDelta += (_, e) => ResizeBy(e.HorizontalChange, e.VerticalChange);
-
-        // 右下角画两道斜杠，否则用户看不出这里能拉
-        var glyph = new ShapesPath
-        {
-            Data = Geometry.Parse("M 0,10 L 10,0 M 5,15 L 15,5"),
-            StrokeThickness = 1,
-            StrokeEndLineCap = PenLineCap.Round,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 4, 4),
-            IsHitTestVisible = false,
-        }.Bind(Shape.StrokeProperty, FtTheme.Keys.TextMuted);
-
-        outer.Children.Add(right);
-        outer.Children.Add(bottom);
-        outer.Children.Add(corner);
-        outer.Children.Add(glyph);
-    }
-
-    private static Thumb Grip(Cursor cursor, HorizontalAlignment h, VerticalAlignment v, double width, double height) => new()
-    {
-        Cursor = cursor,
-        HorizontalAlignment = h,
-        VerticalAlignment = v,
-        Width = width,
-        Height = height,
-        Background = Brushes.Transparent,
-    };
-
-    private void ResizeBy(double dx, double dy)
-    {
-        _window.Width = Math.Max(_window.MinWidth, _window.Width + dx);
-        _window.Height = Math.Max(_window.MinHeight, _window.Height + dy);
-    }
-
-    private static T? FindAncestor<T>(DependencyObject? node) where T : DependencyObject
-    {
-        while (node is not null)
-        {
-            if (node is T match) return match;
-            node = node is Visual ? VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node);
-        }
-        return null;
-    }
-
-    private static Button Pill(string text, Style style) => new()
-    {
-        Content = text,
-        Style = style,
-        Padding = new Thickness(12, 6, 12, 6),
-        Margin = new Thickness(8, 0, 0, 0),
-    };
 
     /// <summary>byte[] → 冻结的 BitmapSource（不用 System.Drawing，本仓没有那个引用）。</summary>
     private static BitmapSource Decode(byte[] bytes)
@@ -551,16 +307,4 @@ public sealed partial class ImageResultWindow : IDisposable
         try { File.WriteAllBytes(dialog.FileName, bytes); }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"save image failed: {ex.Message}"); }
     }
-
-    public void Hide()
-    {
-        if (!_window.IsVisible) return;
-        StopSpinner();
-        _window.Hide();
-    }
-
-    /// <summary>主题/强调色在设置里改掉后立即重刷。</summary>
-    public void RefreshTheme() => FtTheme.Refresh();
-
-    public void Dispose() => _window.Close();
 }

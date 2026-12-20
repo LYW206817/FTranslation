@@ -1,0 +1,63 @@
+/* 官网配色：默认保留原版蓝紫。两套新主题只覆盖背景和呼应色。 */
+html[data-site-tone="lake"] {
+  --dream-blue: #B9E8E2;
+  --dream-violet: #BED4FF;
+  --dream-sky: #DFF2FF;
+  --dream-panel-blue: #E2F5F1;
+  --dream-panel-violet: #E4EEFF;
+  --dream-panel-white: #F9FDFE;
+  --dream-base: #F7FBFF;
+  --dream-rule: #D9E9F2;
+  --prism-blue: #087668;
+  --prism-violet: #2455C7;
+}
+html[data-site-tone="violet"] {
+  --dream-blue: #D5C0FA;
+  --dream-violet: #B9E8E2;
+  --dream-sky: #E9E8FF;
+  --dream-panel-blue: #F1E8FE;
+  --dream-panel-violet: #E0F4F0;
+  --dream-panel-white: #FCFAFF;
+  --dream-base: #FAF9FD;
+  --dream-rule: #E4E0F1;
+  --prism-blue: #6443B9;
+  --prism-violet: #087668;
+}
+.nav { position: relative; z-index: 11; }
+.nav-actions { display: inline-flex; gap: 8px; align-items: center; flex: none; }
+.site-palette { position: relative; }
+.site-palette summary {
+  min-height: 40px; display: flex; align-items: center; gap: 6px; padding: 0 10px;
+  border: 1px solid var(--dream-rule); border-radius: 12px;
+  background: var(--dream-mist); font-size: 13px; color: var(--ink); cursor: pointer; list-style: none;
+}
+.site-palette summary::-webkit-details-marker { display: none; }
+.site-palette summary:hover, .site-palette[open] summary { background: var(--canvas); }
+.palette-dot {
+  width: 13px; height: 13px; flex: 0 0 13px; border-radius: 50%;
+  border: 1px solid rgb(27 37 54 / 14%); background: linear-gradient(135deg, var(--dream-blue), var(--dream-violet));
+}
+.palette-options {
+  position: absolute; top: calc(100% + 8px); right: 0; min-width: 174px;
+  padding: 6px; background: var(--page); border: 1px solid var(--dream-rule);
+  border-radius: 14px; box-shadow: var(--card-shadow);
+}
+.palette-options button {
+  display: flex; align-items: center; gap: 9px; width: 100%; min-height: 42px;
+  padding: 6px 9px; background: transparent; border: 0; border-radius: 8px; text-align: left;
+  white-space: nowrap; font-size: 13px; color: var(--ink);
+}
+.palette-options button:hover, .palette-options button[aria-pressed="true"] { background: var(--canvas); }
+.palette-options button[aria-pressed="true"]::after { margin-left: auto; color: var(--brand-ink); content: "✓"; }
+.palette-options [data-palette-option="blue"] .palette-dot { background: linear-gradient(135deg,#BED4FF,#D5C0FA); }
+.palette-options [data-palette-option="lake"] .palette-dot { background: linear-gradient(135deg,#B9E8E2,#BED4FF); }
+.palette-options [data-palette-option="violet"] .palette-dot { background: linear-gradient(135deg,#D5C0FA,#B9E8E2); }
+@media (max-width: 880px) {
+  .nav-actions { margin-left: auto; }
+  .site-palette summary { min-height: 44px; }
+}
+@media (max-width: 400px) {
+  .nav-inner { column-gap: 5px; }
+  .nav-actions { gap: 5px; }
+  .site-palette summary { padding-inline: 7px; gap: 4px; font-size: 11px; }
+}

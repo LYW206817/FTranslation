@@ -5,6 +5,9 @@ namespace FastTranslation.Core.Tests.Documents;
 
 public sealed class SegmentTranslatorTests
 {
+    // 用信号控制请求先后，超时只防止取消或断点回调失效时测试无限等待。
+    private static readonly TimeSpan OperationTimeout = TimeSpan.FromSeconds(10);
+
     private static DocumentSegment Segment(int index, string source, string part = "/word/document.xml") =>
         new(index, part + "#p" + index, source, null, SegmentStatus.Pending);
 
@@ -188,6 +191,135 @@ public sealed class SegmentTranslatorTests
         Assert.Equal("API Key 的额度或余额不足", failure.Message);
         // 并发上限 4：最多 4 个单元已经在飞，其余的都该被联动 token 叫停。
         Assert.InRange(calls, 1, 4);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stopping_four_active_units_cancels_the_queue_and_preserves_the_reason(bool quotaExhausted)
+    {
+        // 故意隔开段号，让四个请求占满并发名额，另两个必须排队。
+        var segments = Enumerable.Range(0, 6).Select(i => Segment(i * 2, "Section")).ToArray();
+        using var stop = new CancellationTokenSource(OperationTimeout);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blocked = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var progress = new InlineProgress();
+        var calls = 0;
+
+        Task<string> Translate(string _, CancellationToken token)
+        {
+            var call = Interlocked.Increment(ref calls);
+            if (call == 4) started.TrySetResult();
+            return (call == 1 ? first : blocked).Task.WaitAsync(token);
+        }
+
+        var running = SegmentTranslator.TranslateAsync(segments, Translate, progress, stop.Token).WaitAsync(OperationTimeout);
+        await started.Task.WaitAsync(stop.Token);
+        if (quotaExhausted)
+        {
+            first.SetException(new QuotaExhaustedException("Fixture quota exhausted."));
+            var failure = await Assert.ThrowsAsync<QuotaExhaustedException>(() => running);
+            Assert.Equal("Fixture quota exhausted.", failure.Message);
+            Assert.False(stop.IsCancellationRequested);
+        }
+        else
+        {
+            await stop.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+        }
+
+        Assert.Equal(4, calls);
+        Assert.Empty(progress.Values);
+    }
+
+    [Fact]
+    public async Task Units_finishing_out_of_order_report_completed_segments_but_return_source_order()
+    {
+        using var stop = new CancellationTokenSource(OperationTimeout);
+        var first = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var skipped = Segment(2, "42") with { Status = SegmentStatus.Skipped };
+        var saved = new List<int>();
+        var progress = new InlineProgress();
+
+        var translated = await SegmentTranslator.TranslateAsync(
+            [Segment(0, "north"), Segment(1, "south"), skipped, Segment(3, "east")],
+            (text, token) => text == "east" ? Task.FromResult("东") : first.Task.WaitAsync(token),
+            progress,
+            stop.Token,
+            done =>
+            {
+                saved.AddRange(done.Select(segment => segment.Index));
+                // 只有末段保存后才放行首包，避免依赖线程调度猜测完成顺序。
+                if (done[0].Index == 3) first.SetResult("北\n\n南");
+                return Task.CompletedTask;
+            });
+
+        Assert.Equal([3, 0, 1], saved);
+        Assert.Equal([1, 3], progress.Values);
+        Assert.Equal(["北", "南", null, "东"], translated.Select(segment => segment.Target));
+        Assert.Equal(skipped, translated[2]);
+    }
+
+    [Fact]
+    public async Task A_split_retry_reports_one_checkpoint_and_never_resubmits_a_missing_receipt()
+    {
+        var calls = new List<string>();
+        var progress = new InlineProgress();
+        var saved = new List<IReadOnlyList<DocumentSegment>>();
+
+        Task<string> Translate(string text, CancellationToken _)
+        {
+            calls.Add(text);
+            return calls.Count switch
+            {
+                // 上游超时不是用户取消；收到错段或丢失占位符的译文也必须整包重试。
+                1 => throw new OperationCanceledException("Fixture timeout."),
+                2 => Task.FromResult("一段"),
+                3 => Task.FromResult("甲\n\n乙\n\n丙"),
+                // 二分后首段已提交但无结果，重复送译可能导致重复计费。
+                4 => throw new GatewayResultUnavailableException("Fixture result unavailable."),
+                _ => Task.FromResult(text),
+            };
+        }
+
+        var translated = await SegmentTranslator.TranslateAsync(
+            [Segment(0, "alpha"), Segment(1, "beta `run()`"), Segment(2, "gamma")],
+            Translate,
+            progress,
+            CancellationToken.None,
+            done =>
+            {
+                saved.Add(done);
+                return Task.CompletedTask;
+            });
+
+        Assert.Equal([3, 3, 3, 1, 2], calls.Select(text => text.Split("\n\n").Length));
+        Assert.Equal(3, Assert.Single(progress.Values));
+        Assert.Equal<DocumentSegment>(translated, Assert.Single(saved));
+        Assert.Equal(SegmentStatus.Failed, translated[0].Status);
+        Assert.Equal([null, "beta `run()`", "gamma"], translated.Select(segment => segment.Target));
+    }
+
+    [Fact]
+    public async Task Checkpoint_failure_is_awaited_without_resending_a_completed_unit()
+    {
+        using var stop = new CancellationTokenSource(OperationTimeout);
+        var calls = new List<string>();
+        var writing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var written = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var running = SegmentTranslator.TranslateAsync([Segment(0, "chapter")], Echo(calls), null, stop.Token, _ =>
+        {
+            writing.SetResult();
+            return written.Task.WaitAsync(stop.Token);
+        });
+
+        await writing.Task.WaitAsync(stop.Token);
+        Assert.False(running.IsCompleted);
+        written.SetException(new IOException("Checkpoint interrupted."));
+        var failure = await Assert.ThrowsAsync<IOException>(() => running);
+        Assert.Equal("Checkpoint interrupted.", failure.Message);
+        Assert.Single(calls);
     }
 
     /// <summary>一个「只做回声」的假模型：合并请求原样返回，回切后每段仍是原文。</summary>

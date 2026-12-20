@@ -25,7 +25,11 @@
   <meta name="theme-color" content="#F8F7FF">
   <!-- v168：assets 缓存一年，脚本与样式都带内容摘要，避免新版页面配到旧入场逻辑。 -->
   <script>document.documentElement.dataset.siteTone = ["blue", "lake", "violet"][Math.floor(Math.random() * 3)];</script>
-  <link rel="stylesheet" href="assets/site.css?v=80998b31299e">
+  <!-- 保留原层叠顺序：基础与演示、内容区、屏幕适配、配色覆盖。并列加载，避免串行导入。 -->
+  <link rel="stylesheet" href="assets/site.css?v=d6b046e44bb2">
+  <link rel="stylesheet" href="assets/site-sections.css?v=6587554000fd">
+  <link rel="stylesheet" href="assets/site-responsive.css?v=82af742e8ec9">
+  <link rel="stylesheet" href="assets/site-tones.css?v=5ddba3eb9570">
   <script src="assets/site.js?v=6bdb4debc411" defer></script>
 </head>
 <body>

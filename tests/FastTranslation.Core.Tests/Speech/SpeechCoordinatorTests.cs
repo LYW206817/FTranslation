@@ -340,6 +340,62 @@ public sealed class SpeechCoordinatorTests
         Assert.Equal("蓝色的", Assert.Single(subtitles.Snapshot()).Target);
     }
 
+    [Fact]
+    public async Task Closing_while_waiting_for_ready_drops_buffered_audio_and_late_events()
+    {
+        var transport = new FakeTransport { AutoReady = false };
+        using var subtitles = new SpeechTranscriptService(Options());
+        await using var coordinator = new SpeechTranslationCoordinator(transport, subtitles, SilentTime);
+        using var closing = new CancellationTokenSource();
+        var failures = new List<string>();
+        coordinator.Failed += failures.Add;
+
+        var connecting = coordinator.StartAsync(Options(), closing.Token);
+        Assert.Equal(SpeechCoordinatorState.Connecting, coordinator.State);
+        coordinator.PushAudio([1, 2]);
+        closing.Cancel();
+        await connecting.WaitAsync(TimeSpan.FromSeconds(3));
+        await coordinator.StopAsync();
+
+        transport.Emit(new(SpeechTransportKind.Ready));
+        transport.Emit(new(SpeechTransportKind.Caption, 0, "Late.", Target: "迟到。"));
+        transport.Emit(new(SpeechTransportKind.Usage, Seconds: 7));
+        Assert.Empty(transport.SentAudio);
+        Assert.Empty(subtitles.Snapshot());
+        Assert.Empty(failures);
+        Assert.Equal(0d, coordinator.SessionSeconds);
+        Assert.False(coordinator.HasUnconfirmedTail);
+        Assert.Equal(SpeechCoordinatorState.Idle, coordinator.State);
+    }
+
+    [Fact]
+    public async Task Interrupted_stop_keeps_the_last_usage_and_draft_without_confirming_the_tail()
+    {
+        var transport = new FakeTransport();
+        using var subtitles = new SpeechTranscriptService(Options());
+        await using var coordinator = new SpeechTranslationCoordinator(transport, subtitles, SilentTime);
+        await coordinator.StartAsync(Options());
+        var stops = 0;
+        transport.OnStop = () =>
+        {
+            stops++;
+            transport.Emit(new(SpeechTransportKind.Usage, Seconds: 6));
+            transport.Emit(new(SpeechTransportKind.Caption, 0, "The harbor", Target: "港口"));
+            throw new IOException("The connection closed before confirmation.");
+        };
+
+        await coordinator.StopAsync();
+        await coordinator.StopAsync();
+        transport.Emit(new(SpeechTransportKind.Finished));
+        transport.Emit(new(SpeechTransportKind.Usage, Seconds: 9));
+
+        Assert.Equal(1, stops);
+        Assert.True(coordinator.HasUnconfirmedTail);
+        Assert.Equal(6d, coordinator.SessionSeconds);
+        Assert.Equal("港口", Assert.Single(subtitles.Snapshot()).Target);
+        Assert.Equal(SpeechCoordinatorState.Idle, coordinator.State);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         for (var i = 0; i < 500 && !condition(); i++)

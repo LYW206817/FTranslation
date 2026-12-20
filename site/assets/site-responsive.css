@@ -1,0 +1,326 @@
+main { overflow-x: clip; }
+@media (min-width: 1600px) { .hero-shell { padding-top: 88px; } }
+@media (max-width: 1020px) {
+  .hero-shell { grid-template-columns: 1fr; gap: 28px; padding-top: 44px; }
+  .hero { text-align: center; }
+  .hero h1 { font-size: clamp(44px, 7.7vw, 65px); }
+  .hero h1 br { display: none; }
+  .hero-actions { justify-content: center; }
+}
+@media (max-width: 1100px) {
+  .nav-inner { gap: 20px; }
+  .nav nav { gap: 17px; }
+  .nav nav a { font-size: 12px; }
+  .brand { font-size: 16px; }
+  .demo-tabs button { padding-inline: 12px; }
+  .demo-stage { padding-inline: 22px; }
+  .reader-body { padding-inline: 24px; }
+  .reader-body h2 { font-size: 23px; }
+  .language-pair { font-size: 8px; }
+  .learning-grid { gap: 45px; }
+  .speech-feature, .reading-feature { gap: 32px; padding: 32px; }
+  .plans { gap: 13px; padding-inline: 7px; }
+  .plan { padding-inline: 18px; }
+  .quota { font-size: 11px; }
+  .plan li, .plan-for { font-size: 10px; }
+  .download-section { gap: 60px; padding-inline: 46px; }
+}
+/* v160：窄屏保留完整导航，链接在独立一行内滚动，避免 v153 修复的入口丢失再次出现。 */
+@media (max-width: 880px) {
+  .nav-inner { flex-wrap: wrap; gap: 0 16px; padding-top: 8px; }
+  .nav-download { margin-left: auto; min-height: 44px; }
+  .nav nav { order: 3; width: 100%; margin: 2px 0 0; overflow-x: auto; gap: 25px; scrollbar-width: none; }
+  .nav nav::-webkit-scrollbar { display: none; }
+  .nav nav a { flex: 0 0 auto; min-height: 44px; font-size: 12px; }
+  .brand { font-size: 17px; }
+  .demo-stage { padding: 30px 26px 24px; }
+  .reader-window { width: 78%; }
+  .translation-card { width: 52%; padding: 17px; }
+  .reader-body h2 { font-size: 21px; }
+  .reader-body > p:not([class]) { font-size: 11px; }
+  .reader-selection { font-size: 19px; }
+  .language-pair { display: none; }
+  .scene-note { margin-top: 38px; }
+  .dictionary-demo { top: 95px; }
+  .image-result { top: 90px; }
+  .image-reader { width: 75%; }
+  .contexts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sample-slide h2 { font-size: 33px; }
+  .section { padding-block: 70px; }
+  .section-heading { gap: 25px; }
+  .section-heading > p { max-width: 300px; font-size: 12px; }
+  .feature-copy { padding: 25px 25px 0; }
+  .feature-copy h3 { font-size: 25px; }
+  .feature-copy > p { font-size: 14px; }
+  .feature-label { font-size: 12px; }
+  .feature-label kbd { font-size: 10px; }
+  .capture-art { padding-inline: 24px; }
+  .capture-original > p { font-size: 17px; }
+  .capture-translated { right: 22px; padding-inline: 17px; }
+  .capture-translated > p { font-size: 20px; }
+  .feature-footnote { padding-inline: 25px; font-size: 12px; }
+  .document-art { padding: 18px; }
+  .document-sheet { padding: 11px; }
+  .document-sheet > span { font-size: 8px; }
+  .file-transfer { margin-inline: 8px; }
+  .reading-feature { gap: 25px; padding: 18px 25px; }
+  .reading-example { font-size: 17px; padding-left: 18px; }
+  .reading-feature .feature-copy h3 { font-size: 23px; }
+  .speech-feature { gap: 25px; padding: 28px; }
+  .subtitle-art { padding: 20px; }
+  .subtitle-art .cue { font-size: 16px; }
+  .speech-feature .feature-copy h3 { font-size: 26px; }
+  .learning-section { padding-block: 65px; }
+  .learning-grid { gap: 30px; }
+  .learning-copy > p { font-size: 14px; }
+  .learning-points li { font-size: 11px; }
+  .learning-copy .entitlement-note { font-size: 10px; }
+  .review-sample { margin-inline: 10px; padding: 17px; }
+  .review-ratings small { font-size: 8px; }
+  .interface-notes { gap: 23px; font-size: 11px; }
+  .plans { grid-template-columns: repeat(2, 1fr); gap: 32px 22px; padding: 12px 8px 22px; }
+  .plan:nth-child(n) { --plan-rise: 0px; --plan-angle: -1deg; }
+  .plan:nth-child(2n) { --plan-angle: 1deg; }
+  .plan { padding: 28px; }
+  .plan li, .plan-for { font-size: 12px; }
+  .quota { font-size: 13px; }
+  .faq-section { grid-template-columns: 1fr 1.4fr; gap: 35px; }
+  .faq-section h2 { font-size: 26px; }
+  .faq-list summary { font-size: 12px; }
+  .download-section { gap: 30px; padding: 36px; }
+  .download-intro h2 { font-size: 29px; }
+  .download-option { padding: 17px; }
+  .download-option strong { font-size: 15px; }
+  .download-icon { width: 34px; height: 34px; }
+}
+/* v170：数值和单位要留在同一行，平板窄屏也先切成单列。 */
+@media (max-width: 760px) {
+  .speech-feature, .reading-feature { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .speech-steps { margin: 18px 0; }
+  .speech-steps li { padding-left: 36px; }
+  .speech-steps li + li { margin-top: 14px; }
+  .speech-steps li:not(:last-child)::after { bottom: -8px; }
+  .product-advantages { grid-template-columns: 1fr; gap: 9px; margin-top: 12px; }
+  .product-advantages li { gap: 12px; padding: 16px; }
+  .advantage-icon { flex-basis: 36px; height: 36px; }
+  .advantage-title strong { font-size: 17px; }
+}
+@media (max-width: 600px) {
+  .wrap { width: calc(100% - 36px); }
+  .js main .wrap, .js .footer { width: calc(100% - 48px); margin-inline: 16px 32px; }
+  .section-nav { margin-right: 2px; }
+  .nav-inner { width: calc(100% - 32px); }
+  .brand { font-size: 16px; gap: 7px; }
+  .brand img { width: 28px; height: 28px; }
+  .nav-download { padding-inline: 12px; font-size: 11px; gap: 9px; }
+  .nav nav { gap: clamp(12px, 4vw, 24px); margin-top: 6px; }
+  .nav nav a { font-size: 11px; }
+  .hero-shell { padding-block: 24px 16px; gap: 19px; }
+  .hero { text-align: left; }
+  .release-pill { font-size: 10px; }
+  .release-version { font-size: 9px; }
+  .hero h1 { font-size: clamp(40px, 9vw, 56px); margin-top: 18px; }
+  .hero h1 br { display: initial; }
+  .hero-lede { font-size: 13px; margin-top: 10px; line-height: 1.9; }
+  .hero-actions { justify-content: flex-start; gap: 8px; margin-top: 21px; }
+  .hero-actions .button { min-height: 44px; padding-inline: 13px; font-size: 11px; gap: 8px; }
+  .hero-actions .icon { width: 15px; height: 15px; }
+  .hero-meta { font-size: 9px; margin-top: 10px; }
+  .showcase { border-radius: 14px; }
+  .demo-header { padding: 9px 14px; font-size: 10px; }
+  .demo-tabs { gap: 2px; padding: 9px 6px; }
+  .demo-tabs button { flex: 1; padding-inline: 0; font-size: 12px; }
+  .demo-tabs .icon { display: none; }
+  .demo-stage:has(#demo-live:not([hidden])) { padding: 12px; }
+  #demo-live { padding: 12px; min-height: 258px; border-radius: 10px; }
+  .live-window { padding: 4px 11px 12px; border-radius: 10px; }
+  .live-bar { font-size: 10px; gap: 4px; }
+  .live-bar .icon { width: 16px; }
+  .history-toggle { min-width: 48px; padding: 0 8px; font-size: 12px; }
+  .cue { font-size: 15px; margin-top: 8px; }
+  .cue span { font-size: 12px; }
+  .live-window > [hidden] + .cue { font-size: 18px; }
+  .live-window > [hidden] + .cue span { font-size: 13px; }
+  .demo-stage { padding: 22px 16px 18px; min-height: 0; }
+  .demo-panel { min-height: 0; padding-bottom: 0; }
+  .reader-window { width: 100%; border-radius: 9px; }
+  .window-bar { padding-inline: 12px; height: 31px; font-size: 8px; }
+  .window-dots { width: 30px; gap: 4px; }
+  .window-dots i { width: 5px; height: 5px; }
+  .reader-body { padding: 19px 17px 17px; }
+  .reader-category { font-size: 9px; }
+  .reader-body h2 { font-size: 20px; margin-top: 6px; }
+  .reader-body > p:not([class]) { font-size: 10px; }
+  #demo-sentence .reader-body > p:not([class]) { display: none; }
+  .reader-selection { font-size: 18px; margin-top: 13px; }
+  .floating-toolbar { margin: 12px 0 0; }
+  .toolbar-action { font-size: 11px; padding-inline: 8px; }
+  .reader-body > .reader-bottom { display: none; }
+  .translation-card { position: relative; top: auto; right: auto; width: calc(100% - 16px); padding: 17px; margin: -2px 0 0 16px; border-radius: 10px; }
+  .result-top { font-size: 10px; }
+  .language-pair { display: flex; font-size: 8px; }
+  .source-line { margin-top: 14px; font-size: 11px; }
+  #sentence-result .source-line { display: none; }
+  #sentence-result .translated-line { margin-top: 9px; }
+  .translated-line { font-size: 23px; }
+  .result-bottom { margin-top: 18px; padding-top: 12px; gap: 12px; font-size: 9px; }
+  .scene-note { max-width: none; font-size: 9px; margin: 18px 0 0 3px; gap: 7px; }
+  .note-line { width: 14px; }
+  .demo-caption { padding: 12px 15px; flex-direction: column; align-items: flex-start; gap: 5px; font-size: 10px; }
+  .demo-caption > span { font-size: 8px; padding-left: 14px; }
+  .demo-caption p { flex-wrap: wrap; }
+  .demo-reset { font-size: 10px; }
+  .stage-orbit { display: none; }
+  .caption-dot { width: 5px; height: 5px; }
+  .word-reader .reader-body { min-height: 0; padding-block: 20px; }
+  .word-reader .reader-body h2 { font-size: 30px; margin-bottom: 12px; }
+  .dictionary-demo { margin-top: -2px; }
+  .dictionary-demo h3 { font-size: 24px; margin-top: 12px; }
+  .dictionary-meaning { font-size: 14px; }
+  .dictionary-demo .result-bottom { margin-top: 15px; }
+  .image-reader { width: 100%; }
+  .sample-slide { min-height: 208px; padding: 25px 28px; }
+  .sample-slide h2 { font-size: 30px; }
+  .capture-frame { inset: 48px 22% 52px 17px; }
+  .image-result .translated-line { font-size: 22px; }
+  .image-result .translated-line br { display: none; }
+  .image-result-label { margin-top: 11px; }
+  .image-result .result-bottom { margin-top: 15px; }
+  .contexts { gap: 9px; }
+  .contexts a { gap: 8px; min-height: 63px; padding: 9px; }
+  .contexts strong { font-size: 12px; }
+  .context-icon { flex-basis: 30px; height: 30px; }
+  .context-icon .icon { width: 16px; height: 16px; }
+  .contexts .context-arrow { width: 13px; height: 13px; }
+  .scroll-reveal { --reveal-side: 20px; --reveal-rise: 22px; }
+  .section { padding-block: 52px; }
+  .section-heading { display: block; margin-bottom: 25px; }
+  .section-heading h2, .learning-copy h2 { font-size: 30px; }
+  .section-heading > p { max-width: none; margin-top: 17px; font-size: 12px; }
+  .feature-grid { grid-template-columns: 1fr; gap: 16px; }
+  .feature-copy { padding: 26px 25px 0; }
+  .feature-copy h3 { font-size: 27px; margin-top: 13px; }
+  .feature-copy > p { font-size: 12px; }
+  .feature-label { font-size: 11px; }
+  .feature-label kbd { font-size: 9px; }
+  .capture-art { height: 230px; }
+  .capture-original > p { font-size: 19px; }
+  .capture-translated > p { font-size: 22px; }
+  .feature-footnote { font-size: 9px; padding-bottom: 20px; }
+  .document-art { height: 235px; padding-inline: 25px; }
+  .document-sheet { max-width: 155px; padding: 13px; }
+  .document-sheet > span { font-size: 9px; }
+  .speech-feature { padding: 22px 18px; gap: 16px; }
+  .speech-feature .feature-copy h3 { font-size: 24px; }
+  .speech-steps strong { font-size: 15px; }
+  .speech-steps p { line-height: 1.65; }
+  .speech-note, .history-scope { font-size: 12px; line-height: 1.65; }
+  .history-scope { margin-top: 12px; }
+  .lesson-sky { min-height: 88px; padding: 12px 16px; margin-bottom: 8px; }
+  .lesson-sky strong { font-size: 18px; max-width: 64%; }
+  .subtitle-art { padding: 13px; }
+  .subtitle-art .cue span { font-size: 14px; }
+  .subtitle-progress { margin-top: 14px; }
+  .reading-feature { gap: 16px; padding: 18px 16px 6px; }
+  .feature-card .feature-copy h3 { font-size: 24px; }
+  #features .feature-copy > p, #features .section-heading > p { font-size: 14px; }
+  #features .feature-footnote { font-size: 12px; }
+  .subtitle-art .waveform { gap: 2px; }
+  .learning-section { padding-block: 50px; }
+  .learning-grid { grid-template-columns: 1fr; gap: 32px; }
+  .learning-copy > p { font-size: 14px; max-width: none; margin-top: 17px; }
+  .learning-points { margin-top: 19px; }
+  .learning-points li { font-size: 12px; }
+  .section-label { font-size: 11px; margin-bottom: 12px; }
+  .learning-copy .entitlement-note { margin-top: 18px; font-size: 12px; }
+  .learning-visual { max-width: 430px; margin: auto; }
+  .review-sample { margin-left: 20px; margin-right: 8px; padding: 20px; }
+  .review-ratings small { font-size: 9px; }
+  .review-sample > p { font-size: 17px; }
+  .interface-toolbar { margin-bottom: 12px; }
+  .interface-toolbar > span { font-size: 10px; }
+  .accent-switch button { padding-inline: 11px; font-size: 10px; }
+  .app-preview { padding: 9px 9px 0; border-radius: 10px; }
+  .app-preview img { border-radius: 4px; }
+  .app-preview figcaption { font-size: 9px; padding: 10px 0; }
+  .interface-notes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; width: fit-content; margin: 20px auto 0; font-size: 10px; }
+  .plans-section { padding-block: 50px; }
+  .center-heading { margin-bottom: 32px; }
+  .center-heading h2 { font-size: 27px; }
+  .center-heading > p { font-size: 12px; margin-top: 15px; }
+  .plans { gap: 29px 14px; }
+  .plan { padding: 22px 15px; border-radius: 10px; }
+  .plan h3 { font-size: 21px; }
+  .plan-for { font-size: 10px; }
+  .price { font-size: 31px; margin-top: 19px; }
+  .price > span, .quota { font-size: 10px; }
+  .plan-button { font-size: 11px; min-height: 40px; margin-top: 18px; }
+  .plan ul { margin-top: 18px; padding-top: 12px; }
+  .plan li { font-size: 10px; padding-left: 12px; line-height: 1.8; }
+  .plan-recommend { left: 18px; font-size: 10px; }
+  .plans-note { font-size: 10px; text-align: left; margin-top: 22px; }
+  .faq-section { grid-template-columns: 1fr; gap: 28px; }
+  .faq-section h2 { font-size: 28px; }
+  .text-link { margin-top: 14px; font-size: 11px; }
+  .faq-list summary { min-height: 62px; font-size: 12px; }
+  .faq-list details > p { font-size: 12px; }
+  .download-section { grid-template-columns: 1fr; gap: 28px; padding: 30px 23px; border-radius: 14px; }
+  .download-intro > img { width: 46px; height: 46px; margin-bottom: 20px; }
+  .download-intro h2 { font-size: 29px; }
+  .download-intro > p { font-size: 11px; }
+  .download-option { padding: 18px; }
+  .download-option strong { font-size: 16px; }
+  .download-filename, .download-help { font-size: 9px; }
+  .footer { display: block; padding-block: 37px 25px; margin-top: 12px; }
+  .footer .brand { font-size: 15px; }
+  .footer-links { margin-top: 30px; gap: 15px 20px; font-size: 10px; }
+  .footer .footer-links > span { font-size: 10px; }
+}
+@media (max-width: 480px) {
+  .nav nav { gap: 0; justify-content: space-between; }
+  .plans { grid-template-columns: 1fr; gap: 30px; }
+  .plan:nth-child(n) { --plan-angle: -.6deg; }
+  .plan:nth-child(2n) { --plan-angle: .6deg; }
+  .plan { padding: 25px; }
+  .plan-for, .plan li { font-size: 12px; }
+  .price { font-size: 36px; }
+  .price > span, .quota { font-size: 13px; }
+  .plan-button { font-size: 13px; min-height: 44px; }
+  .hero-lede { font-size: 14px; }
+  .hero-actions .button { font-size: 12px; }
+  .nav nav a { font-size: 12px; }
+}
+@media (max-width: 360px) {
+  .hero-actions .button { padding-inline: 10px; }
+  .demo-tabs button { font-size: 11px; }
+  .hero h1 { font-size: 38px; }
+  .hero-lede { font-size: 13px; }
+  .subtitle-art .waveform { gap: 1px; }
+  .subtitle-art .waveform i { width: 2px; }
+  .speech-feature { padding-inline: 14px; }
+  .feature-card .feature-copy { padding-inline: 18px; }
+  .document-art { padding-inline: 14px; }
+  .review-sample { margin-inline: 0; padding: 14px; }
+  .reader-body h2 { font-size: 18px; }
+  .reader-body > p:not([class]) br { display: none; }
+  .translation-card .language-pair { display: none; }
+  .plan { padding-inline: 12px; }
+  .download-section { padding-inline: 18px; }
+}
+@media (max-width: 380px), (min-width: 601px) and (max-width: 720px) {
+  .document-sheet { padding-inline: 7px; }
+  .capture-original { padding: 14px; }
+  .capture-original > p { font-size: 16px; }
+  .capture-translated { right: 16px; padding-inline: 12px; min-width: 39%; }
+  .capture-translated > p { font-size: 19px; }
+}
+@media (forced-colors: active) {
+  .hero h1 > span { -webkit-text-fill-color: currentColor; }
+}
+/* 系统选择减少动态时保留最终内容，反馈只通过颜色与文字表达。 */
+@media (prefers-reduced-motion: reduce) {
+  .page-scroll { scroll-behavior: auto; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .scroll-reveal { opacity: 1; translate: none; }
+  .plan:nth-child(n), .plan:focus-within { transform: none; }
+}
