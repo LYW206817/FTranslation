@@ -67,25 +67,46 @@ public sealed partial class ImageResultWindow : IDisposable
     private const string PictureLoadingText = "正在生成译图~";
 
     private readonly Window _window;
-    private readonly TextBlock _caption;
-    private readonly Image _image;
-    private readonly Grid _imageHost;
-    private readonly StackPanel _loadingPanel;
-    private readonly TextBlock _loadingText;
+    private readonly TextBlock _caption = new TextBlock
+    {
+        FontSize = 13,
+        VerticalAlignment = VerticalAlignment.Center,
+        TextTrimming = TextTrimming.CharacterEllipsis,
+    }.Bind(TextBlock.ForegroundProperty, FtTheme.Keys.TextPrimary);
+    private readonly Image _image = new() { Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
+    private readonly StackPanel _loadingPanel = new()
+    {
+        VerticalAlignment = VerticalAlignment.Center,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        Visibility = Visibility.Collapsed,
+    };
+    private readonly TextBlock _loadingText = new TextBlock
+    {
+        Text = LoadingText,
+        FontSize = 13,
+        HorizontalAlignment = HorizontalAlignment.Center,
+    }.Bind(TextBlock.ForegroundProperty, FtTheme.Keys.TextSecondary);
     private readonly Ellipse _spinner;
     private readonly RotateTransform _spinnerRotate = new();
     private readonly DockPanel _header;
-    private readonly StackPanel _textHost;
+    private readonly StackPanel _textHost = new() { VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed };
     private readonly DockPanel _recognizedHost;
-    private readonly TextBox _recognized;
+    // OCR 偶尔认错字符，原文允许修正。已有译文对应识别时的原文，只读但可以选中。
+    private readonly TextBox _recognized = ResultTextBox(isReadOnly: false);
     private readonly DockPanel _translatedHost;
-    private readonly TextBox _translated;
-    private readonly Button _copy;
-    private readonly Button _saveAs;
-    private readonly Button _saveNote;
-    private readonly RowDefinition _imageRow;
-    private readonly RowDefinition _textRow;
-    private readonly TextBlock _noteStatus;
+    private readonly TextBox _translated = ResultTextBox(isReadOnly: true);
+    private readonly Button _copy = Pill("复制图片", FtTheme.Primary());
+    private readonly Button _saveAs = Pill("另存为…", FtTheme.Ghost());
+    private readonly Button _saveNote = Pill("保存到单词本", FtTheme.Ghost());
+    private readonly RowDefinition _imageRow = new() { Height = new GridLength(1, GridUnitType.Star) };
+    private readonly RowDefinition _textRow = new() { Height = GridLength.Auto };
+    // 保存反馈留在窗口里，用户不必到通知区找托盘气泡。
+    private readonly TextBlock _noteStatus = new()
+    {
+        FontSize = 12,
+        VerticalAlignment = VerticalAlignment.Bottom,
+        TextTrimming = TextTrimming.CharacterEllipsis,
+    };
 
     private byte[]? _jpegBytes;
     private ImageNoteContext _noteContext = ImageNoteContext.Empty;
@@ -103,109 +124,14 @@ public sealed partial class ImageResultWindow : IDisposable
 
     public ImageResultWindow()
     {
-        _caption = new TextBlock
-        {
-            FontSize = 13,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-        }.Bind(TextBlock.ForegroundProperty, FtTheme.Keys.TextPrimary);
-        _image = new Image { Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
-
-        _spinner = new Ellipse
-        {
-            Width = 18,
-            Height = 18,
-            StrokeThickness = 2,
-            // 虚线单位是线宽的倍数：{34,10} 等于「68 虚线 + 20 空隙」，而 18px 圆的周长只有 56，
-            // 整圈画满没有空隙，转起来看像素几乎不变（实测四帧只差 4 个像素）。改成三段短弧才看得见转。
-            StrokeDashArray = new DoubleCollection { 6, 2.5 },
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0, 0, 0, 12),
-            RenderTransform = _spinnerRotate,
-            RenderTransformOrigin = new Point(0.5, 0.5),
-            Visibility = Visibility.Collapsed,
-        }.Bind(Shape.StrokeProperty, FtTheme.Keys.Brand);
-        _loadingText = new TextBlock
-        {
-            Text = LoadingText,
-            FontSize = 13,
-            HorizontalAlignment = HorizontalAlignment.Center,
-        }.Bind(TextBlock.ForegroundProperty, FtTheme.Keys.TextSecondary);
-        _loadingPanel = new StackPanel
-        {
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Visibility = Visibility.Collapsed,
-        };
-        _loadingPanel.Children.Add(_spinner);
-        _loadingPanel.Children.Add(_loadingText);
-
-        // 转圈和图片同一格：等待时占位、出图时互换，窗口尺寸不变，不会先缩后张
-        _imageHost = new Grid();
-        _imageHost.Children.Add(_image);
-        _imageHost.Children.Add(_loadingPanel);
-
-        _copy = Pill("复制图片", FtTheme.Primary());
-        _copy.Click += (_, _) => CopyImage();
-        _saveAs = Pill("另存为…", FtTheme.Ghost());
-        _saveAs.Click += (_, _) => SaveImage();
-
-        _saveNote = Pill("保存到单词本", FtTheme.Ghost());
-        _saveNote.Click += (_, _) => RequestSave();
-        var close = Pill("关闭", FtTheme.PillGhost());
-        close.Click += (_, _) => Hide();
-
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        actions.Children.Add(_copy);
-        actions.Children.Add(_saveAs);
-        actions.Children.Add(_saveNote);
-        actions.Children.Add(close);
-
-        _header = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-        DockPanel.SetDock(actions, Dock.Right);
-        _header.Children.Add(actions);
-        _header.Children.Add(_caption);
-
-        // 保存结果只在窗内给一句：托盘气泡会跟着别的通知排队，用户盯着窗口时看不到
-        _noteStatus = new TextBlock
-        {
-            FontSize = 12,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-        };
-        // OCR 偶尔认错字符，原文允许修正。已有译文对应的是识别时的原文，显示为可选中的只读文本。
-        _recognized = ResultTextBox(isReadOnly: false);
-        _translated = ResultTextBox(isReadOnly: true);
+        _spinner = CreateSpinner(_spinnerRotate);
+        _header = CreateHeader();
         _recognizedHost = CreateTextPanel("识别到的原文（可修改后保存）", "调整原文高度", _recognized, _noteStatus);
         _translatedHost = CreateTextPanel("译文", "调整译文高度", _translated);
-        _textHost = new StackPanel { VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed };
         _textHost.Children.Add(_recognizedHost);
         _textHost.Children.Add(_translatedHost);
 
-        _imageRow = new RowDefinition { Height = new GridLength(1, GridUnitType.Star) };
-        _textRow = new RowDefinition { Height = GridLength.Auto };
-        var content = new Grid { Margin = ContentMargin };
-        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        content.RowDefinitions.Add(_imageRow);
-        content.RowDefinitions.Add(_textRow);
-        content.Children.Add(_header);
-        content.Children.Add(_imageHost);
-        Grid.SetRow(_imageHost, 1);
-        content.Children.Add(_textHost);
-        Grid.SetRow(_textHost, 2);
-
-        var outer = new Grid();
-        outer.Children.Add(content);
-        AddResizeGrips(outer);
-
-        var root = new Border
-        {
-            BorderThickness = WindowBorder,
-            CornerRadius = new CornerRadius(10),
-            Child = outer,
-        }.Bind(Border.BackgroundProperty, FtTheme.Keys.Surface)
-         .Bind(Border.BorderBrushProperty, FtTheme.Keys.Hair);
-
+        var root = CreateContent();
         _window = new Window
         {
             WindowStyle = WindowStyle.None,
@@ -222,6 +148,79 @@ public sealed partial class ImageResultWindow : IDisposable
         };
         FtTheme.Attach(_window);
         SizeToDefault();
+        BindWindowEvents(root);
+    }
+
+    private static Ellipse CreateSpinner(RotateTransform rotation) => new Ellipse
+    {
+        Width = 18,
+        Height = 18,
+        StrokeThickness = 2,
+        // 虚线单位是线宽的倍数：{34,10} 等于「68 虚线 + 20 空隙」，而 18px 圆的周长只有 56，
+        // 整圈画满没有空隙，转起来看像素几乎不变（实测四帧只差 4 个像素）。改成三段短弧才看得见转。
+        StrokeDashArray = new DoubleCollection { 6, 2.5 },
+        HorizontalAlignment = HorizontalAlignment.Center,
+        Margin = new Thickness(0, 0, 0, 12),
+        RenderTransform = rotation,
+        RenderTransformOrigin = new Point(0.5, 0.5),
+        Visibility = Visibility.Collapsed,
+    }.Bind(Shape.StrokeProperty, FtTheme.Keys.Brand);
+
+    private Grid CreateImageHost()
+    {
+        _loadingPanel.Children.Add(_spinner);
+        _loadingPanel.Children.Add(_loadingText);
+
+        // 转圈和图片同一格：等待时占位、出图时互换，窗口尺寸不变，不会先缩后张。
+        return new Grid { Children = { _image, _loadingPanel } };
+    }
+
+    private DockPanel CreateHeader()
+    {
+        _copy.Click += (_, _) => CopyImage();
+        _saveAs.Click += (_, _) => SaveImage();
+        _saveNote.Click += (_, _) => RequestSave();
+        var close = Pill("关闭", FtTheme.PillGhost());
+        close.Click += (_, _) => Hide();
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Children = { _copy, _saveAs, _saveNote, close },
+        };
+        DockPanel.SetDock(actions, Dock.Right);
+        return new DockPanel { Margin = new Thickness(0, 0, 0, 10), Children = { actions, _caption } };
+    }
+
+    private Border CreateContent()
+    {
+        var imageHost = CreateImageHost();
+        var content = new Grid { Margin = ContentMargin };
+        content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        content.RowDefinitions.Add(_imageRow);
+        content.RowDefinitions.Add(_textRow);
+        content.Children.Add(_header);
+        content.Children.Add(imageHost);
+        Grid.SetRow(imageHost, 1);
+        content.Children.Add(_textHost);
+        Grid.SetRow(_textHost, 2);
+
+        var outer = new Grid();
+        outer.Children.Add(content);
+        AddResizeGrips(outer);
+
+        return new Border
+        {
+            BorderThickness = WindowBorder,
+            CornerRadius = new CornerRadius(10),
+            Child = outer,
+        }.Bind(Border.BackgroundProperty, FtTheme.Keys.Surface)
+         .Bind(Border.BorderBrushProperty, FtTheme.Keys.Hair);
+    }
+
+    private void BindWindowEvents(Border root)
+    {
         _window.SizeChanged += (_, _) => FitTextPanels();
 
         // 无边框窗口没有标题栏可抓：标题条和图片区的空白都用来拖动。

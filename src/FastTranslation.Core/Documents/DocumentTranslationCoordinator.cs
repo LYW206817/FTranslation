@@ -24,6 +24,8 @@ public sealed record DocumentPreview(DocumentFormat Format, int TotalSegments, l
 /// </summary>
 public sealed class DocumentTranslationCoordinator
 {
+    private const int PartialSaveIntervalMs = 10_000;
+
     private readonly Func<DocumentFormat, IDocumentTranslator> _translatorFactory;
     private readonly Func<string, string, Guid, CancellationToken, Task<string>> _translateText;
     private readonly Func<string?> _outputDirectory;
@@ -114,113 +116,6 @@ public sealed class DocumentTranslationCoordinator
         }
     }
 
-    private async Task RunCoreAsync(
-        string sourcePath,
-        string targetLanguage,
-        int? remainingChars,
-        CancellationToken cancellationToken)
-    {
-        var loaded = await LoadAsync(sourcePath, cancellationToken).ConfigureAwait(false);
-        if (loaded is null) return;
-
-        var (_, translator, segments, chars) = loaded.Value;
-        var outputPath = BuildOutputPath(sourcePath, targetLanguage);
-        var job = new DocumentJob(sourcePath, outputPath, targetLanguage, segments, _checkpointDirectory);
-        await job.TryRestoreCheckpointAsync(cancellationToken).ConfigureAwait(false);
-
-        // v127: 预检按「回填断点后真正还要译的段」算。原来先按整份文件预检、再读断点，
-        // 续译时会把已经译好（且已经付过额度）的段再算一遍，剩余额度不够就整份拒绝。
-        // 预检仍必须在开始翻译之前：译到 80% 才发现额度不够，用户既拿不到完整文档，
-        // 已经花掉的额度也退不回来。
-        var pendingChars = CountChars(job.Segments);
-        if (remainingChars is { } remaining && pendingChars > remaining)
-        {
-            _reportError(string.Format(
-                CultureInfo.InvariantCulture,
-                "本月剩余额度只够 {0:N0} 字符，本次还需译 {1:N0} 字符",
-                remaining,
-                pendingChars));
-            return;
-        }
-
-        var total = job.TotalSegments;
-        var translatable = job.Segments.Count(segment => segment.Status != SegmentStatus.Skipped);
-        var pending = job.Segments.Count(segment => segment.NeedsTranslation);
-        var alreadyDone = translatable - pending;
-        var translate = BuildTranslate(targetLanguage);
-        // 进度直接回调，不走 Progress<T>：Progress 会投递到捕获的同步上下文，
-        // 在 WPF 里就等于「每译完一段切一次 UI 线程」，而回调方自己会切。
-        // 分母用「可译段」而不是总段：Skipped 段永远不会完成，否则进度到不了 100%；
-        // 分子加上断点里已译好的段，续译才不会从 0 开始。
-        var progress = new InlineProgress(done =>
-            _progress(
-                translatable == 0 ? 1 : Math.Clamp((double)(alreadyDone + done) / translatable, 0, 1),
-                alreadyDone + done,
-                translatable));
-        _progress(0, alreadyDone, translatable);
-
-        var partial = new Dictionary<int, DocumentSegment>();
-        var partialGate = new object();
-        using var saveGate = new SemaphoreSlim(1, 1);
-        long lastSavedAt = 0;
-        const int PartialSaveIntervalMs = 10_000;
-
-        var translated = await SegmentTranslator.TranslateWithOperationIdAsync(
-                job.Segments, translate, progress, cancellationToken, SavePartialAsync)
-            .ConfigureAwait(false);
-        var finished = new DocumentJob(sourcePath, outputPath, targetLanguage, translated, _checkpointDirectory);
-
-        await translator.WriteBackAsync(sourcePath, outputPath, translated, cancellationToken).ConfigureAwait(false);
-        // 还有失败段时保留断点：点「重试」要只补译失败段，不能把已经扣过额度的段全部重译。
-        // 全部成功才删，别在用户机器上留着译文副本。
-        var failed = translated.Where(segment => segment.Status == SegmentStatus.Failed).ToList();
-        if (failed.Count == 0)
-        {
-            finished.DeleteCheckpoint();
-        }
-        else
-        {
-            await finished.SaveCheckpointAsync(CancellationToken.None).ConfigureAwait(false);
-        }
-
-        // 未译段的明细随结果一起交出去：回写之后界面才知道该给用户列哪几段去重试。
-        // 译文本身不回传——它已经落在 outputPath 里了，再拷一遍只是白占内存。
-        _present(new DocumentJobResult(outputPath, total, failed.Count, chars) { Failed = failed });
-
-        // 翻译途中取消或额度中断时把已完成的单元落盘。逐批写整个断点会让一份大文档产生
-        // 几十倍 IO，所以最多 10 秒落一次；这个窗口内丢的进度最多重译十几秒。
-        async Task SavePartialAsync(IReadOnlyList<DocumentSegment> done)
-        {
-            lock (partialGate)
-            {
-                foreach (var segment in done) partial[segment.Index] = segment;
-            }
-            if (Environment.TickCount64 - Volatile.Read(ref lastSavedAt) < PartialSaveIntervalMs) return;
-            if (!await saveGate.WaitAsync(0).ConfigureAwait(false)) return;
-            try
-            {
-                if (Environment.TickCount64 - Volatile.Read(ref lastSavedAt) < PartialSaveIntervalMs) return;
-                DocumentSegment[] snapshot;
-                lock (partialGate)
-                {
-                    snapshot = [.. job.Segments.Select(segment =>
-                        partial.TryGetValue(segment.Index, out var translatedSegment) ? translatedSegment : segment)];
-                }
-                var partialJob = new DocumentJob(sourcePath, outputPath, targetLanguage, snapshot, _checkpointDirectory);
-                await partialJob.SaveCheckpointAsync(CancellationToken.None).ConfigureAwait(false);
-                Volatile.Write(ref lastSavedAt, Environment.TickCount64);
-            }
-            catch (Exception)
-            {
-                // 断点写盘失败只影响续译能力，不能把正在进行的翻译打断
-            }
-            finally
-            {
-                saveGate.Release();
-            }
-        }
-    }
-
     /// <summary>
     /// 只解析不翻译：界面在用户选中文件后拿它显示「N 段 / 预计消耗 X 字符」，
     /// 与其后的 <see cref="RunAsync"/> 共用同一条解析与校验路径，两处口径不可能走偏。
@@ -249,6 +144,97 @@ public sealed class DocumentTranslationCoordinator
         }
     }
 
+    private async Task RunCoreAsync(
+        string sourcePath,
+        string targetLanguage,
+        int? remainingChars,
+        CancellationToken cancellationToken)
+    {
+        var loaded = await LoadAsync(sourcePath, cancellationToken).ConfigureAwait(false);
+        if (loaded is not { } document) return;
+
+        var outputPath = BuildOutputPath(sourcePath, targetLanguage);
+        var job = new DocumentJob(sourcePath, outputPath, targetLanguage, document.Segments, _checkpointDirectory);
+        await job.TryRestoreCheckpointAsync(cancellationToken).ConfigureAwait(false);
+
+        // v127：断点里已完成的段只计入进度，不再计入预检，否则续译时会因已付费的段被拒绝。
+        var (pendingChars, translatable, alreadyDone) = MeasureSegments(job.Segments);
+        if (remainingChars is { } remaining && pendingChars > remaining)
+        {
+            _reportError(string.Format(CultureInfo.InvariantCulture,
+                "本月剩余额度只够 {0:N0} 字符，本次还需译 {1:N0} 字符", remaining, pendingChars));
+            return;
+        }
+
+        _progress(0, alreadyDone, translatable);
+        var progress = new InlineProgress(_progress, alreadyDone, translatable);
+        var translated = await TranslateSegmentsAsync(job, progress, cancellationToken).ConfigureAwait(false);
+        await ExportAsync(job, document, translated, cancellationToken).ConfigureAwait(false);
+    }
+
+    private Task<IReadOnlyList<DocumentSegment>> TranslateSegmentsAsync(
+        DocumentJob job, IProgress<int> progress, CancellationToken cancellationToken)
+    {
+        var partial = new Dictionary<int, DocumentSegment>();
+        var gate = new object();
+        var saving = false;
+        long lastSavedAt = 0;
+
+        // 合段、并发与重试由 SegmentTranslator 统一调度；原样传递操作标识，重试才能复用同一笔请求。
+        return SegmentTranslator.TranslateWithOperationIdAsync(job.Segments,
+            (text, operationId, token) => _translateText(text, job.TargetLanguage, operationId, token),
+            progress, cancellationToken, SavePartialAsync);
+
+        async Task SavePartialAsync(IReadOnlyList<DocumentSegment> done)
+        {
+            // 并发单元只在锁内登记结果和选出唯一写入者。按原文顺序取快照，锁外写盘，慢磁盘不挡其他单元。
+            lock (gate)
+            {
+                foreach (var segment in done) partial[segment.Index] = segment;
+                if (saving || Environment.TickCount64 - lastSavedAt < PartialSaveIntervalMs) return;
+                saving = true;
+            }
+
+            try
+            {
+                DocumentSegment[] snapshot;
+                lock (gate)
+                {
+                    snapshot = [.. job.Segments.Select(segment => partial.GetValueOrDefault(segment.Index, segment))];
+                }
+                // 用户取消或额度耗尽时仍要保存成功段；整份断点写盘开销高，只在写成后开始下一轮节流。
+                await WithSegments(job, snapshot).SaveCheckpointAsync(CancellationToken.None).ConfigureAwait(false);
+                lock (gate) lastSavedAt = Environment.TickCount64;
+            }
+            catch (Exception)
+            {
+                // 断点写盘失败只影响续译能力，不能把正在进行的翻译打断。
+            }
+            finally
+            {
+                lock (gate) saving = false;
+            }
+        }
+    }
+
+    private async Task ExportAsync(DocumentJob job, LoadedDocument document,
+        IReadOnlyList<DocumentSegment> translated, CancellationToken cancellationToken)
+    {
+        var finished = WithSegments(job, translated);
+        await document.Translator.WriteBackAsync(job.SourcePath, job.OutputPath, translated, cancellationToken)
+            .ConfigureAwait(false);
+
+        // 回写成功后才可删除断点；有失败段时保留成功段，重试就不会重复消耗额度。
+        var failed = translated.Where(segment => segment.Status == SegmentStatus.Failed).ToList();
+        if (failed.Count == 0) finished.DeleteCheckpoint();
+        else await finished.SaveCheckpointAsync(CancellationToken.None).ConfigureAwait(false);
+
+        _present(new DocumentJobResult(job.OutputPath, job.TotalSegments, failed.Count, document.Chars) { Failed = failed });
+    }
+
+    private DocumentJob WithSegments(DocumentJob job, IReadOnlyList<DocumentSegment> segments) =>
+        new(job.SourcePath, job.OutputPath, job.TargetLanguage, segments, _checkpointDirectory);
+
     /// <summary>
     /// 格式 → 大小 → 解析 → 内容上限，四道校验走完才把段交出去。
     /// 解析一次就把段与字符数一起带回来：只为显示预检再解析一遍，200 页 docx 要多花一秒。
@@ -270,7 +256,7 @@ public sealed class DocumentTranslationCoordinator
 
         var translator = _translatorFactory(format);
         var segments = await translator.LoadAsync(sourcePath, cancellationToken).ConfigureAwait(false);
-        var chars = CountChars(segments);
+        var chars = MeasureSegments(segments).PendingChars;
         var contentError = DocumentLimits.CheckContent(segments.Count, chars)
             ?? DocumentLimits.CheckSegments(segments);
         if (contentError is not null)
@@ -282,19 +268,28 @@ public sealed class DocumentTranslationCoordinator
         return new LoadedDocument(format, translator, segments, chars);
     }
 
-    /// <summary>解析结果三元组。<see cref="Chars"/> 是预计要花的额度，只算真正会送上去的段。</summary>
+    /// <summary>断点回填前的预览数据，<see cref="Chars"/> 不包含跳过的段。</summary>
     private readonly record struct LoadedDocument(
         DocumentFormat Format,
         IDocumentTranslator Translator,
         IReadOnlyList<DocumentSegment> Segments,
         long Chars);
 
-    private Func<string, Guid, CancellationToken, Task<string>> BuildTranslate(string targetLanguage) =>
-        (text, operationId, token) => _translateText(text, targetLanguage, operationId, token);
-
-    /// <summary>没译成的段与跳过（空白/纯数字）的段都不计额度：服务端也只按真正送上去的字数记账。</summary>
-    private static long CountChars(IReadOnlyList<DocumentSegment> segments) =>
-        segments.Where(segment => segment.NeedsTranslation).Sum(segment => (long)segment.Source.Length);
+    private static (long PendingChars, int Translatable, int AlreadyDone) MeasureSegments(
+        IReadOnlyList<DocumentSegment> segments)
+    {
+        long pendingChars = 0;
+        int translatable = 0, alreadyDone = 0;
+        foreach (var segment in segments)
+        {
+            // 跳过段不会收到完成回调，计入分母就永远到不了 100%。
+            if (segment.Status == SegmentStatus.Skipped) continue;
+            translatable++;
+            if (segment.NeedsTranslation) pendingChars += segment.Source.Length;
+            else alreadyDone++;
+        }
+        return (pendingChars, translatable, alreadyDone);
+    }
 
     /// <summary>
     /// 输出文件放用户选定的目录（默认源文件旁边），名字加语言后缀。
@@ -308,9 +303,13 @@ public sealed class DocumentTranslationCoordinator
         return Path.Combine(directory, $"{name}.{targetLanguage}{extension}");
     }
 
-    /// <summary>同步转发的进度实现：回调方负责切线程，这里不再套一层调度。</summary>
-    private sealed class InlineProgress(Action<int> report) : IProgress<int>
+    /// <summary>回调方负责切换到界面线程，避免 Progress 在每次报告时再投递一次。</summary>
+    private sealed class InlineProgress(Action<double, int, int> report, int alreadyDone, int total) : IProgress<int>
     {
-        public void Report(int value) => report(value);
+        public void Report(int value)
+        {
+            var done = alreadyDone + value;
+            report(total == 0 ? 1 : Math.Clamp((double)done / total, 0, 1), done, total);
+        }
     }
 }

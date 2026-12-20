@@ -27,7 +27,6 @@ public partial class PlanPage : UserControl
     private bool _canSubscribe = true;
     private bool _redeemHintIsError;
     private bool _selecting;
-    private bool _subscribed;
     private bool _hasTierChoice;
     private long _selectionSession = -1;
 
@@ -41,29 +40,8 @@ public partial class PlanPage : UserControl
     {
         InitializeComponent();
         _account = account;
-        // 页面常驻在 PageHost 里靠 Visibility 切换：订阅跟着可见性走，避免后台页空刷。
-        IsVisibleChanged += (_, e) => { if (e.NewValue is true) Activate(); else Deactivate(); };
-        Unloaded += (_, _) => Deactivate();
+        AccountPageEvents.Bind(this, account, Render, RenderUsage, OnAccountChanged);
         Render();
-    }
-
-    private void Activate()
-    {
-        if (!_subscribed)
-        {
-            _account.Changed += OnAccountChanged;
-            _account.UsageRefresh.Changed += RenderUsage;
-            _subscribed = true;
-        }
-        Render();
-    }
-
-    private void Deactivate()
-    {
-        if (!_subscribed) return;
-        _account.Changed -= OnAccountChanged;
-        _account.UsageRefresh.Changed -= RenderUsage;
-        _subscribed = false;
     }
 
     /// <summary>页面每次显示时由宿主调用；缓存的页面否则会变旧。</summary>
@@ -88,12 +66,11 @@ public partial class PlanPage : UserControl
 
     // 会话可能在本页第一次打开之后才到（启动恢复是异步的），所以迟到的变更
     // 必须重绘价格卡并重新询问用量
-    private void OnAccountChanged() => Dispatcher.BeginInvoke(() =>
+    private void OnAccountChanged()
     {
-        if (!IsVisible) return;
         Render();
         _account.UsageRefresh.EnsureLoaded();
-    });
+    }
 
     private void Render()
     {

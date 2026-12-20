@@ -3,10 +3,7 @@ using Xunit;
 
 namespace FastTranslation.Core.Tests;
 
-/// <summary>
-/// 与服务端 CredentialRulesTests 用同一组用例钉住同一规则:
-/// 服务端不引用 Core,代码无法共享,只能两边各写一份、用例保持一致。
-/// </summary>
+/// <summary>客户端只关心能否提交，服务端的具体错误码由 CredentialRulesTests 单独核对。</summary>
 public class EmailFormatTests
 {
     [Theory]

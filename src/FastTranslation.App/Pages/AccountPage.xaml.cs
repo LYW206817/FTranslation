@@ -19,7 +19,6 @@ public partial class AccountPage : UserControl
 
     private readonly AccountCoordinator _account;
     private bool _busy;
-    private bool _subscribed;
     private long? _devicesLoadingFor;
     private long _deviceLoadVersion;
     private long _renderedSession = -1;
@@ -34,9 +33,7 @@ public partial class AccountPage : UserControl
         SupportEmailText.Text = SupportEmail;
         SignedOutPanel.Initialize(account);
         SignedOutPanel.Authenticated += OnAuthenticated;
-        // 页面常驻在 PageHost 里靠 Visibility 切换：订阅跟着可见性走，避免后台页空刷。
-        IsVisibleChanged += (_, e) => { if (e.NewValue is true) Activate(); else Deactivate(); };
-        Unloaded += (_, _) => Deactivate();
+        AccountPageEvents.Bind(this, account, Render, RenderUsage, OnAccountChanged);
         Render();
     }
 
@@ -46,25 +43,6 @@ public partial class AccountPage : UserControl
         Render();
         _account.UsageRefresh.EnsureLoaded();
         _ = LoadDevicesAsync();
-    }
-
-    private void Activate()
-    {
-        if (!_subscribed)
-        {
-            _account.Changed += OnAccountChanged;
-            _account.UsageRefresh.Changed += RenderUsage;
-            _subscribed = true;
-        }
-        Render();
-    }
-
-    private void Deactivate()
-    {
-        if (!_subscribed) return;
-        _account.Changed -= OnAccountChanged;
-        _account.UsageRefresh.Changed -= RenderUsage;
-        _subscribed = false;
     }
 
     /// <summary>每次访问都由宿主调用：页面是缓存的，否则额度会过期不更新。</summary>
@@ -78,14 +56,13 @@ public partial class AccountPage : UserControl
 
     // 会话可能在本页第一次打开之后才到（启动恢复是异步的），而那时 Reload 已经跑过了，
     // 所以迟到的账号变更还要再问一次用量
-    private void OnAccountChanged() => Dispatcher.BeginInvoke(() =>
+    private void OnAccountChanged()
     {
-        if (!IsVisible) return;
         var changedAccount = _renderedSession != _account.SessionGeneration;
         Render();
         _account.UsageRefresh.EnsureLoaded();
         if (changedAccount) _ = LoadDevicesAsync();
-    });
+    }
 
     private void Render()
     {

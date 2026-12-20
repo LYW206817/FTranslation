@@ -68,12 +68,11 @@ public sealed class ServerDatabase
         return (Length(_databasePath), Length(_databasePath + "-wal"));
     }
 
+    /// <summary>创建基础架构，并按依赖顺序为已有库补列、回填和建索引。可重复执行。</summary>
     public void Initialize()
     {
         using var connection = Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = Schema;
-        command.ExecuteNonQuery();
+        ExecuteMigration(connection, Schema);
 
         // CREATE TABLE IF NOT EXISTS 永远不会给已有表加列，所以 v43 之后新增的每一列
         // 都需要在这里显式、幂等地 ALTER 一次。漏掉这一步会悄悄
@@ -83,7 +82,17 @@ public sealed class ServerDatabase
         InitializeDailyCosts(connection);
         InitializeOrderPaymentReferences(connection);
         InitializeOrderReceipts(connection);
+        InitializeAccountQuota(connection);
+        InitializeAccess(connection);
+        InitializeReview(connection);
 
+        // v120: 管理端的全局时间窗聚合（usage / 每日摘要）用不上
+        // (user_id, created_at) 索引；单独建 created_at，避免 30 天扫描退化。
+        ExecuteMigration(connection, "CREATE INDEX IF NOT EXISTS ix_usage_events_time ON usage_events(created_at)");
+    }
+
+    private static void InitializeAccountQuota(SqliteConnection connection)
+    {
         // v129: 额度闸门「先读后写」在多请求并发时会各自读到同一个旧用量，全部放行。
         // reserved 是已放行但尚未记账的在途请求占用；检查与占用在一条条件 UPDATE 里
         // 原子完成，请求结束再把 reserved 换成实际用量。
@@ -106,19 +115,18 @@ public sealed class ServerDatabase
         // 迁移无法还原「中途失效再激活」的历史，取首次开通日是最接近的近似。
         // 旧 usage_monthly 行仍是 yyyy-MM 键，新周期键是 yyyy-MM-dd，两者不会命中，
         // 等于上线时按用户选择做了一次清零。
-        using (var quotaAnchor = connection.CreateCommand())
-        {
-            quotaAnchor.CommandText = """
-                UPDATE users
-                SET quota_anchor_at = COALESCE(
-                    (SELECT MIN(r.redeemed_at) - (MIN(r.redeemed_at) % 86400)
-                     FROM redeem_codes r WHERE r.redeemed_by = users.id),
-                    created_at - (created_at % 86400))
-                WHERE quota_anchor_at = 0
-                """;
-            quotaAnchor.ExecuteNonQuery();
-        }
+        ExecuteMigration(connection, """
+            UPDATE users
+            SET quota_anchor_at = COALESCE(
+                (SELECT MIN(r.redeemed_at) - (MIN(r.redeemed_at) % 86400)
+                 FROM redeem_codes r WHERE r.redeemed_by = users.id),
+                created_at - (created_at % 86400))
+            WHERE quota_anchor_at = 0
+            """);
+    }
 
+    private static void InitializeAccess(SqliteConnection connection)
+    {
         // 从未售出前就录错或泄露的码必须能被作废，否则唯一出路就是
         // 删除该行，同时丢失审计记录。
         EnsureColumn(connection, "redeem_codes", "revoked_at", "INTEGER");
@@ -128,19 +136,18 @@ public sealed class ServerDatabase
         // 旧行为 NULL，升级前发出的令牌不受影响（只能等它自然过期）。
         EnsureColumn(connection, "refresh_tokens", "device_id", "TEXT");
         EnsureColumn(connection, "refresh_tokens", "session_id", "TEXT");
-        using (var sessionIndex = connection.CreateCommand())
-        {
-            sessionIndex.CommandText = """
-                CREATE UNIQUE INDEX IF NOT EXISTS ix_refresh_tokens_active_session
-                ON refresh_tokens(session_id) WHERE revoked_at IS NULL AND session_id IS NOT NULL
-                """;
-            sessionIndex.ExecuteNonQuery();
-        }
+        ExecuteMigration(connection, """
+            CREATE UNIQUE INDEX IF NOT EXISTS ix_refresh_tokens_active_session
+            ON refresh_tokens(session_id) WHERE revoked_at IS NULL AND session_id IS NOT NULL
+            """);
 
         // v107: 验证码现在有两个用途（注册 / 重置密码）。主键仍是 email：同一邮箱
         // 同时只保留一个有效码，后请求的覆盖先请求的，避免两套码并存后被交叉使用。
         EnsureColumn(connection, "email_verifications", "purpose", "TEXT NOT NULL DEFAULT 'register'");
+    }
 
+    private static void InitializeReview(SqliteConnection connection)
+    {
         // 复习状态（设计 §4.1）。六列全是 NOT NULL DEFAULT，这样旧数据库可以
         // 原地迁移：每条已有记录都成为第 0 档的未评分卡片。
         EnsureColumn(connection, "notes", "stage", "INTEGER NOT NULL DEFAULT 0");
@@ -158,36 +165,22 @@ public sealed class ServerDatabase
 
         // 迁移前就已经评过分的卡：用最后一次评分时间回填，避免它们在下一次复习时
         // 被误算成「今天首次学习」，白吃掉当天的 20 张新卡配额。
-        using (var backfill = connection.CreateCommand())
-        {
-            backfill.CommandText = """
-                UPDATE notes SET first_reviewed_at = reviewed_at
-                WHERE stage >= 1 AND first_reviewed_at = 0
-                """;
-            backfill.ExecuteNonQuery();
-        }
+        ExecuteMigration(connection, """
+            UPDATE notes SET first_reviewed_at = reviewed_at
+            WHERE stage >= 1 AND first_reviewed_at = 0
+            """);
 
         // 复习队列是按到期时间扫描的唯一查询；这个部分索引让它保持
         // 很小。之所以在这里建而不是放进 Schema，是因为在已有数据库上，
         // notes 表要到上面的 EnsureColumn 调用之后才拥有 due_at。
-        using var index = connection.CreateCommand();
-        index.CommandText =
-            "CREATE INDEX IF NOT EXISTS ix_notes_user_due ON notes(user_id, due_at) WHERE deleted_at IS NULL";
-        index.ExecuteNonQuery();
+        ExecuteMigration(connection,
+            "CREATE INDEX IF NOT EXISTS ix_notes_user_due ON notes(user_id, due_at) WHERE deleted_at IS NULL");
 
         // 日配额只查「今天首次评分的卡」，索引把扫描限制在这个窗口内。
-        using var firstReviewedIndex = connection.CreateCommand();
-        firstReviewedIndex.CommandText = """
+        ExecuteMigration(connection, """
             CREATE INDEX IF NOT EXISTS ix_notes_user_first_reviewed
             ON notes(user_id, first_reviewed_at) WHERE deleted_at IS NULL AND stage >= 1
-            """;
-        firstReviewedIndex.ExecuteNonQuery();
-
-        // v120: 管理端的全局时间窗聚合（usage / 每日摘要）用不上
-        // (user_id, created_at) 索引；单独建 created_at，避免 30 天扫描退化。
-        using var usageTimeIndex = connection.CreateCommand();
-        usageTimeIndex.CommandText = "CREATE INDEX IF NOT EXISTS ix_usage_events_time ON usage_events(created_at)";
-        usageTimeIndex.ExecuteNonQuery();
+            """);
     }
 
     /// <summary>单实例重新启动后回收上一进程遗留的额度预留。</summary>
@@ -325,31 +318,28 @@ public sealed class ServerDatabase
         transaction.Commit();
     }
 
-    /// <summary>仅当表存在且尚未包含该列时才添加。</summary>
+    // 迁移只使用本文件里的固定 SQL，各步保持独立；需要事务的账务回填仍由各自方法控制。
+    private static void ExecuteMigration(SqliteConnection connection, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
     private static void EnsureColumn(SqliteConnection connection, string table, string column, string definition)
     {
         using var probe = connection.CreateCommand();
         probe.CommandText = $"PRAGMA table_info({table})";
-        using var reader = probe.ExecuteReader();
-        var present = false;
-        while (reader.Read())
+        // 必须先释放正在读表结构的游标，再在同一连接上 ALTER。
+        using (var reader = probe.ExecuteReader())
         {
-            if (string.Equals(reader.GetString(1), column, StringComparison.OrdinalIgnoreCase))
+            while (reader.Read())
             {
-                present = true;
-                break;
+                if (string.Equals(reader.GetString(1), column, StringComparison.OrdinalIgnoreCase)) return;
             }
         }
 
-        reader.Close();
-        if (present)
-        {
-            return;
-        }
-
-        using var alter = connection.CreateCommand();
-        alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition}";
-        alter.ExecuteNonQuery();
+        ExecuteMigration(connection, $"ALTER TABLE {table} ADD COLUMN {column} {definition}");
     }
 
     /// <summary>

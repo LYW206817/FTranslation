@@ -154,6 +154,35 @@ public sealed class DocumentTranslationCoordinatorTests : IDisposable
         Assert.Empty(_errors);
     }
 
+    [Fact]
+    public async Task Cancel_after_one_unit_resumes_only_pending_text_and_keeps_skipped_paragraphs()
+    {
+        // 数字段隔开两个翻译单元；首段完成时立即取消，不靠延时猜测断点写盘时机。
+        const string last = "下一段";
+        var source = WriteText("resume.txt", $"第一段\n\n2048\n\n{last}");
+        using var stop = new CancellationTokenSource();
+        await Build(_ => Task.FromResult("First"), (_, done, _) =>
+        {
+            if (done == 1) stop.Cancel();
+        }).RunAsync(source, "en", null, stop.Token);
+
+        Assert.Empty(_results);
+        Assert.Empty(_errors);
+
+        var requests = new List<string>();
+        var progress = new List<(int Done, int Total)>();
+        await Build(text => { requests.Add(text); return Task.FromResult("Next"); },
+                (_, done, total) => progress.Add((done, total)))
+            .RunAsync(source, "en", last.Length, CancellationToken.None);
+
+        Assert.Empty(_errors);
+        Assert.Equal(last, Assert.Single(requests));
+        Assert.Equal((1, 2), progress[0]);
+        Assert.Equal((2, 2), progress[^1]);
+        var output = Assert.Single(_results).OutputPath;
+        Assert.Equal("First\n\n2048\n\nNext\n", await File.ReadAllTextAsync(output));
+    }
+
     /// <summary>v127: 有失败段时断点必须留着，重试只补译失败段，不能重扣已译段的额度。</summary>
     [Fact]
     public async Task Keeps_the_checkpoint_when_segments_failed_so_retry_only_translates_them()

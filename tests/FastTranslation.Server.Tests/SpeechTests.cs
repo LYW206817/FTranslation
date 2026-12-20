@@ -198,28 +198,31 @@ public class SpeechEndpointTests : IClassFixture<SpeechGatewayFactory>, IClassFi
 /// <summary>测试侧的假 socket 收发帮手;收到非文本帧直接失败。</summary>
 internal static class SpeechSocketExtensions
 {
-    public static Task SendTextAsync(this WebSocket socket, string text)
-        => socket.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, true, Timeout());
+    private static readonly TimeSpan FrameTimeout = TimeSpan.FromSeconds(10);
 
-    public static Task SendBinaryAsync(this WebSocket socket, byte[] payload)
-        => socket.SendAsync(payload, WebSocketMessageType.Binary, true, Timeout());
+    public static Task SendTextAsync(this WebSocket socket, string text) =>
+        socket.SendTextFragmentAsync(text, endOfMessage: true);
 
-    /// <summary>发一条被拆开的文本帧片段(EndOfMessage=false 表示后面还有)。</summary>
-    public static Task SendTextFragmentAsync(this WebSocket socket, string text, bool endOfMessage)
-        => socket.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, endOfMessage, Timeout());
+    public static Task SendBinaryAsync(this WebSocket socket, byte[] payload) =>
+        SendFrameAsync(socket, payload, WebSocketMessageType.Binary, endOfMessage: true);
+
+    public static Task SendTextFragmentAsync(this WebSocket socket, string text, bool endOfMessage) =>
+        SendFrameAsync(socket, Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, endOfMessage);
 
     public static async Task<string> ReceiveTextAsync(this WebSocket socket)
     {
+        // v249：直接返回已释放的超时源的令牌会撤掉计时器；必须覆盖整个异步收发过程。
+        using var timeout = new CancellationTokenSource(FrameTimeout);
         var buffer = new byte[64 * 1024];
-        var received = await socket.ReceiveAsync(buffer, Timeout());
+        var received = await socket.ReceiveAsync(buffer, timeout.Token);
         Assert.Equal(WebSocketMessageType.Text, received.MessageType);
         return Encoding.UTF8.GetString(buffer, 0, received.Count);
     }
 
-    private static CancellationToken Timeout()
+    private static async Task SendFrameAsync(WebSocket socket, byte[] payload, WebSocketMessageType type, bool endOfMessage)
     {
-        using var source = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        return source.Token;
+        using var timeout = new CancellationTokenSource(FrameTimeout);
+        await socket.SendAsync(payload, type, endOfMessage, timeout.Token);
     }
 }
 
@@ -331,285 +334,227 @@ public sealed class FakeWebSocket : WebSocket
     }
 }
 
-/// <summary>不经过 HTTP:直接驱动中继,断言断连后依然记账。记账的口径就是设计 §5.5 的折算。</summary>
-public class DashScopeSpeechRelayTests
+/// <summary>通过内存 WebSocket 驱动旧版识别中继，核对转发、收尾与真实 SQLite 记账。</summary>
+public sealed class DashScopeSpeechRelayTests
 {
-    private static readonly string AsrModel = "qwen-audio-3.1-asr-flash-streaming";
-
+    private const string AsrModel = "qwen-audio-3.1-asr-flash-streaming";
+    private const string StartFrame = """{"type":"start","sampleRate":16000}""";
 
     [Fact]
     public async Task Session_timeout_tells_the_client_why_it_stopped()
     {
-        var databasePath = Path.Combine(Path.GetTempPath(), "ft-speech-tests", Guid.NewGuid().ToString("N") + ".db");
-        Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
-        try
-        {
-            var database = new ServerDatabase(databasePath);
-            database.Initialize();
-            var store = new AccountStore(database);
-            var user = store.CreateUser($"relay-timeout-{Guid.NewGuid():N}@example.com", "hash", PlanTier.Free);
-            var device = store.RegisterDevice(user.Id, "fp-timeout", "test-pc").Device!.Id;
+        await using var session = new RelaySession(sessionSeconds: 1);
+        await session.Client.SendTextAsync(StartFrame);
+        await session.Upstream.ReceiveTextAsync();   // run-task
 
-            var (clientTest, clientRelay) = FakeWebSocket.CreatePair();
-            var (upstreamTest, upstreamRelay) = FakeWebSocket.CreatePair();
-            var options = new SpeechOptions
-            {
-                Enabled = true,
-                WsUrl = "ws://speech.test/asr",
-                Model = AsrModel,
-                QuotaCharsPerSecond = 20,
-                MinSeconds = 10,
-            };
-            var gateway = new DashScopeSpeechGateway(options, "test-key",
-                _ => Task.FromResult<WebSocket>(upstreamRelay));
+        var error = await session.Client.ReceiveTextAsync();
+        Assert.Contains("\"code\":\"session_timeout\"", error);
+        Assert.Contains("时长上限", error);
 
-            // 硬顶 1 秒:到点服务端必须主动告诉客户端「为什么停了」,不能只断连接
-            var relay = gateway.RelayAsync(clientRelay, user.Id, device, store, database, 1, null, GatewayBuckets.FreeSpeech, CancellationToken.None);
-            await clientTest.SendTextAsync("{\"type\":\"start\",\"sampleRate\":16000}");
-            await upstreamTest.ReceiveTextAsync();   // run-task
+        await session.Completion;
+    }
 
-            var error = await clientTest.ReceiveTextAsync();
-            Assert.Contains("\"code\":\"session_timeout\"", error);
-            Assert.Contains("时长上限", error);
+    [Fact]
+    public async Task Stop_waits_for_tail_and_bills_repeated_cumulative_usage_once()
+    {
+        await using var session = new RelaySession();
+        await session.Client.SendTextAsync(StartFrame);
+        var start = await session.Upstream.ReceiveTextAsync();
+        Assert.Contains("\"action\":\"run-task\"", start);
 
-            await relay;
-        }
-        finally
-        {
-            TestDatabase.Cleanup(databasePath);
-        }
+        const string usage = """
+            {"header":{"event":"result-generated"},"payload":{"usage":{"duration":12,"input_tokens":96,"output_tokens":17}}}
+            """;
+        await session.Upstream.SendTextAsync(usage);
+        Assert.Contains("\"seconds\":12", await session.Client.ReceiveTextAsync());
+        Assert.Equal(240, session.MonthlyChars);
+
+        await session.Client.SendTextAsync("""{"type":"stop"}""");
+        var finish = await session.Upstream.ReceiveTextAsync();
+        Assert.Contains("\"action\":\"finish-task\"", finish);
+        using var runTask = System.Text.Json.JsonDocument.Parse(start);
+        using var finishTask = System.Text.Json.JsonDocument.Parse(finish);
+        Assert.Equal(runTask.RootElement.GetProperty("header").GetProperty("task_id").GetString(),
+            finishTask.RootElement.GetProperty("header").GetProperty("task_id").GetString());
+
+        // 上游在收尾时可能重放前一帧，再给出最后一段的累计值；分别按增量结算，不能重扣整场。
+        await session.Upstream.SendTextAsync(usage);
+        await session.Upstream.SendTextAsync("""
+            {"header":{"event":"result-generated"},"payload":{"usage":{"duration":15,"input_tokens":144,"output_tokens":21}}}
+            """);
+        await session.Upstream.SendTextAsync("""{"header":{"event":"task-finished"}}""");
+        var result = await session.Completion;
+
+        Assert.Equal(15.0, result.DurationSeconds);
+        Assert.Equal(300, result.QuotaChars);
+        Assert.Equal(result.QuotaChars, session.MonthlyChars);
+        Assert.Equal(Pricing.TextCostMicros(AsrModel, 96, 17) + Pricing.TextCostMicros(AsrModel, 48, 4),
+            result.CostMicros);
+        Assert.Equal(result.CostMicros, session.Store.ReadTodayCostMicros(GatewayBuckets.FreeSpeech));
     }
 
     [Fact]
     public async Task Records_usage_even_when_client_disconnects()
     {
-        var databasePath = Path.Combine(Path.GetTempPath(), "ft-speech-tests", Guid.NewGuid().ToString("N") + ".db");
-        Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
-        try
-        {
-            var database = new ServerDatabase(databasePath);
-            database.Initialize();
-            var store = new AccountStore(database);
-            var user = store.CreateUser($"relay-{Guid.NewGuid():N}@example.com", "hash", PlanTier.Free);
-            var device = store.RegisterDevice(user.Id, "fp-relay", "test-pc").Device!.Id;
+        await using var session = new RelaySession();
+        // 客户端发 start → relay 向上游发 run-task(带模型与采样率)。
+        // v81:客户端只报采样率,不再把「翻译目标语言」当识别语种提示发过去。
+        await session.Client.SendTextAsync(StartFrame);
+        var runTask = await session.Upstream.ReceiveTextAsync();
+        Assert.Contains("\"action\":\"run-task\"", runTask);
+        Assert.Contains(AsrModel, runTask);
+        Assert.Contains("\"sample_rate\":16000", runTask);
+        Assert.DoesNotContain("language_hints", runTask);
 
-            var (clientTest, clientRelay) = FakeWebSocket.CreatePair();
-            var (upstreamTest, upstreamRelay) = FakeWebSocket.CreatePair();
-            var options = new SpeechOptions
-            {
-                Enabled = true,
-                WsUrl = "ws://speech.test/asr",
-                Model = AsrModel,
-                QuotaCharsPerSecond = 20,
-                MinSeconds = 10,
-            };
-            var gateway = new DashScopeSpeechGateway(options, "test-key",
-                _ => Task.FromResult<WebSocket>(upstreamRelay));
+        // 上游回 task-started → relay 给客户端 ready。
+        await session.Upstream.SendTextAsync("{\"header\":{\"event\":\"task-started\"},\"payload\":{}}");
+        Assert.Equal("{\"type\":\"ready\"}", await session.Client.ReceiveTextAsync());
 
-            var relay = gateway.RelayAsync(clientRelay, user.Id, device, store, database, 600, null, GatewayBuckets.FreeSpeech, CancellationToken.None);
+        // 音频原样透传。
+        await session.Client.SendBinaryAsync(new byte[3200]);
+        var buffer = new byte[65536];
+        using var audioTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var audio = await session.Upstream.ReceiveAsync(buffer, audioTimeout.Token);
+        Assert.Equal(3200, audio.Count);
+        Assert.Equal(WebSocketMessageType.Binary, audio.MessageType);
 
-            // 客户端发 start → relay 向上游发 run-task(带模型与采样率)。
-            // v81:客户端只报采样率,不再把「翻译目标语言」当识别语种提示发过去。
-            await clientTest.SendTextAsync("{\"type\":\"start\",\"sampleRate\":16000}");
-            var runTask = await upstreamTest.ReceiveTextAsync();
-            Assert.Contains("\"action\":\"run-task\"", runTask);
-            Assert.Contains(AsrModel, runTask);
-            Assert.Contains("\"sample_rate\":16000", runTask);
-            Assert.DoesNotContain("language_hints", runTask);
+        // 终稿 + 用量(会话累计,只在 result-generated 上)。
+        await session.Upstream.SendTextAsync(
+            "{\"header\":{\"event\":\"result-generated\"},\"payload\":{\"output\":{\"sentence\":"
+            + "{\"sentence_id\":3,\"text\":\"你好,世界。\",\"sentence_end\":true}},"
+            + "\"usage\":{\"duration\":7,\"input_tokens\":96,\"output_tokens\":17}}}");
+        Assert.Contains("\"final\":true", await session.Client.ReceiveTextAsync());
+        Assert.Contains("\"seconds\":7", await session.Client.ReceiveTextAsync());
 
-            // 上游回 task-started → relay 给客户端 ready。
-            await upstreamTest.SendTextAsync("{\"header\":{\"event\":\"task-started\"},\"payload\":{}}");
-            Assert.Equal("{\"type\":\"ready\"}", await clientTest.ReceiveTextAsync());
+        // 客户端不发 stop 直接消失:relay 必须补发 finish-task 并按见过的用量记账。
+        session.Client.Abort();
+        var finishTask = await session.Upstream.ReceiveTextAsync();
+        Assert.Contains("\"action\":\"finish-task\"", finishTask);
 
-            // 音频原样透传。
-            await clientTest.SendBinaryAsync(new byte[3200]);
-            var buffer = new byte[65536];
-            using var audioTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            var audio = await upstreamTest.ReceiveAsync(buffer, audioTimeout.Token);
-            Assert.Equal(3200, audio.Count);
-            Assert.Equal(WebSocketMessageType.Binary, audio.MessageType);
-
-            // 终稿 + 用量(会话累计,只在 result-generated 上)。
-            await upstreamTest.SendTextAsync(
-                "{\"header\":{\"event\":\"result-generated\"},\"payload\":{\"output\":{\"sentence\":"
-                + "{\"sentence_id\":3,\"text\":\"你好,世界。\",\"sentence_end\":true}},"
-                + "\"usage\":{\"duration\":7,\"input_tokens\":96,\"output_tokens\":17}}}");
-            Assert.Contains("\"final\":true", await clientTest.ReceiveTextAsync());
-            Assert.Contains("\"seconds\":7", await clientTest.ReceiveTextAsync());
-
-            // 客户端不发 stop 直接消失:relay 必须补发 finish-task 并按见过的用量记账。
-            clientTest.Abort();
-            var finishTask = await upstreamTest.ReceiveTextAsync();
-            Assert.Contains("\"action\":\"finish-task\"", finishTask);
-
-            var result = await relay;
-            Assert.True(result.Recorded);
-            // duration=7 秒不足 MinSeconds=10,按 10 起算:10 × 20 = 200 字符。
-            Assert.Equal(200, result.QuotaChars);
-            Assert.Equal(Pricing.TextCostMicros(AsrModel, 96, 17), result.CostMicros);
-            Assert.Equal(7.0, result.DurationSeconds);
-            Assert.Equal(result.CostMicros, store.ReadTodayCostMicros(GatewayBuckets.FreeSpeech));
-            // 语音的账只落语音桶，不会串到文本的两个桶里。
-            Assert.Equal(0L, store.ReadTodayCostMicros(GatewayBuckets.Free));
-            Assert.Equal(0L, store.ReadTodayCostMicros(GatewayBuckets.Paid));
-            var usage = store.ReadUsage(user.Id, device);
-            Assert.Equal(200, usage.MonthlyChars);
-        }
-        finally
-        {
-            TestDatabase.Cleanup(databasePath);
-        }
+        var result = await session.Completion;
+        Assert.True(result.Recorded);
+        // duration=7 秒不足 MinSeconds=10,按 10 起算:10 × 20 = 200 字符。
+        Assert.Equal(200, result.QuotaChars);
+        Assert.Equal(Pricing.TextCostMicros(AsrModel, 96, 17), result.CostMicros);
+        Assert.Equal(7.0, result.DurationSeconds);
+        Assert.Equal(result.CostMicros, session.Store.ReadTodayCostMicros(GatewayBuckets.FreeSpeech));
+        // 语音的账只落语音桶，不会串到文本的两个桶里。
+        Assert.Equal(0L, session.Store.ReadTodayCostMicros(GatewayBuckets.Free));
+        Assert.Equal(0L, session.Store.ReadTodayCostMicros(GatewayBuckets.Paid));
+        Assert.Equal(200, session.MonthlyChars);
     }
-    /// <summary>上游一条 usage 都没报（连上就断、全程静音）时必须按会话墙钟计费。</summary>
-    /// <remarks>不这么做的话「连上就砍」可以白嫖上游 ASR 算力：预检已经放行，不能不计账（v81）。</remarks>
+
+    /// <summary>v81：未收到用量也要按墙钟记账，否则接通后立刻断线就能绕过额度。</summary>
     [Fact]
     public async Task Bills_wall_clock_when_upstream_never_reports_usage()
     {
-        var databasePath = Path.Combine(Path.GetTempPath(), "ft-speech-tests", Guid.NewGuid().ToString("N") + ".db");
-        Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
-        try
-        {
-            var database = new ServerDatabase(databasePath);
-            database.Initialize();
-            var store = new AccountStore(database);
-            var user = store.CreateUser($"relay-wall-{Guid.NewGuid():N}@example.com", "hash", PlanTier.Free);
-            var device = store.RegisterDevice(user.Id, "fp-wall", "test-pc").Device!.Id;
+        await using var session = new RelaySession(minSeconds: 1);
+        await session.Client.SendTextAsync(StartFrame);
+        Assert.Contains("\"action\":\"run-task\"", await session.Upstream.ReceiveTextAsync());
 
-            var (clientTest, clientRelay) = FakeWebSocket.CreatePair();
-            var (upstreamTest, upstreamRelay) = FakeWebSocket.CreatePair();
-            var options = new SpeechOptions
-            {
-                Enabled = true,
-                WsUrl = "ws://speech.test/asr",
-                Model = AsrModel,
-                QuotaCharsPerSecond = 20,
-                MinSeconds = 1,
-            };
-            var gateway = new DashScopeSpeechGateway(options, "test-key",
-                _ => Task.FromResult<WebSocket>(upstreamRelay));
+        // 不推音频、上游也不回 usage：直接砍掉客户端，看是否照样记账。
+        session.Client.Abort();
+        Assert.Contains("\"action\":\"finish-task\"", await session.Upstream.ReceiveTextAsync());
 
-            var relay = gateway.RelayAsync(clientRelay, user.Id, device, store, database, 600, null, GatewayBuckets.FreeSpeech, CancellationToken.None);
-            await clientTest.SendTextAsync("{\"type\":\"start\",\"sampleRate\":16000}");
-            Assert.Contains("\"action\":\"run-task\"", await upstreamTest.ReceiveTextAsync());
-
-            // 不推音频、上游也不回 usage：直接砍掉客户端，看是否照样记账。
-            clientTest.Abort();
-            Assert.Contains("\"action\":\"finish-task\"", await upstreamTest.ReceiveTextAsync());
-
-            var result = await relay;
-            Assert.True(result.Recorded);
-            // 墙钟至少有 1 秒(MinSeconds=1 → 20 字符),拿到上限 600 秒为止;不赌精确值,只赌「确实记了账」。
-            Assert.InRange(result.QuotaChars, 20, 600 * 20);
-            Assert.Equal(result.QuotaChars, store.ReadUsage(user.Id, device).MonthlyChars);
-            Assert.Equal(0, result.CostMicros); // 没收到 token 数,成本按 0 记
-        }
-        finally
-        {
-            TestDatabase.Cleanup(databasePath);
-        }
+        var result = await session.Completion;
+        Assert.True(result.Recorded);
+        // 墙钟至少有 1 秒(MinSeconds=1 → 20 字符),拿到上限 600 秒为止;不赌精确值,只赌「确实记了账」。
+        Assert.InRange(result.QuotaChars, 20, 600 * 20);
+        Assert.Equal(result.QuotaChars, session.MonthlyChars);
+        Assert.Equal(0, result.CostMicros); // 没收到 token 数,成本按 0 记
     }
 
-    /// <summary>一条 JSON 被拆成多帧时必须拼完再解析。</summary>
-    /// <remarks>DashScope 长句终稿带 words[]，单帧可达数十 KB 且可能跨帧；截断的 JSON 若直接解析会被当坏帧丢掉（v81）。</remarks>
+    /// <summary>v82：长句终稿可能跨帧，必须等整条消息到齐。</summary>
     [Fact]
     public async Task Assembles_json_split_across_text_frames()
     {
-        var databasePath = Path.Combine(Path.GetTempPath(), "ft-speech-tests", Guid.NewGuid().ToString("N") + ".db");
-        Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
-        try
-        {
-            var database = new ServerDatabase(databasePath);
-            database.Initialize();
-            var store = new AccountStore(database);
-            var user = store.CreateUser($"relay-frag-{Guid.NewGuid():N}@example.com", "hash", PlanTier.Free);
-            var device = store.RegisterDevice(user.Id, "fp-frag", "test-pc").Device!.Id;
+        await using var session = new RelaySession();
+        await session.Client.SendTextAsync(StartFrame);
+        await session.Upstream.ReceiveTextAsync();
 
-            var (clientTest, clientRelay) = FakeWebSocket.CreatePair();
-            var (upstreamTest, upstreamRelay) = FakeWebSocket.CreatePair();
-            var options = new SpeechOptions
-            {
-                Enabled = true,
-                WsUrl = "ws://speech.test/asr",
-                Model = AsrModel,
-                QuotaCharsPerSecond = 20,
-                MinSeconds = 10,
-            };
-            var gateway = new DashScopeSpeechGateway(options, "test-key",
-                _ => Task.FromResult<WebSocket>(upstreamRelay));
+        const string payload = "{\"header\":{\"event\":\"result-generated\"},\"payload\":{\"output\":{\"sentence\":"
+            + "{\"sentence_id\":9,\"text\":\"跨帧的终稿。\",\"sentence_end\":true}},"
+            + "\"usage\":{\"duration\":3,\"input_tokens\":40,\"output_tokens\":12}}}";
+        var half = payload.Length / 2;
+        await session.Upstream.SendTextFragmentAsync(payload[..half], endOfMessage: false);
+        await session.Upstream.SendTextFragmentAsync(payload[half..], endOfMessage: true);
 
-            var relay = gateway.RelayAsync(clientRelay, user.Id, device, store, database, 600, null, GatewayBuckets.FreeSpeech, CancellationToken.None);
-            await clientTest.SendTextAsync("{\"type\":\"start\",\"sampleRate\":16000}");
-            await upstreamTest.ReceiveTextAsync();
+        var frame = await session.Client.ReceiveTextAsync();
+        Assert.Contains("\"id\":9", frame);
+        Assert.Contains("\"final\":true", frame);
+        // 能解析出 id 与 final 就证明拼起来的 JSON 完整;文本字段被 System.Text.Json 转义成 \uXXXX,
+        // 因此不再断言中文原文(转义形式与 .NET 版本相关,断言它只会让测试变脆)。
 
-            const string payload = "{\"header\":{\"event\":\"result-generated\"},\"payload\":{\"output\":{\"sentence\":"
-                + "{\"sentence_id\":9,\"text\":\"跨帧的终稿。\",\"sentence_end\":true}},"
-                + "\"usage\":{\"duration\":3,\"input_tokens\":40,\"output_tokens\":12}}}";
-            var half = payload.Length / 2;
-            await upstreamTest.SendTextFragmentAsync(payload[..half], endOfMessage: false);
-            await upstreamTest.SendTextFragmentAsync(payload[half..], endOfMessage: true);
-
-            var frame = await clientTest.ReceiveTextAsync();
-            Assert.Contains("\"id\":9", frame);
-            Assert.Contains("\"final\":true", frame);
-            // 能解析出 id 与 final 就证明拼起来的 JSON 完整;文本字段被 System.Text.Json 转义成 \uXXXX,
-            // 因此不再断言中文原文(转义形式与 .NET 版本相关,断言它只会让测试变脆)。
-
-            clientTest.Abort();
-            await upstreamTest.ReceiveTextAsync();
-            var result = await relay;
-            Assert.True(result.Recorded);
-            // duration=3 秒不足 MinSeconds=10,按 10 起算:10 × 20 = 200 字符
-            Assert.Equal(200, result.QuotaChars);
-        }
-        finally
-        {
-            TestDatabase.Cleanup(databasePath);
-        }
+        session.Client.Abort();
+        await session.Upstream.ReceiveTextAsync();
+        var result = await session.Completion;
+        Assert.True(result.Recorded);
+        // duration=3 秒不足 MinSeconds=10,按 10 起算:10 × 20 = 200 字符
+        Assert.Equal(200, result.QuotaChars);
     }
 
-    /// <summary>v127: 坏 start 帧（这里 sampleRate 是小数）只判无效，不能让中继抛 500。</summary>
+    /// <summary>v127：非整数采样率只判无效，不能让中继抛 500。</summary>
     [Fact]
     public async Task Malformed_start_frame_does_not_crash_the_relay()
     {
-        var databasePath = Path.Combine(Path.GetTempPath(), "ft-speech-tests", Guid.NewGuid().ToString("N") + ".db");
-        Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
-        try
-        {
-            var database = new ServerDatabase(databasePath);
-            database.Initialize();
-            var store = new AccountStore(database);
-            var user = store.CreateUser($"relay-badstart-{Guid.NewGuid():N}@example.com", "hash", PlanTier.Free);
-            var device = store.RegisterDevice(user.Id, "fp-badstart", "test-pc").Device!.Id;
+        await using var session = new RelaySession();
+        await session.Client.SendTextAsync("{\"type\":\"start\",\"sampleRate\":1.5}");
+        session.Client.Abort();
 
-            var (clientTest, clientRelay) = FakeWebSocket.CreatePair();
+        var result = await session.Completion;
+        Assert.False(session.HasConnected);
+        // 一条 usage 都没收到也按墙钟记最低计费，证明坏帧之后收尾路径仍然正常。
+        Assert.True(result.Recorded);
+    }
+
+    // 每个用例各用独立数据库和连接，断言失败时也要先让中继退出，不能在写账过程中回收测试库。
+    private sealed class RelaySession : IAsyncDisposable
+    {
+        private readonly string _path = Path.Combine(Path.GetTempPath(), "ft-speech-tests", Guid.NewGuid().ToString("N") + ".db");
+        private readonly Guid _userId;
+        private readonly Guid _deviceId;
+
+        internal RelaySession(int sessionSeconds = 600, int minSeconds = 10)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_path) ?? throw new InvalidOperationException("Missing test directory."));
+            var database = new ServerDatabase(_path);
+            database.Initialize();
+            Store = new AccountStore(database);
+            _userId = Store.CreateUser("speech-qa@example.com", "hash", PlanTier.Free).Id;
+            _deviceId = Store.RegisterDevice(_userId, "fp-relay", "test-pc").Device?.Id
+                ?? throw new InvalidOperationException("Failed to register test device.");
+            (Client, var relayClient) = FakeWebSocket.CreatePair();
+            (Upstream, var relayUpstream) = FakeWebSocket.CreatePair();
             var options = new SpeechOptions
             {
                 Enabled = true,
-                WsUrl = "ws://speech.test/asr",
+                WsUrl = "ws://speech.example.com/asr",
                 Model = AsrModel,
                 QuotaCharsPerSecond = 20,
-                MinSeconds = 10,
+                MinSeconds = minSeconds,
             };
-            var connected = false;
             var gateway = new DashScopeSpeechGateway(options, "test-key", _ =>
             {
-                connected = true;
-                return Task.FromResult<WebSocket>(FakeWebSocket.CreatePair().RelaySide);
+                HasConnected = true;
+                return Task.FromResult<WebSocket>(relayUpstream);
             });
-
-            var relay = gateway.RelayAsync(clientRelay, user.Id, device, store, database, 600, null, GatewayBuckets.FreeSpeech, CancellationToken.None);
-            await clientTest.SendTextAsync("{\"type\":\"start\",\"sampleRate\":1.5}");
-            clientTest.Abort();
-
-            var result = await relay;
-            Assert.False(connected);
-            // 一条 usage 都没收到也按墙钟记最低计费，证明坏帧之后收尾路径仍然正常。
-            Assert.True(result.Recorded);
+            Completion = gateway.RelayAsync(relayClient, _userId, _deviceId, Store, database,
+                sessionSeconds, null, GatewayBuckets.FreeSpeech, CancellationToken.None);
         }
-        finally
+
+        internal FakeWebSocket Client { get; }
+        internal FakeWebSocket Upstream { get; }
+        internal AccountStore Store { get; }
+        internal Task<SpeechRelayResult> Completion { get; }
+        internal long MonthlyChars => Store.ReadUsage(_userId, _deviceId).MonthlyChars;
+        internal bool HasConnected { get; private set; }
+
+        public async ValueTask DisposeAsync()
         {
-            TestDatabase.Cleanup(databasePath);
+            Client.Abort();
+            Upstream.Abort();
+            try { await Completion; }
+            finally { TestDatabase.Cleanup(_path); }
         }
     }
-
 }
