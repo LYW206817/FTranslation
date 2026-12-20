@@ -1,6 +1,38 @@
 (() => {
   'use strict';
 
+  // 每次载入选择一套；手动切换只改当前页面，不改变演示状态。
+  const palette = document.querySelector('.site-palette');
+  if (palette) {
+    const root = document.documentElement;
+    const paletteSummary = palette.querySelector('summary');
+    const options = [...palette.querySelectorAll('[data-palette-option]')];
+    const setPalette = (tone) => {
+      root.dataset.siteTone = tone;
+      options.forEach((option) => {
+        option.setAttribute('aria-pressed', String(option.dataset.paletteOption === tone));
+      });
+    };
+    setPalette(root.dataset.siteTone || 'blue');
+    options.forEach((option) => {
+      option.addEventListener('click', () => {
+        setPalette(option.dataset.paletteOption);
+        palette.open = false;
+        paletteSummary.focus();
+      });
+    });
+    document.addEventListener('click', (event) => {
+      if (palette.open && !palette.contains(event.target)) palette.open = false;
+    });
+    palette.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && palette.open) {
+        event.preventDefault();
+        palette.open = false;
+        paletteSummary.focus();
+      }
+    });
+  }
+
   // 演示只切换本地示意，不请求翻译接口，避免访客把营销演示当成真实翻译结果。
   const tabs = [...document.querySelectorAll('[data-demo]')];
   const instructions = {

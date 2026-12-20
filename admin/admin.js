@@ -39,6 +39,8 @@ function showLogin(message = '') {
   state.token = '';
   state.view = 'overview';
   resetOverview();
+  siteStats.reset();
+  resetDiagnostics();
   ordersRequest++;
   setOrderBadge(0, ++orderBadgeRequest);
   accountRequest++;
@@ -324,9 +326,10 @@ function summary(label, value, hint) {
 const VIEW_META = {
   orders: { title: '订单处理', subtitle: '核对到账后直接开通，交易单号全局唯一' },
   overview: { title: '运营概览', subtitle: '增长、订阅与网关用量' },
+  site: { title: '官网统计', subtitle: 'ftranslation.cn · 按北京时间统计，不含软件更新' },
   accounts: { title: '账号', subtitle: '按当前权益筛选 · 已过期的套餐归免费，禁用状态单独列出' },
   codes: { title: '激活码', subtitle: '生成、兑换与作废' },
-  gateway: { title: '网关健康', subtitle: '请求、失败与数据库状态' },
+  gateway: { title: '网关健康', subtitle: '请求、失败与 SQLite 数据库健康' },
 };
 
 function emptyState(title, hint) {
@@ -1084,8 +1087,28 @@ async function revokeCode(code, button) {
   }
 }
 
+let diagnosticRequest;
+
+function resetDiagnostics() {
+  diagnosticRequest?.abort();
+  $('diag-updated').textContent = '';
+  $('diagnostics').replaceChildren();
+  databaseHealth.reset();
+}
+
 async function loadDiagnostics() {
-  const data = await api('/api/v1/admin/diagnostics');
+  resetDiagnostics();
+  diagnosticRequest = new AbortController();
+  const { signal } = diagnosticRequest;
+  $('diag-updated').textContent = '正在读取诊断数据…';
+  let data;
+  try {
+    data = await api('/api/v1/admin/diagnostics', { signal });
+  } catch {
+    if (!signal.aborted) $('diag-updated').textContent = '诊断数据暂不可用，请稍后刷新。';
+    return;
+  }
+  if (signal.aborted) return;
   const reasons = Object.entries(data.gateway.byReason)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 3)
@@ -1098,13 +1121,15 @@ async function loadDiagnostics() {
       ? `最后 ${data.gateway.lastFailureReason} · ${formatTime(data.gateway.lastFailureAtUnix)}`
       : '还没有失败'),
     card('语音请求', formatNumber(data.speech.requests), `失败 ${formatNumber(data.speech.failures)}`),
-    card('数据库', formatBytes(data.database.sizeBytes), `WAL ${formatBytes(data.database.walBytes)}`),
   );
+  databaseHealth.render(data.database);
   $('diag-updated').textContent = `更新于 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
 }
 
 function showView(view, initialOverview) {
   stopPresence();
+  if (state.view === 'site') siteStats.stop();
+  if (state.view === 'gateway') resetDiagnostics();
   state.view = view;
   document.querySelector('.workspace').scrollTop = 0;
   document.querySelectorAll('.nav-item').forEach((item) =>
@@ -1123,6 +1148,7 @@ function loadView(view, initialOverview) {
   const loaders = {
     orders: () => state.orders.status === 'pending_review' ? loadOrders() : Promise.all([loadOrders(), loadOrdersBadge()]),
     overview: () => Promise.all([loadOverview(initialOverview), loadUsage()]),
+    site: siteStats.load,
     accounts: loadAccounts,
     codes: loadCodes,
     gateway: loadDiagnostics,
@@ -1153,6 +1179,7 @@ async function login(event) {
 
 function bind() {
   bindOverview();
+  siteStats.bind();
   $('login-form').addEventListener('submit', login);
   $('logout').addEventListener('click', () => showLogin());
   $('refresh').addEventListener('click', () => loadView(state.view));

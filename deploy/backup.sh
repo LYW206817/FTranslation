@@ -30,6 +30,28 @@ OFFSITE_MARKER=${FT_BACKUP_OFFSITE_MARKER:-$DEST/.offsite-ok}
 # 不设 umask 时 sqlite3/gzip 会按 644 落盘，同机其他用户可读。
 umask 077
 
+# 运维摘要与原件分目录；自定义备份（如发版前快照）不应改写生产监控。
+health_dir=${FT_HEALTH_DIR:-}
+if [ -z "$health_dir" ] && [ "$DB" = /var/lib/fasttranslation/fasttranslation.db ] && [ "$DEST" = /var/backups/fasttranslation ]; then
+	health_dir=/var/lib/fasttranslation-health
+fi
+
+write_health() (
+	# 摘要只包含表名、空间和时间。用同目录原子替换，避免读取半份数据。
+	local now slot tmp
+	now=$(date +%s) || return 1
+	slot=$(( (now + 8 * 3600) / 86400 % 14 ))
+	mkdir -p "$health_dir" || return 1
+	chgrp --reference="$DB" "$health_dir" || return 1
+	chmod 0750 "$health_dir" || return 1
+	tmp=$(mktemp "$health_dir/.ft-db.XXXXXX") || return 1
+	trap 'rm -f -- "$tmp"' EXIT
+	printf '{"unix":%s,"bytes":%s,"tables":%s}\n' "$now" "$db_bytes" "${tables:-null}" > "$tmp" || return 1
+	chgrp --reference="$DB" "$tmp" || return 1
+	chmod 0640 "$tmp" || return 1
+	mv -f -- "$tmp" "$health_dir/ft-db-$slot.json" || return 1
+)
+
 require_offsite_config() {
 	local missing=0 name
 	for name in FT_BACKUP_AGE_RECIPIENT FT_OSS_BUCKET FT_OSS_ENDPOINT FT_OSS_ACCESS_KEY_ID FT_OSS_ACCESS_KEY_SECRET; do
@@ -132,8 +154,28 @@ if [ "$integrity" != "ok" ]; then
 	exit 1
 fi
 
+if [ -n "$health_dir" ]; then
+	# 服务端打包的 SQLite 不带 dbstat。只扫描已校验的快照，索引归所属业务表，
+	# 既不在管理请求中持有主库读锁，也不让缺少统计模块中断备份。
+	db_bytes=$(stat -c %s "$snapshot") || db_bytes=
+	# 快照已关闭且直到压缩都不会再写。普通只读方式仍可能遗留同名 WAL/SHM 旁路文件。
+	tables=$(sqlite3 -readonly -json "file:$snapshot?immutable=1" "
+		SELECT s.tbl_name AS name, SUM(d.pgsize) AS bytes
+		FROM dbstat AS d JOIN sqlite_schema AS s ON d.name=s.name
+		WHERE d.aggregate=1 AND s.type IN ('table','index') AND s.tbl_name NOT GLOB 'sqlite_*'
+		GROUP BY s.tbl_name ORDER BY bytes DESC, name") || tables=
+	if [ -z "$tables" ]; then
+		echo "warning: table size snapshot unavailable" >&2
+	fi
+fi
+
 gzip -9 "$snapshot"
 archive="$DEST/fasttranslation-$stamp.db.gz"
+
+# 这是本地备份成功时间，不把异地上传失败混为本地失败；异地仍沿用自己的监控标记。
+if [ -n "$health_dir" ] && { [ -z "$db_bytes" ] || ! write_health; }; then
+	echo "warning: database health summary unavailable" >&2
+fi
 
 offsite_ok=1
 if [ "$FT_BACKUP_OFFSITE" = "1" ]; then

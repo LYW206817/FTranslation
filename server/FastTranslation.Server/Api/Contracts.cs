@@ -171,7 +171,10 @@ public sealed record AdminDiagnosticsCounters(
     long? LastFailureAtUnix,
     string? LastFailureReason);
 
-public sealed record AdminDatabaseSize(long SizeBytes, long WalBytes);
+public sealed record AdminDatabaseSize(long SizeBytes, long WalBytes)
+{
+    public Storage.DatabaseHealth? Health { get; init; }
+}
 
 public sealed record MessageResponse(string Message);
 

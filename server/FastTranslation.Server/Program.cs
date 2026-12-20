@@ -82,6 +82,8 @@ var app = builder.Build();
 var database = app.Services.GetRequiredService<ServerDatabase>();
 database.Initialize();
 database.RecoverQuotaReservations();
+// 建表、迁移和上次进程的预留回收不属于正常业务负载。
+database.StartMonitoring();
 
 // 必须先于限流与认证：后面读 RemoteIpAddress 的代码要看到真实客户端 IP。
 app.UseForwardedHeaders();
@@ -93,6 +95,9 @@ app.UseAuthorization();
 app.UseWebSockets();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
+app.MapPost("/api/v1/site/events", SiteStats.Track)
+    .RequireRateLimiting(RateLimiting.SitePolicy)
+    .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(SiteStats.MaxEventBytes));
 app.MapAuthEndpoints();
 app.MapAccountEndpoints();
 app.MapOrderEndpoints();

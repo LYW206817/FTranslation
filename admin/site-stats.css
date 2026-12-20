@@ -1,0 +1,50 @@
+.view[data-view="site"] { font-variant-numeric: tabular-nums; }
+#site-data { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+#site-data h2 { margin: 0; font-size: 16px; }
+#site-data p { margin: 10px 0 0; line-height: 1.65; }
+#site-today .stat span { padding: 0; }
+#site-today .stat:first-child strong { color: var(--prism-blue); }
+#site-today .stat:nth-child(3) strong { color: var(--prism-violet); }
+#site-today .stat:last-child small { color: var(--muted); }
+#site-chart svg { width: 100%; display: block; }
+#site-chart line { stroke: var(--line); stroke-dasharray: 4 4; }
+#site-chart text { fill: var(--muted); font-size: 12px; }
+#site-chart polyline { fill: none; stroke: var(--prism-violet); stroke-width: 2.5; stroke-linejoin: round; }
+#site-chart circle { fill: var(--prism-violet); stroke: white; stroke-width: 2; }
+#site-chart .site-bar { fill: #658ef1; }
+.site-legend, .site-legend span { display: flex; align-items: center; gap: 7px; }
+.site-legend { gap: 16px; color: var(--muted); font-size: 13px; }
+.site-legend span::before { content: ""; width: 11px; height: 11px; border-radius: 3px; background: #658ef1; }
+.site-legend span + span::before { width: 16px; height: 3px; background: var(--prism-violet); }
+.site-split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.site-rank { display: grid; grid-template-columns: minmax(0, 1fr) 72px 84px; align-items: center; text-align: right; }
+.site-rank > :first-child { text-align: left; }
+.site-rank + .site-rank { margin-top: 14px; }
+.site-rank small { margin-left: 8px; }
+.site-rank b { font-weight: 600; }
+.site-rank b:last-child { color: var(--prism-violet); }
+.site-rank progress {
+  display: block; width: 100%; height: 5px; margin-top: 6px;
+  border: 0; border-radius: 5px; overflow: hidden; appearance: none; background: var(--accent-soft);
+}
+.site-rank progress::-webkit-progress-bar { background: var(--accent-soft); }
+.site-rank progress::-webkit-progress-value { border-radius: 5px; background: var(--accent); }
+.site-rank progress::-moz-progress-bar { background: var(--accent); }
+#site-devices progress::-webkit-progress-value { background: var(--prism-violet); }
+#site-devices progress::-moz-progress-bar { background: var(--prism-violet); }
+#site-actions { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+#site-actions .label { color: var(--muted); font-size: 13px; }
+#site-actions .value { font-weight: 650; font-size: 22px; margin-top: 4px; }
+#site-rows td:not(:first-child) { font-weight: 600; }
+@media (max-width: 1050px) {
+  .site-rank { grid-template-columns: minmax(0, 1fr) 60px 72px; }
+}
+@media (max-width: 760px) {
+  .site-split { grid-template-columns: minmax(0, 1fr); }
+  #site-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #site-today .stat:last-child { display: flex; align-items: center; gap: 10px; }
+  #site-data .section-head { gap: 8px; }
+  #site-chart .empty { padding: 18px 0; }
+  #site-day { max-width: 64%; min-width: 0; }
+  #site-data .view-toolbar { gap: 4px; }
+}

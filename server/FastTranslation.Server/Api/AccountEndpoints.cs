@@ -265,6 +265,7 @@ public static class AdminEndpoints
             .RequireRateLimiting(RateLimiting.AdminPolicy);
         group.MapGet("/metrics", Metrics).AddEndpointFilter(RequireAdminToken);
         group.MapGet("/overview", AdminOverview.Get).AddEndpointFilter(RequireAdminToken);
+        group.MapGet("/site-stats", SiteStats.Report).AddEndpointFilter(RequireAdminToken);
         group.MapGet("/presence", AdminOverview.Presence)
             .RequireRateLimiting(RateLimiting.AdminPresencePolicy)
             .AddEndpointFilter(RequireAdminToken);
@@ -434,8 +435,9 @@ public static class AdminEndpoints
         return Results.Ok(new MessageResponse(disabled ? "account_disabled" : "account_enabled"));
     }
 
-    private static IResult Diagnostics(GatewayDiagnostics diagnostics, ServerDatabase database)
+    private static IResult Diagnostics(GatewayDiagnostics diagnostics, ServerDatabase database, HttpResponse response)
     {
+        response.Headers.CacheControl = "no-store";
         var gateway = diagnostics.SnapshotGateway();
         var speech = diagnostics.SnapshotSpeech();
         var (size, wal) = database.ReadFileSizes();
@@ -444,7 +446,7 @@ public static class AdminEndpoints
             Math.Max(0, database.NowUnix - diagnostics.StartedAtUnix),
             ToCounters(gateway),
             ToCounters(speech),
-            new AdminDatabaseSize(size, wal)));
+            new AdminDatabaseSize(size, wal) { Health = database.ReadHealth() }));
     }
 
     private static AdminDiagnosticsCounters ToCounters(GatewayDiagnosticsSnapshot snapshot) =>

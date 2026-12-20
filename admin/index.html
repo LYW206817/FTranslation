@@ -10,6 +10,8 @@
   <title>Fast Translation 运营控制台</title>
   <link rel="stylesheet" href="./admin.css">
   <link rel="stylesheet" href="./overview.css">
+  <link rel="stylesheet" href="./site-stats.css">
+  <link rel="stylesheet" href="./database-health.css">
 </head>
 <body>
   <div id="login" class="login hidden">
@@ -47,6 +49,10 @@
         <button type="button" class="nav-item" data-view="overview">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z"/></svg>
           <span>概览</span>
+        </button>
+        <button type="button" class="nav-item" data-view="site">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18Z"/></svg>
+          <span>官网统计</span>
         </button>
         <button type="button" class="nav-item" data-view="orders">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h6M9 9h6M9 13h4M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/></svg>
@@ -88,6 +94,55 @@
     </header>
 
     <main class="workspace">
+      <section class="view hidden" data-view="site">
+        <div class="view-toolbar">
+          <div class="segmented" id="site-range" role="group" aria-label="统计天数">
+            <button type="button" data-site-days="7">近 7 天</button>
+            <button type="button" data-site-days="30">近 30 天</button>
+            <button type="button" data-site-days="90">近 90 天</button>
+          </div>
+          <span class="muted" id="site-status" role="status"></span>
+        </div>
+        <div id="site-data" class="hidden">
+          <div class="panel snapshot" id="site-today"></div>
+          <div class="panel">
+            <div class="section-head">
+              <h2>每日趋势</h2>
+              <div class="site-legend"><span>访客人数</span><span>点击下载人数</span></div>
+            </div>
+            <div id="site-chart"></div>
+            <p class="muted" id="site-coverage"></p>
+          </div>
+          <div class="view-toolbar">
+            <h2>来源与行为</h2>
+            <select id="site-day" aria-label="按日期查看来源与行为"></select>
+          </div>
+          <div class="site-split">
+            <div class="panel">
+              <div class="section-head"><h2>访客来源</h2><span class="muted">当天首次到访渠道</span></div>
+              <div id="site-sources"></div>
+            </div>
+            <div class="panel">
+              <div class="section-head"><h2>访问设备</h2><span class="muted">按操作系统</span></div>
+              <div id="site-devices"></div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="section-head"><h2>入口点击次数</h2><span class="muted">跳到下载区不算安装包点击</span></div>
+            <div id="site-actions"></div>
+          </div>
+          <div class="panel">
+            <div class="section-head"><h2>每日明细</h2><span class="muted">点击率 = 点击下载人数 ÷ 访客人数</span></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>日期</th><th>访客 UV</th><th>浏览 PV</th><th>点击下载人数</th><th>安装包点击</th><th>点击率</th></tr></thead>
+                <tbody id="site-rows"></tbody>
+              </table>
+            </div>
+            <p class="muted">访客按同一浏览器每日去重，跨日相加为人次。无引荐信息的归入“直接或未知”。拦截上报可能漏计，点击不代表已下载或安装。</p>
+          </div>
+        </div>
+      </section>
       <section class="view hidden" data-view="orders">
         <div class="view-toolbar">
           <div class="segmented" id="order-tabs" role="group" aria-label="订单状态">
@@ -272,10 +327,39 @@
 
       <section class="view hidden" data-view="gateway">
         <div class="section-head">
-          <h2>网关健康</h2>
-          <span id="diag-updated" class="muted"></span>
+          <h2>网关运行情况</h2>
+          <span id="diag-updated" role="status" class="muted"></span>
         </div>
         <div id="diagnostics" class="cards"></div>
+        <section id="db-health" class="hidden" aria-labelledby="db-heading">
+          <div class="section-head">
+            <h2 id="db-heading">数据库健康</h2>
+            <span class="muted" id="db-notice"></span>
+          </div>
+          <div class="panel" id="db-summary"></div>
+          <div class="panel" id="db-activity"></div>
+          <div class="db-panels">
+            <section class="panel">
+              <div class="section-head"><h2>业务表占用</h2><span class="muted" id="db-asof"></span></div>
+              <p class="muted" id="db-table-note"></p>
+              <div class="db-scroll" tabindex="0" role="region" aria-label="各业务表占用，含索引">
+                <table><thead><tr><th>业务表</th><th>占比</th><th>含索引</th></tr></thead>
+                  <tbody id="db-tables"></tbody>
+                </table>
+              </div>
+            </section>
+            <section class="panel">
+              <div class="section-head"><h2>本地备份与日增长</h2><span class="muted">北京时间</span></div>
+              <div id="db-backup"></div>
+              <p class="muted" id="db-history-note"></p>
+              <div class="db-scroll" tabindex="0" role="region" aria-label="备份大小及每日增长">
+                <table><thead><tr><th>日期</th><th>快照大小</th><th>日增长</th></tr></thead>
+                  <tbody id="db-history"></tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </section>
       </section>
     </main>
   </div>
@@ -294,6 +378,8 @@
   <div id="toast" class="toast hidden" role="status"></div>
   <noscript><div class="login"><div class="login-card">运营后台需要启用 JavaScript。</div></div></noscript>
   <script src="./overview.js"></script>
+  <script src="./site-stats.js"></script>
+  <script src="./database-health.js"></script>
   <script src="./admin.js"></script>
 </body>
 </html>

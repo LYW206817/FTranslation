@@ -24,8 +24,9 @@
   <meta name="twitter:image:alt" content="Fast Translation 实时同传示意：湖畔日出画面上，浮窗同时显示英文原文与中文译文。">
   <meta name="theme-color" content="#F8F7FF">
   <!-- v168：assets 缓存一年，脚本与样式都带内容摘要，避免新版页面配到旧入场逻辑。 -->
-  <link rel="stylesheet" href="assets/site.css?v=b162fc511fb0">
-  <script src="assets/site.js?v=4b7f5a88598c" defer></script>
+  <script>document.documentElement.dataset.siteTone = ["blue", "lake", "violet"][Math.floor(Math.random() * 3)];</script>
+  <link rel="stylesheet" href="assets/site.css?v=80998b31299e">
+  <script src="assets/site.js?v=6bdb4debc411" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -48,7 +49,17 @@
   <header class="nav"><div class="wrap nav-inner">
     <a class="brand" href="#top" aria-label="Fast Translation 首页"><img src="assets/img/icon.png" alt="" width="32" height="32"><span>Fast Translation</span></a>
     <nav aria-label="页面导航"><a href="#how">使用体验</a><a href="#features">功能</a><a href="#words">单词与复习</a><a href="#look">软件界面</a><a href="#plans">套餐</a><a href="#faq">FAQ</a><a href="assets/img/contact-wechat.jpg?v=439a8b4c6362" data-contact>联系我们</a></nav>
-    <a class="nav-download" href="#download">Windows 版<svg class="icon"><use href="#i-down"/></svg></a>
+    <div class="nav-actions">
+      <details class="site-palette enhanced-only">
+        <summary><span class="palette-dot" aria-hidden="true"></span>配色</summary>
+        <div class="palette-options" role="group" aria-label="官网配色">
+          <button type="button" aria-pressed="false" data-palette-option="blue"><span class="palette-dot" aria-hidden="true"></span>闪电蓝 → 淡紫</button>
+          <button type="button" aria-pressed="false" data-palette-option="lake"><span class="palette-dot" aria-hidden="true"></span>湖青 → 闪电蓝</button>
+          <button type="button" aria-pressed="false" data-palette-option="violet"><span class="palette-dot" aria-hidden="true"></span>淡紫 → 湖青</button>
+        </div>
+      </details>
+      <a class="nav-download" href="#download">Windows 版<svg class="icon"><use href="#i-down"/></svg></a>
+    </div>
   </div></header>
 
   <nav class="section-nav enhanced-only" aria-label="分节导航">
@@ -281,5 +292,6 @@
       <p class="contact-note">添加时可以备注「Fast Translation」</p>
     </div>
   </dialog>
+  <script src="assets/site-stats.js?v=50405a6b6c9d" defer></script>
 </body>
 </html>

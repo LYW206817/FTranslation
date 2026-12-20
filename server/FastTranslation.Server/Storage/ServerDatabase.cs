@@ -14,6 +14,7 @@ public sealed class ServerDatabase
     private readonly string _connectionString;
     private readonly string _databasePath;
     private readonly TimeProvider _time;
+    private DatabaseActivity? _activity;
 
     public ServerDatabase(string databasePath, TimeProvider? time = null)
     {
@@ -46,9 +47,18 @@ public sealed class ServerDatabase
 
     public SqliteConnection Open()
     {
+        if (_activity is not null) return _activity.Open(_connectionString);
         var connection = new SqliteConnection(_connectionString);
         connection.Open();
         return connection;
+    }
+
+    internal void StartMonitoring() => _activity ??= new DatabaseActivity(this);
+
+    internal DatabaseHealth ReadHealth()
+    {
+        var now = NowUnix;
+        return DatabaseHealth.Read(_databasePath, now, _activity?.Read(now));
     }
 
     /// <summary>数据库与 WAL 文件的当前字节数；文件不存在时按 0 计。</summary>
@@ -355,6 +365,19 @@ public sealed class ServerDatabase
         PRAGMA journal_mode = WAL;
         PRAGMA busy_timeout = 5000;
         PRAGMA foreign_keys = ON;
+
+        CREATE TABLE IF NOT EXISTS site_visitors (
+            day TEXT NOT NULL, digest BLOB NOT NULL,
+            source TEXT NOT NULL, device TEXT NOT NULL, downloaded INTEGER NOT NULL,
+            PRIMARY KEY (day, digest)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS site_daily (
+            day TEXT NOT NULL, source TEXT NOT NULL, device TEXT NOT NULL, first_unix INTEGER NOT NULL,
+            visitors INTEGER NOT NULL, views INTEGER NOT NULL,
+            downloaders INTEGER NOT NULL, downloads INTEGER NOT NULL, intents INTEGER NOT NULL,
+            speech INTEGER NOT NULL, full INTEGER NOT NULL, copy INTEGER NOT NULL,
+            PRIMARY KEY (day, source, device)
+        ) WITHOUT ROWID;
 
         CREATE TABLE IF NOT EXISTS users (
             id            TEXT PRIMARY KEY,
