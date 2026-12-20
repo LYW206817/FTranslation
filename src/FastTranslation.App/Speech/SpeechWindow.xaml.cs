@@ -286,9 +286,9 @@ public sealed partial class SpeechWindow : Window
     private void RefreshView()
     {
         var current = _lines.LastOrDefault();
-        // 同传下一条发言只有原文时也先保留整对。终稿确实未译则照常提示；标准模式继续立即显示原文。
-        var keepPrevious = Mode == SpeechMode.Live
-            && current is { IsFinal: false, MovieTargetVisibility: Visibility.Hidden }
+        // v258：标准补译和下一句原文可能同帧到达，直接切句会让译文只留在全文里。
+        // 两种模式都等下一组有可读主行才切换；首句草稿和确认未译的终稿不等待。
+        var keepPrevious = current is { IsFinal: false, MovieTargetVisibility: Visibility.Hidden }
             && MoviePanel.DataContext is SpeechLineRow previous
             && previous.SentenceId < current.SentenceId && previous.MovieTargetVisibility == Visibility.Visible;
         if (IsMovie && SelectedCaption() is null && !keepPrevious && !ReferenceEquals(MoviePanel.DataContext, current))
