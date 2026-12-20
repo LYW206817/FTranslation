@@ -81,7 +81,7 @@ public partial class App
             text,
             "auto",
             LanguageCatalog.ToApiName(targetLanguage),
-            _settings.Model) { GatewayOperationId = operationId };
+            _settings.Model) { GatewayOperationId = operationId, Workload = TranslationWorkload.Document };
         var result = await _textProvider!.TranslateAsync(request, cancellationToken).ConfigureAwait(false);
         if (result.Succeeded) return result.TranslatedText;
 

@@ -86,23 +86,7 @@ public class ForwardedHeadersTests
         protected override void Dispose(bool disposing)
         {
             base.Dispose(disposing);
-            if (!disposing)
-            {
-                return;
-            }
-
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            foreach (var suffix in new[] { "", "-wal", "-shm" })
-            {
-                try
-                {
-                    File.Delete(_databasePath + suffix);
-                }
-                catch (IOException)
-                {
-                    // 尽力而为地清理。
-                }
-            }
+            if (disposing) TestDatabase.Cleanup(_databasePath);
         }
     }
 

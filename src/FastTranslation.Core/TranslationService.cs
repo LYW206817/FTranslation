@@ -1,10 +1,9 @@
-using System.Collections.Concurrent;
 using FastTranslation.Core.Lexicon;
 
 namespace FastTranslation.Core;
 
 /// <summary>
-/// 协调 provider 调用：LRU 缓存、单飞取消（新请求会取消上一个在途请求）、
+/// 协调 provider 调用：LRU 缓存、交互文本的单飞取消（截图有自己的生命周期）、
 /// 空输入直接短路。
 /// </summary>
 public sealed class TranslationService
@@ -16,9 +15,10 @@ public sealed class TranslationService
     // v184：登录是翻译的前置条件。判定放在服务里而不是各个入口，是因为首页、划词、
     // 截图 OCR 文本三条路最终都汇到这里；连本地词库命中也一起挡住，才谈得上「未登录不能翻译」。
     private readonly Func<bool>? _canTranslate;
-    private readonly ConcurrentDictionary<string, TranslationResult> _cache = new();
-    private readonly object _cacheEvictionLock = new();
-    private readonly LinkedList<string> _cacheOrder = new();
+    // v248：同一段文字可能同时由截图和划词写入。索引与淘汰顺序同锁更新，一个键只能有一个节点。
+    private readonly Lock _cacheGate = new();
+    private readonly Dictionary<string, LinkedListNode<CacheEntry>> _cache = new(StringComparer.Ordinal);
+    private readonly LinkedList<CacheEntry> _cacheOrder = new();
     private CancellationTokenSource? _inFlight;
 
     /// <param name="lexicon">本地词库；缺失时所有输入都走在线翻译。</param>
@@ -30,7 +30,16 @@ public sealed class TranslationService
         _canTranslate = canTranslate;
     }
 
-    public Task<TranslationResult> TranslateAsync(string text, AppSettings settings, CancellationToken external = default)
+    /// <summary>划词与手动输入共用一条交互文本通道。</summary>
+    public Task<TranslationResult> TranslateAsync(string text, AppSettings settings, CancellationToken external = default) =>
+        TranslateAsync(text, settings, TranslationWorkload.Text, external);
+
+    /// <summary>截图识别出的文字沿用词库、缓存和登录策略，由截图调用方控制取消。</summary>
+    public Task<TranslationResult> TranslateScreenshotAsync(string text, AppSettings settings, CancellationToken external = default) =>
+        TranslateAsync(text, settings, TranslationWorkload.Screenshot, external);
+
+    private Task<TranslationResult> TranslateAsync(string text, AppSettings settings, TranslationWorkload workload,
+        CancellationToken external)
     {
         if (_canTranslate is { } canTranslate && !canTranslate())
         {
@@ -54,12 +63,16 @@ public sealed class TranslationService
         }
 
         var (source, target) = LanguagePolicy.Resolve(settings.SourceLanguage, settings.TargetLanguage, normalized);
-        var request = new TranslationRequest(normalized, LanguageCatalog.ToApiName(source), LanguageCatalog.ToApiName(target), settings.Model);
+        var request = new TranslationRequest(normalized, LanguageCatalog.ToApiName(source), LanguageCatalog.ToApiName(target), settings.Model)
+        {
+            Workload = workload
+        };
 
         var cacheKey = $"{request.Model}|{request.SourceLanguage}>{request.TargetLanguage}|{request.Text}";
-        if (_cache.TryGetValue(cacheKey, out var cached))
+        if (FindCached(cacheKey) is { } cached)
         {
-            TouchCacheKey(cacheKey);
+            // 即时命中也是新的交互输入，之前的慢请求不能在它之后覆盖结果卡。
+            if (workload == TranslationWorkload.Text) ReplaceInteractive(null);
             return Task.FromResult(cached with { FromCache = true });
         }
 
@@ -87,33 +100,32 @@ public sealed class TranslationService
                 };
                 // 词库命中不建立新的 in-flight，但上一笔在线请求仍要按「最后一次输入赢」
                 // 取消；否则它晚到的译文会盖掉这张词典卡。
-                var superseded = Interlocked.Exchange(ref _inFlight, null);
-                try { superseded?.Cancel(); } catch { }
-                _cache[cacheKey] = local;
-                EvictIfNeeded(cacheKey);
+                if (workload == TranslationWorkload.Text) ReplaceInteractive(null);
+                Remember(cacheKey, local);
                 return Task.FromResult(local);
             }
         }
 
-        // v143：新 CTS 先落到局部变量再 Exchange。旧写法交换后用 `_inFlight!` 重新读字段，
-        // 两个并发请求之间另一个线程可能已经把它换成别人的 CTS——结果这一笔请求监听了
-        // 别人的取消信号、又在 finally 里释放了别人的 CTS。交换与读取必须是同一个对象。
-        var cts = new CancellationTokenSource();
-        var previous = Interlocked.Exchange(ref _inFlight, cts);
-        // 只取消、不 Dispose——在这里释放会和取消回调竞争；由所属请求在完成时
-        // 于自己的 finally 块里释放它自己的 CTS。
-        try { previous?.Cancel(); } catch { }
-
-        var linked = CancellationTokenSource.CreateLinkedTokenSource(cts.Token, external);
-        var token = linked.Token;
-
-        return RunAsync(request, cacheKey, token, linked, cts);
+        // v248：OCR 文字和划词曾互相取消，导致译图正常却没有文字译文。只替换交互文本的取消源。
+        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(external);
+        if (workload == TranslationWorkload.Text) ReplaceInteractive(cancellation);
+        return RunAsync(request, cacheKey, cancellation);
     }
 
-    private async Task<TranslationResult> RunAsync(
-        TranslationRequest request, string cacheKey, CancellationToken token,
-        CancellationTokenSource linked, CancellationTokenSource inFlight)
+    private void ReplaceInteractive(CancellationTokenSource? current)
     {
+        var previous = Interlocked.Exchange(ref _inFlight, current);
+        try { previous?.Cancel(); }
+        catch (ObjectDisposedException)
+        {
+            // 旧任务可能已在交换后、取消前完成并自行释放，不再需要取消。
+        }
+    }
+
+    private async Task<TranslationResult> RunAsync(TranslationRequest request, string cacheKey,
+        CancellationTokenSource cancellation)
+    {
+        var token = cancellation.Token;
         try
         {
             var result = await _provider.TranslateAsync(request, token).ConfigureAwait(false);
@@ -122,48 +134,42 @@ public sealed class TranslationService
                 // 已被更新的请求取代：绝不要把过期结果抛给上层
                 return result with { Error = TranslationError.Cancelled() };
             }
-            if (result.Succeeded)
-            {
-                _cache[cacheKey] = result;
-                EvictIfNeeded(cacheKey);
-            }
+            if (result.Succeeded) Remember(cacheKey, result);
             return result;
         }
         finally
         {
-            linked.Dispose();
-            if (ReferenceEquals(_inFlight, inFlight))
-            {
-                Interlocked.CompareExchange(ref _inFlight, null, inFlight);
-                inFlight.Dispose();
-            }
-            else
-            {
-                inFlight.Dispose();
-            }
+            // v143：只清除本次调用自己登记的取消源，不碰后来的请求。
+            if (request.Workload == TranslationWorkload.Text)
+                Interlocked.CompareExchange(ref _inFlight, null, cancellation);
+            cancellation.Dispose();
         }
     }
 
-    private void TouchCacheKey(string key)
+    private TranslationResult? FindCached(string key)
     {
-        lock (_cacheEvictionLock)
+        lock (_cacheGate)
         {
-            _cacheOrder.Remove(key);
-            _cacheOrder.AddLast(key);
+            if (!_cache.TryGetValue(key, out var node)) return null;
+            _cacheOrder.Remove(node);
+            _cacheOrder.AddLast(node);
+            return node.Value.Result;
         }
     }
 
-    private void EvictIfNeeded(string newestKey)
+    private void Remember(string key, TranslationResult result)
     {
-        lock (_cacheEvictionLock)
+        lock (_cacheGate)
         {
-            _cacheOrder.AddLast(newestKey);
-            while (_cacheOrder.Count > CacheCapacity)
+            if (_cache.Remove(key, out var previous)) _cacheOrder.Remove(previous);
+            _cache[key] = _cacheOrder.AddLast(new CacheEntry(key, result));
+            if (_cache.Count > CacheCapacity && _cacheOrder.First is { } oldest)
             {
-                var oldest = _cacheOrder.First!.Value;
                 _cacheOrder.RemoveFirst();
-                _cache.TryRemove(oldest, out _);
+                _cache.Remove(oldest.Value.Key);
             }
         }
     }
+
+    private readonly record struct CacheEntry(string Key, TranslationResult Result);
 }

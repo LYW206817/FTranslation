@@ -147,21 +147,25 @@ public class GatewayTranslationProviderTests
         using var provider = new GatewayTranslationProvider(
             async (request, token) => await gateway.TranslateAsync(request, token), own);
 
-        var result = await provider.TranslateAsync(Request(), CancellationToken.None);
+        var result = await provider.TranslateAsync(Request() with { Workload = TranslationWorkload.Document }, CancellationToken.None);
 
         Assert.Equal(TranslationErrorCode.GatewayResultUnavailable, result.Error?.Code);
         Assert.Equal(0, own.Calls);
         Assert.Equal(loseFirstResponse ? 2 : 1, handler.Operations.Count);
         Assert.All(handler.Operations, identity => Assert.Equal(operation, identity));
+        Assert.Equal(handler.Operations.Count, handler.DocumentRequests);
     }
 
     private sealed class OutcomeHandler(string? outcome, HttpStatusCode status, bool loseFirstResponse) : HttpMessageHandler
     {
         public List<string> Operations { get; } = [];
+        public int DocumentRequests { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Operations.Add(Assert.Single(request.Headers.GetValues("X-FT-Request-Id")));
+            if (request.Headers.TryGetValues("X-FT-Workload", out var values) && values.Single() == "document")
+                DocumentRequests++;
             if (loseFirstResponse && Operations.Count == 1) throw new IOException("Fixture connection interrupted.");
             var response = new HttpResponseMessage(status);
             if (outcome is not null) response.Headers.Add("X-FT-Request-Outcome", outcome);

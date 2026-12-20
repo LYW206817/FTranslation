@@ -350,7 +350,7 @@ public partial class App
         var floats = MemoryMarshal.Cast<byte, float>(block);
         var output = new byte[resampler.MaxOutputBytes(floats.Length)];
         var written = resampler.Process(floats, output);
-        if (written > 0) coordinator.PushAudio(output[..written]);
+        if (written > 0) coordinator.PushAudio(output.AsSpan(0, written));
     }
 
     private void OnSpeechStopRequested() => EndSpeechSession(null);
@@ -507,7 +507,7 @@ public partial class App
         {
             var tail = new byte[resampler.MaxOutputBytes(1600 * 4)];
             var count = resampler.Flush(tail);
-            if (count > 0) coordinator.PushAudio(tail[..count]);
+            if (count > 0) coordinator.PushAudio(tail.AsSpan(0, count));
         }
         catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
         {

@@ -187,13 +187,5 @@ public class RedeemStoreTests : IDisposable
         return Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    public void Dispose()
-    {
-        SqliteConnection.ClearAllPools();
-        foreach (var suffix in new[] { "", "-wal", "-shm" })
-        {
-            try { File.Delete(_path + suffix); }
-            catch (IOException) { }
-        }
-    }
+    public void Dispose() => TestDatabase.Cleanup(_path);
 }

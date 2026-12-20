@@ -42,9 +42,14 @@ public sealed record TranslationError(TranslationErrorCode Code, string Message)
     public static TranslationError InvalidResponse(string detail) => new(TranslationErrorCode.InvalidResponse, $"响应异常:{detail}");
 }
 
+/// <summary>共用聊天接口的三个业务来源，只参与调度，不决定语言、模型或费率。</summary>
+public enum TranslationWorkload { Text, Screenshot, Document }
+
 public sealed record TranslationRequest(string Text, string SourceLanguage, string TargetLanguage, string Model)
 {
     public const int MaxInputLength = 5000;
+    /// <summary>没有指定来源的调用仍是交互文本。</summary>
+    public TranslationWorkload Workload { get; init; } = TranslationWorkload.Text;
     /// <summary>同一个业务操作的网关标识，重试时应复用。</summary>
     public Guid? GatewayOperationId { get; init; }
 }

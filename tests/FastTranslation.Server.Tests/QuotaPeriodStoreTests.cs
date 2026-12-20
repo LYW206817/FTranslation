@@ -21,20 +21,7 @@ public sealed class QuotaPeriodStoreTests : IDisposable
         _store = new AccountStore(database);
     }
 
-    public void Dispose()
-    {
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        try
-        {
-            File.Delete(_databasePath);
-            File.Delete(_databasePath + "-wal");
-            File.Delete(_databasePath + "-shm");
-        }
-        catch (IOException)
-        {
-            // 尽力而为:残留的临时文件绝不能导致测试运行失败。
-        }
-    }
+    public void Dispose() => TestDatabase.Cleanup(_databasePath);
 
     private (UserRecord User, DeviceRecord Device) NewUser()
     {

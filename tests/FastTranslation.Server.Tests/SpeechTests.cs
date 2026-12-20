@@ -176,8 +176,8 @@ public class SpeechEndpointTests : IClassFixture<SpeechGatewayFactory>, IClassFi
 
         var store = _factory.Services.GetRequiredService<AccountStore>();
         var user = store.FindUserByEmail(email)!;
-        var sessions = _factory.Services.GetRequiredService<SpeechSessionLimiter>();
-        Assert.True(sessions.TryEnter(user.Id, 1));
+        var sessions = _factory.Services.GetRequiredService<GatewayRequestCapacity>().Speech;
+        Assert.Equal(PoolAdmission.Entered, sessions.TryEnter(user.Id));
         try
         {
             var busy = await client.GetAsync("/v1/asr");
@@ -376,20 +376,7 @@ public class DashScopeSpeechRelayTests
         }
         finally
         {
-            // 不调 SqliteConnection.ClearAllPools():它会清掉整个进程的连接池,
-            // 并行跑的其他测试服务端会瞬间拿到失效连接(表现为登录 500)。
-            // 文件被占用就留给 %TEMP%,无害。
-            foreach (var suffix in new[] { "", "-wal", "-shm" })
-            {
-                try
-                {
-                    File.Delete(databasePath + suffix);
-                }
-                catch (IOException)
-                {
-                    // 尽力而为地清理。
-                }
-            }
+            TestDatabase.Cleanup(databasePath);
         }
     }
 
@@ -470,20 +457,7 @@ public class DashScopeSpeechRelayTests
         }
         finally
         {
-            // 不调 SqliteConnection.ClearAllPools():它会清掉整个进程的连接池,
-            // 并行跑的其他测试服务端会瞬间拿到失效连接(表现为登录 500)。
-            // 文件被占用就留给 %TEMP%,无害。
-            foreach (var suffix in new[] { "", "-wal", "-shm" })
-            {
-                try
-                {
-                    File.Delete(databasePath + suffix);
-                }
-                catch (IOException)
-                {
-                    // 尽力而为地清理。
-                }
-            }
+            TestDatabase.Cleanup(databasePath);
         }
     }
     /// <summary>上游一条 usage 都没报（连上就断、全程静音）时必须按会话墙钟计费。</summary>
@@ -531,17 +505,7 @@ public class DashScopeSpeechRelayTests
         }
         finally
         {
-            foreach (var suffix in new[] { "", "-wal", "-shm" })
-            {
-                try
-                {
-                    File.Delete(databasePath + suffix);
-                }
-                catch (IOException)
-                {
-                    // 尽力而为地清理。
-                }
-            }
+            TestDatabase.Cleanup(databasePath);
         }
     }
 
@@ -599,17 +563,7 @@ public class DashScopeSpeechRelayTests
         }
         finally
         {
-            foreach (var suffix in new[] { "", "-wal", "-shm" })
-            {
-                try
-                {
-                    File.Delete(databasePath + suffix);
-                }
-                catch (IOException)
-                {
-                    // 尽力而为地清理。
-                }
-            }
+            TestDatabase.Cleanup(databasePath);
         }
     }
 
@@ -654,17 +608,7 @@ public class DashScopeSpeechRelayTests
         }
         finally
         {
-            foreach (var suffix in new[] { "", "-wal", "-shm" })
-            {
-                try
-                {
-                    File.Delete(databasePath + suffix);
-                }
-                catch (IOException)
-                {
-                    // 尽力而为地清理。
-                }
-            }
+            TestDatabase.Cleanup(databasePath);
         }
     }
 

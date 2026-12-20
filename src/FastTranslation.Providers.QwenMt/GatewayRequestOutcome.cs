@@ -39,6 +39,6 @@ internal static class GatewayRequestOutcome
         return new TranslationError(TranslationErrorCode.GatewayResultUnavailable, Unconfirmed);
     }
 
-    private static bool IsGateway(IReadOnlyDictionary<string, string>? headers) =>
+    internal static bool IsGateway(IReadOnlyDictionary<string, string>? headers) =>
         headers?.ContainsKey("X-FT-Request-Id") is true;
 }

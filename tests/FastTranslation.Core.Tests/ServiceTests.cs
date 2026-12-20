@@ -104,6 +104,76 @@ public class TranslationServiceTests
     }
 
     [Fact]
+    public async Task Selection_and_ocr_text_share_cache_but_do_not_replace_each_others_work()
+    {
+        using var provider = new WaitingProvider();
+        var service = new TranslationService(provider);
+        var selection = service.TranslateAsync("First selection", Settings());
+        var screenshot = service.TranslateScreenshotAsync("Screen text", Settings());
+        Assert.False(provider.Requests[0].Token.IsCancellationRequested);
+        var newer = service.TranslateAsync("Next selection", Settings());
+
+        Assert.True(provider.Requests[0].Token.IsCancellationRequested);
+        Assert.False(provider.Requests[1].Token.IsCancellationRequested);
+        Assert.Equal([TranslationWorkload.Text, TranslationWorkload.Screenshot, TranslationWorkload.Text],
+            provider.Requests.Select(r => r.Workload));
+        provider.Resume();
+        Assert.Equal(TranslationErrorCode.Cancelled, (await selection).Error?.Code);
+        Assert.True((await screenshot).Succeeded);
+        Assert.True((await newer).Succeeded);
+        Assert.True((await service.TranslateAsync("Screen text", Settings())).FromCache);
+        Assert.Equal(3, provider.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_cached_selection_supersedes_the_previous_selection_but_not_an_active_screenshot()
+    {
+        using var provider = new WaitingProvider(immediate: "Cached words");
+        var service = new TranslationService(provider);
+        var old = service.TranslateAsync("Previous selection", Settings());
+        var screen = service.TranslateScreenshotAsync("Current screenshot", Settings());
+        Assert.True((await service.TranslateScreenshotAsync("Cached words", Settings())).Succeeded);
+
+        Assert.True((await service.TranslateAsync("Cached words", Settings())).FromCache);
+        Assert.True(provider.Requests[0].Token.IsCancellationRequested);
+        Assert.False(provider.Requests[1].Token.IsCancellationRequested);
+        provider.Resume();
+        Assert.Equal(TranslationErrorCode.Cancelled, (await old).Error?.Code);
+        Assert.True((await screen).Succeeded);
+    }
+
+    [Fact]
+    public async Task Concurrent_selection_and_screenshot_of_identical_text_use_only_one_cache_entry()
+    {
+        using var provider = new WaitingProvider();
+        var service = new TranslationService(provider);
+        var selection = service.TranslateAsync("Shared text", Settings());
+        var screen = service.TranslateScreenshotAsync("Shared text", Settings());
+        provider.Resume();
+        await Task.WhenAll(selection, screen);
+
+        // 两条并行管线写同一个键不能提前挤掉第一个缓存项，否则会再次调用上游。
+        for (var i = 1; i < 500; i++)
+            await service.TranslateAsync($"Different text {i}", Settings());
+        Assert.True((await service.TranslateScreenshotAsync("Shared text", Settings())).FromCache);
+    }
+
+    private sealed class WaitingProvider(string? immediate = null) : ITranslationProvider
+    {
+        private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public List<(TranslationWorkload Workload, CancellationToken Token)> Requests { get; } = [];
+        public async Task<TranslationResult> TranslateAsync(TranslationRequest request, CancellationToken cancellationToken)
+        {
+            Requests.Add((request.Workload, cancellationToken));
+            if (request.Text != immediate) await _ready.Task;
+            return new TranslationResult(request.Text, "译文", "en", "zh", request.Model, 1, false);
+        }
+
+        public void Resume() => _ready.TrySetResult();
+        public void Dispose() => Resume();
+    }
+
+    [Fact]
     public async Task NewRequest_Cancels_PreviousInFlight()
     {
         var entered = new TaskCompletionSource();

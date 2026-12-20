@@ -21,20 +21,7 @@ public sealed class AccountStoreTests : IDisposable
         _store = new AccountStore(_database);
     }
 
-    public void Dispose()
-    {
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        try
-        {
-            File.Delete(_databasePath);
-            File.Delete(_databasePath + "-wal");
-            File.Delete(_databasePath + "-shm");
-        }
-        catch (IOException)
-        {
-            // 尽力而为:残留的临时文件绝不能导致测试运行失败。
-        }
-    }
+    public void Dispose() => TestDatabase.Cleanup(_databasePath);
 
     private UserRecord CreateUser(string email = "user@example.com")
         => _store.CreateUser(email, "hash", PlanTier.Free);
@@ -150,7 +137,7 @@ public sealed class AccountStoreTests : IDisposable
 
         // v127: 强制 DeleteUser 走一条全新连接。外键开关是连接级的，这个用例要证明
         // CASCADE 不依赖连接池里 Initialize 那条连接留下的 PRAGMA 状态。
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        TestDatabase.ClearPool(_database);
 
         Assert.True(_store.DeleteUser(user.Id, user.Email));
 
@@ -329,17 +316,7 @@ public sealed class AccountStoreTests : IDisposable
         }
         finally
         {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            try
-            {
-                File.Delete(path);
-                File.Delete(path + "-wal");
-                File.Delete(path + "-shm");
-            }
-            catch (IOException)
-            {
-                // 尽力而为:残留的临时文件绝不能导致测试运行失败。
-            }
+            TestDatabase.Cleanup(path);
         }
     }
 

@@ -12,9 +12,10 @@ public enum SpeechCoordinatorState { Idle, Connecting, Streaming, Finishing, Fai
 public sealed class SpeechTranslationCoordinator : IAsyncDisposable
 {
     private const int ReadyTimeoutMs = 10_000;
-    // v222：缩短已采集音频排队等下一拍的时间，不改变 PCM 块、协议和单写者约束。
-    private const int PumpPeriodMs = 40;
-    private const int ReplaySeconds = 2;
+    // v248：按样本而非回调数合包。设备周期和重采样余数都不固定，不能假定每四次就是 40 ms。
+    private const int PacketMs = 40;
+    private const int ReplayPackets = 2_000 / PacketMs;
+    private static readonly TimeSpan PacketDuration = TimeSpan.FromMilliseconds(PacketMs);
     private const int ConnectingStopTimeoutMs = 2_000;
     private const int TailStopTimeoutMs = 5_000;
 
@@ -30,8 +31,9 @@ public sealed class SpeechTranslationCoordinator : IAsyncDisposable
     private SpeechSessionOptions _options = new(16_000);
     private ITimer? _pump;
     private TaskCompletionSource<bool> _ready;
-    private int _bufferBytes;
-    private int _bufferCapacityBytes;
+    private byte[] _partial = [];
+    private int _filled;
+    private long _lastInput;
     private byte[]? _inflight;
     private int _maxSentenceId = -1;
     private int? _sentenceIdOffset = 0;
@@ -67,21 +69,41 @@ public sealed class SpeechTranslationCoordinator : IAsyncDisposable
     public bool HasUnconfirmedTail { get; private set; }
     public double SessionSeconds { get; private set; }
 
-    /// <summary>采集线程的音频入口;缓冲上限按「最近 ReplaySeconds 秒」计,超出丢最旧。</summary>
+    /// <summary>采集线程的音频入口。输入为单声道 PCM16，返回后允许复用原缓冲。</summary>
     public void PushAudio(byte[] block)
     {
         ArgumentNullException.ThrowIfNull(block);
+        PushAudio(block.AsSpan());
+    }
+
+    /// <summary>把重采样器的输出直接合入本轮的音频包，不为每次采集另切一份数组。</summary>
+    public void PushAudio(ReadOnlySpan<byte> block)
+    {
         bool wake;
         lock (_gate)
         {
-            wake = _state == SpeechCoordinatorState.Streaming && _audio.Count == 0;
-            _audio.Enqueue(block);
-            _bufferBytes += block.Length;
-            while (_bufferBytes > _bufferCapacityBytes && _audio.Count > 1)
-                _bufferBytes -= _audio.Dequeue().Length;
+            if (block.IsEmpty || _state is not (SpeechCoordinatorState.Streaming or SpeechCoordinatorState.Connecting))
+                return;
+
+            var wasEmpty = _audio.Count == 0;
+            _lastInput = _time.GetTimestamp();
+            while (!block.IsEmpty)
+            {
+                var count = Math.Min(_partial.Length - _filled, block.Length);
+                block[..count].CopyTo(_partial.AsSpan(_filled));
+                block = block[count..];
+                _filled += count;
+                if (_filled != _partial.Length) continue;
+                _audio.Enqueue(_partial);
+                _partial = new byte[_filled];
+                _filled = 0;
+                if (_audio.Count > ReplayPackets) _audio.Dequeue();
+            }
+            // 缓冲上限仍是最近两秒，未满包也要算在内。
+            if (_filled > 0 && _audio.Count == ReplayPackets) _audio.Dequeue();
+            wake = wasEmpty && _audio.Count != 0 && _state == SpeechCoordinatorState.Streaming;
         }
-        // v225：同传从空队列转为有数据时即唤醒，不让采集线程等网络或再等一拍。
-        // 仍共用单写锁；若撞上上一轮退出，周期泵和停止前的排空都会接走未发包。
+        // 合满立即唤醒唯一的写入者，不再额外等待一拍。
         if (wake) _ = Task.Run(DrainAudioCycle);
     }
 
@@ -89,8 +111,9 @@ public sealed class SpeechTranslationCoordinator : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(options);
         _options = options;
-        // PCM16 单声道:每秒字节数 = 采样率×2;重放窗口按这个换算。
-        _bufferCapacityBytes = options.SourceRate * 2 * ReplaySeconds;
+        var samples = checked(options.SourceRate * PacketMs) / 1000;
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(samples, nameof(options.SourceRate));
+        _partial = new byte[samples * sizeof(short)];
         _state = SpeechCoordinatorState.Connecting;
         _ready = CreateReadySource();
         try
@@ -238,7 +261,7 @@ public sealed class SpeechTranslationCoordinator : IAsyncDisposable
     {
         if (_state != SpeechCoordinatorState.Connecting || _ending.IsCancellationRequested) return;
         _state = SpeechCoordinatorState.Streaming;
-        _pump = _time.CreateTimer(_ => _ = DrainAudioCycle(), null, TimeSpan.Zero, TimeSpan.FromMilliseconds(PumpPeriodMs));
+        _pump = _time.CreateTimer(_ => _ = DrainAudioCycle(), null, TimeSpan.Zero, PacketDuration);
     }
 
     private async Task DrainAudioCycle()
@@ -269,16 +292,8 @@ public sealed class SpeechTranslationCoordinator : IAsyncDisposable
     {
         while (_state == sendingState)
         {
-            var block = _inflight;
-            if (block is null)
-            {
-                lock (_gate)
-                {
-                    if (!_audio.TryDequeue(out block))
-                        return;
-                    _bufferBytes -= block.Length;
-                }
-            }
+            var block = _inflight ?? TakeAudio(sendingState == SpeechCoordinatorState.Finishing);
+            if (block is null) return;
             _inflight = null;
             try
             {
@@ -291,6 +306,19 @@ public sealed class SpeechTranslationCoordinator : IAsyncDisposable
                 await HandleConnectionLostAsync().ConfigureAwait(false);
                 return;
             }
+        }
+    }
+
+    private byte[]? TakeAudio(bool finishing)
+    {
+        lock (_gate)
+        {
+            if (_audio.TryDequeue(out var packet)) return packet;
+            // WASAPI 静音时可能不再回调。空闲一拍或用户暂停/结束就原样送尾包，不补静音、不多记时长。
+            if (_filled == 0 || (!finishing && _time.GetElapsedTime(_lastInput) < PacketDuration)) return null;
+            var tail = _partial[.._filled];
+            _filled = 0;
+            return tail;
         }
     }
 

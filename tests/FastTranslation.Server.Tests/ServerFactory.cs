@@ -65,23 +65,9 @@ public class ServerFactory : WebApplicationFactory<Program>
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        if (disposing)
-        {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            foreach (var path in new[] { _databasePath, _wechatQrPath, _alipayQrPath })
-            {
-                foreach (var suffix in new[] { "", "-wal", "-shm" })
-                {
-                    try
-                    {
-                        File.Delete(path + suffix);
-                    }
-                    catch (IOException)
-                    {
-                        // 尽力而为地清理。
-                    }
-                }
-            }
-        }
+        if (!disposing) return;
+        TestDatabase.Cleanup(_databasePath);
+        TestDatabase.TryDeleteFile(_wechatQrPath);
+        TestDatabase.TryDeleteFile(_alipayQrPath);
     }
 }

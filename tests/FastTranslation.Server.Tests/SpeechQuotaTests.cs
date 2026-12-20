@@ -1,10 +1,9 @@
 using FastTranslation.Server.Domain;
-using FastTranslation.Server.Gateway;
 using Xunit;
 
 namespace FastTranslation.Server.Tests;
 
-/// <summary>语音额度折算与会话并发闸门的纯逻辑测试(v81)。</summary>
+/// <summary>语音额度折算的纯逻辑测试(v81)。</summary>
 public sealed class SpeechQuotaTests
 {
     [Theory]
@@ -24,34 +23,5 @@ public sealed class SpeechQuotaTests
     {
         Assert.Throws<ArgumentOutOfRangeException>(
             () => SpeechQuota.SessionSeconds(remainingChars, charsPerSecond, 10, 1_800));
-    }
-
-    [Fact]
-    public void Session_limiter_rejects_a_second_session_and_frees_the_slot_on_exit()
-    {
-        var limiter = new SpeechSessionLimiter();
-        var user = Guid.NewGuid();
-
-        Assert.True(limiter.TryEnter(user, 1));
-        Assert.False(limiter.TryEnter(user, 1));
-        limiter.Exit(user);
-        Assert.True(limiter.TryEnter(user, 1));
-    }
-
-    [Fact]
-    public void Session_limiter_with_zero_limit_allows_every_session()
-    {
-        var limiter = new SpeechSessionLimiter();
-        var user = Guid.NewGuid();
-
-        Assert.True(limiter.TryEnter(user, 0));
-        Assert.True(limiter.TryEnter(user, 0));
-        Assert.True(limiter.TryEnter(user, 0));
-    }
-
-    [Fact]
-    public void Session_limiter_exit_without_enter_is_harmless()
-    {
-        new SpeechSessionLimiter().Exit(Guid.NewGuid());
     }
 }

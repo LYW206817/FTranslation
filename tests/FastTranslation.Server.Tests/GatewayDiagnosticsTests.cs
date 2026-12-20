@@ -35,19 +35,7 @@ public class GatewayDiagnosticsTests
         }
         finally
         {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            var directory = Path.GetDirectoryName(path);
-            if (directory is not null && Directory.Exists(directory))
-            {
-                try
-                {
-                    Directory.Delete(directory, true);
-                }
-                catch (IOException)
-                {
-                    // 尽力而为地清理。
-                }
-            }
+            TestDatabase.Cleanup(path);
         }
     }
 }

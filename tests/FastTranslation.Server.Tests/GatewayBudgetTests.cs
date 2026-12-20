@@ -179,14 +179,7 @@ public sealed class GatewayBudgetGuardTests : IDisposable
         _store = new AccountStore(_database);
     }
 
-    public void Dispose()
-    {
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        foreach (var suffix in new[] { "", "-wal", "-shm" })
-        {
-            try { File.Delete(_path + suffix); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        }
-    }
+    public void Dispose() => TestDatabase.Cleanup(_path);
 
     [Fact]
     public void ConcurrentReservationsStopAtTheDailyBudget()

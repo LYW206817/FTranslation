@@ -25,20 +25,7 @@ public sealed class VerificationCodeServiceTests : IDisposable
         });
     }
 
-    public void Dispose()
-    {
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-        try
-        {
-            File.Delete(_databasePath);
-            File.Delete(_databasePath + "-wal");
-            File.Delete(_databasePath + "-shm");
-        }
-        catch (IOException)
-        {
-            // 尽力而为:残留的临时文件绝不能导致测试运行失败。
-        }
-    }
+    public void Dispose() => TestDatabase.Cleanup(_databasePath);
 
     [Fact]
     public void Consume_rejects_a_code_issued_for_another_purpose()

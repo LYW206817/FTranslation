@@ -4,7 +4,6 @@ using System.Net.Http.Json;
 using FastTranslation.Server.Api;
 using FastTranslation.Server.Gateway;
 using FastTranslation.Server.Storage;
-using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -241,9 +240,7 @@ public sealed class GatewaySettlementClockTests : IDisposable
 
     public void Dispose()
     {
-        using var connection = new ServerDatabase(_path).Open();
-        SqliteConnection.ClearPool(connection);
-        connection.Close();
+        TestDatabase.ClearPool(new ServerDatabase(_path));
         foreach (var suffix in new[] { "", "-wal", "-shm" }) File.Delete(_path + suffix);
     }
 }

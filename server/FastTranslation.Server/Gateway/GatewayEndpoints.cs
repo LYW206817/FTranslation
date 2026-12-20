@@ -18,6 +18,8 @@ public static partial class GatewayEndpoints
     public const string RequestIdHeaderName = "X-FT-Request-Id";
     /// <summary>标明请求已处理或仍待核对，供客户端决定是否重试。</summary>
     public const string RequestOutcomeHeaderName = "X-FT-Request-Outcome";
+    /// <summary>区分共用聊天入口的文本、截图后续文字和文档分段，仅作调度提示。</summary>
+    public const string WorkloadHeaderName = "X-FT-Workload";
     private static readonly object OperationKey = new();
 
     private enum GatewayRoute { Chat, Image, Ocr }
@@ -25,8 +27,7 @@ public static partial class GatewayEndpoints
     /// <summary>注册共用鉴权、限流和记账流程的三个翻译入口。</summary>
     public static void MapGatewayEndpoints(this IEndpointRouteBuilder app)
     {
-        var group = app.MapGroup("/v1").WithTags("gateway").RequireAuthorization()
-            .AddEndpointFilter(LimitBeforeReadingAsync);
+        var group = app.MapGroup("/v1").WithTags("gateway").RequireAuthorization();
 
         MapTranslation(group, "/chat/completions", GatewayRoute.Chat);
         MapTranslation(group, "/image", GatewayRoute.Image);
@@ -36,7 +37,8 @@ public static partial class GatewayEndpoints
     private static void MapTranslation(RouteGroupBuilder group, string path, GatewayRoute route)
     {
         // 注册时只绑定固定入口；服务由请求作用域提供，读包、预留和结算的先后顺序不随模型分叉。
-        group.MapPost(path, HandleAsync);
+        group.MapPost(path, HandleAsync)
+            .AddEndpointFilter((invocation, next) => LimitBeforeReadingAsync(invocation, next, route));
 
         async Task<IResult> HandleAsync(
             HttpContext context,
@@ -60,7 +62,7 @@ public static partial class GatewayEndpoints
     }
 
     private static async ValueTask<object?> LimitBeforeReadingAsync(
-        EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
+        EndpointFilterInvocationContext invocation, EndpointFilterDelegate next, GatewayRoute route)
     {
         var context = invocation.HttpContext;
         var services = context.RequestServices;
@@ -74,35 +76,44 @@ public static partial class GatewayEndpoints
 
         // v199: 大请求在读取与解码前就需要占用名额，否则账号限频保护不到读包的内存。
         var limiter = services.GetRequiredService<GatewayRateLimiter>();
-        var capacity = services.GetRequiredService<GatewayRequestCapacity>();
-        var userCapacity = services.GetRequiredService<GatewayUserCapacity>();
         var userId = context.User.GetUserId();
         if (!limiter.TryAcquire(userId, gateway.RequestsPerMinute))
         {
             return Fail(diagnostics, StatusCodes.Status429TooManyRequests, "rate_limited");
         }
-        // v210: 单账号并发名额先于全站名额，洪水账号只能占自己那一小份；
-        // 全站名额被别处占满时不把该账号的计数带出去，所以两者失败都要回滚。
-        if (!userCapacity.TryEnter(userId, gateway.MaxConcurrentPerUser))
+        var pool = SelectPool(route, context.Request.Headers, services.GetRequiredService<GatewayRequestCapacity>());
+        if (pool is null) return Fail(diagnostics, StatusCodes.Status400BadRequest, "workload_invalid");
+        var admission = await pool.EnterAsync(userId, context.RequestAborted).ConfigureAwait(false);
+        if (admission != PoolAdmission.Entered)
         {
-            return Fail(diagnostics, StatusCodes.Status429TooManyRequests, "rate_limited");
-        }
-        if (!capacity.TryEnter())
-        {
-            userCapacity.Exit(userId);
             return Fail(diagnostics, StatusCodes.Status429TooManyRequests, "rate_limited");
         }
 
         try
         {
+            // 客户端可能恰在名额移交时离开。先进入归还保护，再观察取消，避免漏还和无用转发。
+            context.RequestAborted.ThrowIfCancellationRequested();
             var refusal = CheckOperation(context, diagnostics, userId);
             return refusal ?? await next(invocation).ConfigureAwait(false);
         }
         finally
         {
-            capacity.Exit();
-            userCapacity.Exit(userId);
+            pool.Exit(userId);
         }
+    }
+
+    private static GatewayPool? SelectPool(GatewayRoute route, IHeaderDictionary headers, GatewayRequestCapacity pools)
+    {
+        // 大图不允许靠标记借用文本名额；聊天头不可信，不能据此改变计费、请求大小或重试去重。
+        if (route is GatewayRoute.Image or GatewayRoute.Ocr) return pools.Screenshot;
+        if (!headers.TryGetValue(WorkloadHeaderName, out var values)) return pools.Text;
+        return values.Count == 1 ? values[0] switch
+        {
+            "document" => pools.Document,
+            "screenshot" => pools.Screenshot,
+            "text" => pools.Text,
+            _ => null
+        } : null;
     }
 
     private static IResult? CheckOperation(HttpContext context, GatewayDiagnostics diagnostics, Guid userId)

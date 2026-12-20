@@ -29,7 +29,7 @@ public static class SpeechEndpoints
 
     private static async Task SpeechAsync(HttpContext context, ClaimsPrincipal principal,
         AccountStore store, ServerDatabase database, GatewayOptions gateway, GatewayRateLimiter limiter,
-        SpeechSessionLimiter sessions, GatewayBudgetGuard budget, GatewayDiagnostics diagnostics,
+        GatewayRequestCapacity capacity, GatewayBudgetGuard budget, GatewayDiagnostics diagnostics,
         IHostApplicationLifetime appLifetime, ILiveTranslationConnector liveConnector)
     {
         diagnostics.RecordSpeechRequest();
@@ -134,7 +134,7 @@ public static class SpeechEndpoints
             try { store.ReleaseQuota(quotaId); }
             finally
             {
-                if (sessionEntered) sessions.Exit(userId);
+                if (sessionEntered) capacity.Speech.Exit(userId);
                 if (budgetHeld) budget.Release(speechSource, estimatedCostMicros);
             }
         }
@@ -154,12 +154,15 @@ public static class SpeechEndpoints
             }
 
             // 限频不能代替并发限制，长连接占用资源直到会话结束。
-            sessionEntered = sessions.TryEnter(userId, gateway.Speech.MaxConcurrentSessionsPerUser);
+            var admission = capacity.Speech.TryEnter(userId);
+            sessionEntered = admission == PoolAdmission.Entered;
             if (!sessionEntered)
             {
-                diagnostics.RecordSpeechFailure("speech_busy");
+                // 全站满时不能误导用户去关闭自己并不存在的会话。
+                var reason = admission == PoolAdmission.Full ? "speech_capacity" : "speech_busy";
+                diagnostics.RecordSpeechFailure(reason);
                 context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
-                await context.Response.WriteAsJsonAsync(new ErrorResponse("speech_busy"));
+                await context.Response.WriteAsJsonAsync(new ErrorResponse(reason));
                 return;
             }
 

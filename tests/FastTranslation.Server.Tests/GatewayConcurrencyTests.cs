@@ -3,23 +3,40 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using FastTranslation.Server.Api;
 using FastTranslation.Server.Gateway;
+using FastTranslation.Server.Storage;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace FastTranslation.Server.Tests;
 
-/// <summary>把单账号并发名额压到 1 的工厂。</summary>
-public class TightGatewayFactory : GatewayFactory
+public class GatewayConcurrencyTests : IClassFixture<GatewayFactory>
 {
-    protected override int MaxConcurrentPerUser => 1;
-}
+    private readonly GatewayFactory _factory;
 
-public class GatewayConcurrencyTests : IClassFixture<TightGatewayFactory>
-{
-    private readonly TightGatewayFactory _factory;
-
-    public GatewayConcurrencyTests(TightGatewayFactory factory)
+    public GatewayConcurrencyTests(GatewayFactory factory)
     {
         _factory = factory;
+    }
+
+    [Fact]
+    public void Disposing_another_host_preserves_the_current_hosts_idle_connection()
+    {
+        var database = _factory.Services.GetRequiredService<ServerDatabase>();
+        using var connection = database.Open();
+        using var command = connection.CreateCommand();
+        // 临时表只在原 SQLite 连接内可见，比并发碰运气触发登录 500 更稳定。
+        command.CommandText = "CREATE TEMP TABLE host_session(id INTEGER);";
+        command.ExecuteNonQuery();
+        connection.Close();
+
+        using (var other = new GatewayFactory())
+        {
+            using var client = other.CreateClient();
+        }
+
+        connection.Open();
+        command.CommandText = "SELECT COUNT(*) FROM sqlite_temp_master WHERE name='host_session';";
+        Assert.Equal(1L, command.ExecuteScalar());
     }
 
     private async Task<HttpClient> SignedInAsync()

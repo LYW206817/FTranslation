@@ -156,6 +156,7 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
                 return SpeechQuotaGate.DescribeQuotaReason(reasons.FirstOrDefault());
             }
             if (body.Contains("speech_busy", StringComparison.Ordinal)) return "已有语音会话在进行，请稍后再试";
+            if (body.Contains("speech_capacity", StringComparison.Ordinal)) return "同传名额暂满，请稍后再试";
             if (body.Contains("budget_exhausted", StringComparison.Ordinal)) return "今日语音服务繁忙，明天再试";
             return "语音请求太频繁，请稍后再试";
         }

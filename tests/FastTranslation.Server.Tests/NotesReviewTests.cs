@@ -478,12 +478,7 @@ public class NotesReviewTests : IClassFixture<ServerFactory>
         }
         finally
         {
-            SqliteConnection.ClearAllPools();
-            foreach (var suffix in new[] { "", "-wal", "-shm" })
-            {
-                try { File.Delete(path + suffix); }
-                catch (IOException) { }
-            }
+            TestDatabase.Cleanup(path);
         }
     }
 
@@ -494,17 +489,7 @@ public class NotesReviewTests : IClassFixture<ServerFactory>
         var database = new ServerDatabase(path, time);
         database.Initialize();
 
-        void Dispose()
-        {
-            SqliteConnection.ClearAllPools();
-            foreach (var suffix in new[] { "", "-wal", "-shm" })
-            {
-                try { File.Delete(path + suffix); }
-                catch (IOException) { }
-            }
-        }
-
-        return (database, new NoteStore(database), Dispose);
+        return (database, new NoteStore(database), () => TestDatabase.Cleanup(path));
     }
 }
 

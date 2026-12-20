@@ -505,6 +505,43 @@ public sealed class LiveTranslationTests
         await ReceiveAsync(socket, "finished");
     }
 
+    [Fact]
+    public async Task Five_accounts_hold_the_voice_pool_until_a_session_releases_its_slot()
+    {
+        using var factory = new LiveFactory();
+        var accounts = new List<HttpClient>();
+        var sockets = new List<WebSocket>();
+        try
+        {
+            for (var i = 0; i < 6; i++)
+                accounts.Add(await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light));
+
+            // 升级后尚未发 start 的连接也占位，不能靠拖慢握手挤入第六路。
+            sockets.Add(await ReadyAsync(factory, accounts[0]));
+            foreach (var account in accounts.Skip(1).Take(4)) sockets.Add(await ConnectAsync(factory, account));
+            foreach (var route in new[] { Path, "/v1/asr" })
+            {
+                using var busy = await accounts[5].GetAsync(route);
+                Assert.Equal(HttpStatusCode.TooManyRequests, busy.StatusCode);
+                Assert.Contains("speech_capacity", await busy.Content.ReadAsStringAsync());
+            }
+
+            using var sameUser = await accounts[0].GetAsync(Path);
+            Assert.Contains("speech_busy", await sameUser.Content.ReadAsStringAsync());
+            await sockets[0].SendTextAsync("""{"type":"stop"}""");
+            await ReceiveAsync(factory.UpstreamSocket, "session.finish");
+            await factory.UpstreamSocket.SendTextAsync("""{"type":"session.finished"}""");
+            await ReceiveAsync(sockets[0], "finished");
+            using var next = await accounts[5].GetAsync(Path);
+            Assert.Equal(HttpStatusCode.BadRequest, next.StatusCode);
+        }
+        finally
+        {
+            foreach (var socket in sockets) socket.Dispose();
+            foreach (var account in accounts) account.Dispose();
+        }
+    }
+
     private static async Task<WebSocket> ConnectAsync(LiveFactory factory, HttpClient client)
     {
         var ws = factory.Server.CreateWebSocketClient();

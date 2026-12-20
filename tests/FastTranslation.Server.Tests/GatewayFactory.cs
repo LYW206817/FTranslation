@@ -17,15 +17,19 @@ public sealed record UpstreamCall(string Url, string Body, string? Authorization
 /// 网关本身,所以接缝刻意选在 HTTP handler,而不是伪造 provider。</summary>
 public sealed class StubUpstreamHandler : HttpMessageHandler
 {
-    private readonly List<UpstreamCall> _calls = [];
+    private readonly System.Collections.Concurrent.ConcurrentQueue<UpstreamCall> _calls = new();
 
-    public IReadOnlyList<UpstreamCall> Calls => _calls;
+    public IReadOnlyList<UpstreamCall> Calls => _calls.ToArray();
+
+    /// <summary>让测试在上游真正接到请求后再制造并发，不用阻塞线程池或猜测延迟。</summary>
+    public Func<HttpRequestMessage, CancellationToken, Task>? BeforeReplyAsync { get; set; }
 
     public Func<HttpRequestMessage, string, HttpResponseMessage>? Responder { get; set; }
 
     public void Reset()
     {
         _calls.Clear();
+        BeforeReplyAsync = null;
         Responder = null;
     }
 
@@ -35,7 +39,8 @@ public sealed class StubUpstreamHandler : HttpMessageHandler
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
-        _calls.Add(new UpstreamCall(request.RequestUri?.ToString() ?? string.Empty, body, request.Headers.Authorization?.Parameter));
+        _calls.Enqueue(new UpstreamCall(request.RequestUri?.ToString() ?? string.Empty, body, request.Headers.Authorization?.Parameter));
+        if (BeforeReplyAsync is { } wait) await wait(request, cancellationToken);
         return Responder is { } responder
             ? responder(request, body)
             : Json("""{"choices":[{"message":{"content":"translated"}}]}""");
@@ -63,9 +68,6 @@ public class GatewayFactory : WebApplicationFactory<Program>
 
     protected virtual int RequestsPerMinute => 1000;
 
-    /// <summary>单账号并发名额；并发测试会把它压到 1。</summary>
-    protected virtual int MaxConcurrentPerUser => 3;
-
     /// <summary>读包超时；慢速请求测试会把它压到 1 秒。</summary>
     protected virtual int BodyReadTimeoutSeconds => 30;
 
@@ -89,7 +91,6 @@ public class GatewayFactory : WebApplicationFactory<Program>
             ["Server:Gateway:DailyBudgetMicros"] = DailyBudgetMicros.ToString(),
             ["Server:Gateway:PaidDailyBudgetMicros"] = PaidDailyBudgetMicros.ToString(),
             ["Server:Gateway:RequestsPerMinute"] = RequestsPerMinute.ToString(),
-            ["Server:Gateway:MaxConcurrentPerUser"] = MaxConcurrentPerUser.ToString(),
             ["Server:Gateway:BodyReadTimeoutSeconds"] = BodyReadTimeoutSeconds.ToString(),
         }));
 
@@ -103,20 +104,6 @@ public class GatewayFactory : WebApplicationFactory<Program>
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
-        if (disposing)
-        {
-            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-            foreach (var suffix in new[] { "", "-wal", "-shm" })
-            {
-                try
-                {
-                    File.Delete(_databasePath + suffix);
-                }
-                catch (IOException)
-                {
-                    // 尽力而为地清理。
-                }
-            }
-        }
+        if (disposing) TestDatabase.Cleanup(_databasePath);
     }
 }

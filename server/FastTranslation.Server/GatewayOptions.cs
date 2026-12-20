@@ -47,15 +47,29 @@ public sealed class GatewayOptions
     /// <summary>每账号每分钟请求数——失控的客户端不能靠循环烧掉整个月额度。</summary>
     public int RequestsPerMinute { get; set; } = 40;
 
-    /// <summary>HTTP 网关的全站并发上限，从读取请求体开始计算。</summary>
-    public int MaxConcurrentRequests { get; set; } = 16;
+    /// <summary>划词和手动文本的全站名额。原有 HTTP 并发配置只管普通文本，不再套在其他池外面。</summary>
+    public int MaxConcurrentRequests { get; set; } = 32;
 
-    /// <summary>
-    /// v210: 单账号同时占用的网关名额上限。没有它时一个零额度账号并发发起
-    /// <see cref="MaxConcurrentRequests"/> 条慢速读包请求就能占满全站名额，
-    /// 其余所有用户一起 429。
-    /// </summary>
-    public int MaxConcurrentPerUser { get; set; } = 3;
+    /// <summary>交互文本的账号名额。是否取消旧请求由客户端决定。</summary>
+    public int MaxConcurrentPerUser { get; set; } = 1;
+
+    /// <summary>截图的译图、OCR、识别后翻译共用名额，大图在读包前就受限。</summary>
+    public int MaxConcurrentScreenshotRequests { get; set; } = 4;
+
+    /// <summary>同一次截图可同时发起译图和 OCR。</summary>
+    public int MaxConcurrentScreenshotRequestsPerUser { get; set; } = 2;
+
+    /// <summary>截图池满时允许等待的请求数。等待不占全站执行名额，仍计入单账号名额。</summary>
+    public int ScreenshotQueueLimit { get; set; } = 6;
+
+    /// <summary>截图池等待上限（秒）。非正值表示立即拒绝，不读图、不预扣。</summary>
+    public int ScreenshotQueueTimeoutSeconds { get; set; } = 15;
+
+    /// <summary>按文档在途分段请求计数，不以文件数计数。</summary>
+    public int MaxConcurrentDocumentRequests { get; set; } = 8;
+
+    /// <summary>单账号可用的文档名额与客户端分段并发度一致。</summary>
+    public int MaxConcurrentDocumentRequestsPerUser { get; set; } = 4;
 
     /// <summary>
     /// v210: 读取请求体的时限。慢速滴流（略高于 Kestrel 最低速率）能让一条请求
@@ -139,6 +153,9 @@ public sealed class SpeechOptions
     /// <summary>同一账号同时能开几条语音会话(0=不限制,默认 1)。
     /// 限流器按请求数计数,拦不住并发会话带来的成本放大——这是第二道闸(v81)。</summary>
     public int MaxConcurrentSessionsPerUser { get; set; } = 1;
+
+    /// <summary>旧语音和实时同传共享的全站连接数，包括已升级但尚未收到开始帧的连接。</summary>
+    public int MaxConcurrentSessions { get; set; } = 5;
 
     /// <summary>免费语音共享日预算（微元），与其他免费功能独立。会员语音只使用自身套餐额度。</summary>
     public long DailyBudgetMicros { get; set; } = 2_000_000;

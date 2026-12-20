@@ -26,6 +26,53 @@ public sealed class SpeechCoordinatorTests
     private static SpeechSessionOptions Options() => new(16_000);
 
     [Fact]
+    public async Task Four_capture_blocks_form_one_packet_and_stop_flushes_the_unpadded_tail()
+    {
+        var transport = new FakeTransport();
+        using var subtitles = new SpeechTranscriptService(Options());
+        await using var coordinator = new SpeechTranslationCoordinator(transport, subtitles, SilentTime);
+        await coordinator.StartAsync(Options());
+
+        var audio = Enumerable.Range(0, 1600).Select(i => (byte)(i % 251)).ToArray();
+        for (var offset = 0; offset < audio.Length; offset += 320)
+            coordinator.PushAudio(audio[offset..(offset + 320)]);
+        await WaitUntilAsync(() => !transport.SentAudio.IsEmpty);
+        transport.OnStop = () => Assert.Equal(audio, transport.SentAudio.SelectMany(b => b));
+        await coordinator.StopAsync();
+
+        Assert.Equal([1280, 320], transport.SentAudio.Select(b => b.Length));
+    }
+
+    [Fact]
+    public async Task Uneven_capture_blocks_are_split_on_pcm_boundaries_without_losing_samples()
+    {
+        var transport = new FakeTransport();
+        using var subtitles = new SpeechTranscriptService(Options());
+        await using var coordinator = new SpeechTranslationCoordinator(transport, subtitles, SilentTime);
+        await coordinator.StartAsync(Options());
+        var audio = Enumerable.Range(0, 2684).Select(i => (byte)(i % 227)).ToArray();
+        coordinator.PushAudio(audio[..318]);
+        coordinator.PushAudio(audio[318..2600]);
+        coordinator.PushAudio(audio[2600..]);
+        await coordinator.StopAsync();
+
+        Assert.Equal([1280, 1280, 124], transport.SentAudio.Select(b => b.Length));
+        Assert.Equal(audio, transport.SentAudio.SelectMany(b => b));
+    }
+
+    [Fact]
+    public async Task A_short_block_before_an_idle_device_is_sent_without_waiting_for_stop()
+    {
+        var transport = new FakeTransport();
+        using var subtitles = new SpeechTranscriptService(Options());
+        await using var coordinator = new SpeechTranslationCoordinator(transport, subtitles);
+        await coordinator.StartAsync(Options());
+        coordinator.PushAudio(new byte[320]);
+        await WaitUntilAsync(() => !transport.SentAudio.IsEmpty);
+        Assert.Equal(320, Assert.Single(transport.SentAudio).Length);
+    }
+
+    [Fact]
     public async Task Buffers_audio_until_ready_then_pumps_it()
     {
         var transport = new FakeTransport { AutoReady = false };
@@ -33,7 +80,9 @@ public sealed class SpeechCoordinatorTests
         await using var coordinator = new SpeechTranslationCoordinator(transport, subtitles, SilentTime);
 
         var starting = coordinator.StartAsync(Options());
-        coordinator.PushAudio([1]);
+        var packet = new byte[1280];
+        packet[0] = 1;
+        coordinator.PushAudio(packet);
         Assert.False(starting.IsCompleted);
         await coordinator.DrainAudioForTestAsync();
         Assert.Empty(transport.SentAudio);
@@ -41,7 +90,7 @@ public sealed class SpeechCoordinatorTests
         transport.Emit(new(SpeechTransportKind.Ready, TargetLanguage: "zh"));
         await starting;
         await coordinator.DrainAudioForTestAsync();
-        Assert.Equal([1], Assert.Single(transport.SentAudio));
+        Assert.Equal(packet, Assert.Single(transport.SentAudio));
     }
 
     [Fact]
@@ -133,7 +182,7 @@ public sealed class SpeechCoordinatorTests
 
         transport.Emit(new SpeechTransportEvent(SpeechTransportKind.Usage, Seconds: 3));
         transport.FailNextSend = true;
-        coordinator.PushAudio(new byte[] { 1 });
+        coordinator.PushAudio(new byte[1280]);
         await coordinator.DrainAudioForTestAsync();
         await WaitUntilAsync(() => transport.ConnectCount == 2);
         await WaitUntilAsync(() => coordinator.State == SpeechCoordinatorState.Streaming);
@@ -241,7 +290,9 @@ public sealed class SpeechCoordinatorTests
         using var subtitles = new SpeechTranscriptService(options);
         await using var coordinator = new SpeechTranslationCoordinator(transport, subtitles, SilentTime);
         await coordinator.StartAsync(options);
-        coordinator.PushAudio([1, 0]);
+        var firstPacket = new byte[1280];
+        firstPacket[0] = 1;
+        coordinator.PushAudio(firstPacket);
         await first.Task.WaitAsync(TimeSpan.FromSeconds(2));
         coordinator.PushAudio([2, 0]);
         var stop = coordinator.StopAsync();

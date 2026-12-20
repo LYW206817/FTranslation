@@ -22,6 +22,14 @@
       "ApiKey": "__DASHSCOPE_API_KEY__",
       "DailyBudgetMicros": 5000000,
       "PaidDailyBudgetMicros": 20000000,
+      "MaxConcurrentRequests": 32,
+      "MaxConcurrentPerUser": 1,
+      "MaxConcurrentScreenshotRequests": 4,
+      "MaxConcurrentScreenshotRequestsPerUser": 2,
+      "ScreenshotQueueLimit": 6,
+      "ScreenshotQueueTimeoutSeconds": 15,
+      "MaxConcurrentDocumentRequests": 8,
+      "MaxConcurrentDocumentRequestsPerUser": 4,
       "Speech": {
         "Enabled": true,
         "WsUrl": "wss://__WORKSPACE_ID__.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference",
@@ -36,6 +44,7 @@
         "MinSeconds": 5,
         "MaxSecondsPerSession": 1800,
         "MaxConcurrentSessionsPerUser": 1,
+        "MaxConcurrentSessions": 5,
         "DailyBudgetMicros": 2000000
       }
     },

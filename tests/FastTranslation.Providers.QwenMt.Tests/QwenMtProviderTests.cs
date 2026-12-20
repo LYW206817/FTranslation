@@ -243,6 +243,35 @@ public class QwenMtProviderTests
     }
 
     [Fact]
+    public async Task Workload_is_per_operation_and_never_sent_to_the_direct_provider()
+    {
+        var seen = new List<string?>();
+        using var server = new FakeQwenServer
+        {
+            Handler = ctx =>
+            {
+                seen.Add(ctx.Headers["X-FT-Workload"]);
+                return (200, """{"choices":[{"message":{"content":"ok"}}]}""");
+            }
+        };
+        using var http = new HttpClient();
+        using var gateway = new QwenMtProvider(() => "token", new QwenMtOptions
+        {
+            BaseUrl = server.Url,
+            ExtraHeaders = new Dictionary<string, string> { ["X-FT-Request-Id"] = Guid.NewGuid().ToString("D") }
+        }, http);
+        using var direct = new QwenMtProvider(() => "token", new QwenMtOptions { BaseUrl = server.Url }, http);
+        var document = Request() with { Workload = TranslationWorkload.Document };
+        var screenshot = Request() with { Workload = TranslationWorkload.Screenshot };
+        foreach (var request in new[] { document, screenshot, Request() })
+            Assert.True((await gateway.TranslateAsync(request, CancellationToken.None)).Succeeded);
+        Assert.True((await direct.TranslateAsync(document, CancellationToken.None)).Succeeded);
+        Assert.True((await direct.TranslateAsync(screenshot, CancellationToken.None)).Succeeded);
+        Assert.Equal(["document", "screenshot", null, null, null], seen);
+        Assert.All(server.Bodies, body => Assert.DoesNotContain("workload", body, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task ExtraHeaders_AreAddedToTheRequest()
     {
         string? seen = null;

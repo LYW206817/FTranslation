@@ -256,7 +256,7 @@ internal sealed class ImageTranslationCoordinator : IDisposable
         var ocr = await ocrTask.ConfigureAwait(false);
         if (!ocr.Succeeded || ocr.Text.Length == 0) return (ocr, null);
 
-        var text = await _translation.TranslateAsync(ocr.Text, settings, _lifetime.Token).ConfigureAwait(false);
+        var text = await _translation.TranslateScreenshotAsync(ocr.Text, settings, _lifetime.Token).ConfigureAwait(false);
         return (ocr, text);
     }
 

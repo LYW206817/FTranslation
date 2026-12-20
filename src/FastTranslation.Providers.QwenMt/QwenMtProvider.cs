@@ -76,6 +76,12 @@ public sealed class QwenMtProvider : ITranslationProvider
                 {
                     httpRequest.Headers.TryAddWithoutValidation(header.Key, header.Value);
                 }
+                // v248：分类只交给自建网关。直连和回落不能携带内部头，重试也不能污染共享的 HttpClient。
+                if (GatewayRequestOutcome.IsGateway(_options.ExtraHeaders) && request.Workload != TranslationWorkload.Text)
+                {
+                    var workload = request.Workload == TranslationWorkload.Document ? "document" : "screenshot";
+                    httpRequest.Headers.Add("X-FT-Workload", workload);
+                }
                 httpRequest.Content = new StringContent(payload, Encoding.UTF8, "application/json");
 
                 using var response = await _http.SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
