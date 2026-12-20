@@ -40,26 +40,29 @@ public sealed class QwenOcrClient : IImageOcrProvider
     public async Task<ImageOcrResult> RecognizeAsync(ImageOcrRequest request, CancellationToken cancellationToken)
     {
         var started = Environment.TickCount64;
+        // v250：失败时曾把系统启动后的计时值当成耗时。所有出口共用同一起点，重试等待也算在内。
+        long ElapsedMs() => Environment.TickCount64 - started;
+
         if (request.PngBytes is not { Length: > 0 })
         {
-            return ImageOcrResult.Failed(TranslationError.InvalidResponse("空图片"), started);
+            return ImageOcrResult.Failed(TranslationError.InvalidResponse("空图片"), ElapsedMs());
         }
 
         var apiKey = _apiKeyAccessor?.Invoke();
         if (string.IsNullOrWhiteSpace(apiKey))
         {
-            return ImageOcrResult.Failed(TranslationError.Authentication(), started);
+            return ImageOcrResult.Failed(TranslationError.Authentication(), ElapsedMs());
         }
 
         var (body, error) = await _transport.PostAsync(
             BuildUri(), apiKey, BuildPayload(request, _options.Model), cancellationToken).ConfigureAwait(false);
-        if (error is not null) return ImageOcrResult.Failed(error, started);
+        if (error is not null) return ImageOcrResult.Failed(error, ElapsedMs());
 
         // 成功响应没有文字可能只是图片本身无字，不当作网络错误重发。
         if (!TryReadText(body, out var text))
-            return ImageOcrResult.Failed(TranslationError.InvalidResponse("图里没有识别到文字"), started);
+            return ImageOcrResult.Failed(TranslationError.InvalidResponse("图里没有识别到文字"), ElapsedMs());
 
-        return new ImageOcrResult(text, Environment.TickCount64 - started, string.Empty);
+        return new ImageOcrResult(text, ElapsedMs(), string.Empty);
     }
 
     private string BuildUri() =>

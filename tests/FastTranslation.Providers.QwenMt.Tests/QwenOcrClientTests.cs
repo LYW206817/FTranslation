@@ -115,7 +115,7 @@ public class QwenOcrClientTests
         using var server = new FakeQwenServer { Handler = _ => (200, SuccessBody("Hello world")) };
         using var client = new QwenOcrClient(() => "sk-test", new QwenOcrOptions { BaseUrl = server.Url });
 
-        var result = await client.RecognizeAsync(Request(), CancellationToken.None);
+        var result = await RecognizeAndCheckElapsedAsync(client, Request());
 
         Assert.True(result.Succeeded);
         Assert.Equal("Hello world", result.Text);
@@ -145,7 +145,7 @@ public class QwenOcrClientTests
     {
         using var client = new QwenOcrClient(() => null);
 
-        var result = await client.RecognizeAsync(Request(), CancellationToken.None);
+        var result = await RecognizeAndCheckElapsedAsync(client, Request());
 
         Assert.Equal(TranslationErrorCode.Authentication, result.Error!.Code);
     }
@@ -156,7 +156,7 @@ public class QwenOcrClientTests
         using var server = new FakeQwenServer { Handler = _ => (200, SuccessBody("never")) };
         using var client = new QwenOcrClient(() => "sk-test", new QwenOcrOptions { BaseUrl = server.Url });
 
-        var result = await client.RecognizeAsync(new ImageOcrRequest(Array.Empty<byte>()), CancellationToken.None);
+        var result = await RecognizeAndCheckElapsedAsync(client, new ImageOcrRequest(Array.Empty<byte>()));
 
         Assert.Equal(TranslationErrorCode.InvalidResponse, result.Error!.Code);
         Assert.Empty(server.Bodies);
@@ -169,7 +169,7 @@ public class QwenOcrClientTests
         using var server = new FakeQwenServer { Handler = _ => (200, "{\"output\":{\"choices\":[{\"message\":{\"content\":[]}}]}}") };
         using var client = new QwenOcrClient(() => "sk-test", new QwenOcrOptions { BaseUrl = server.Url });
 
-        var result = await client.RecognizeAsync(Request(), CancellationToken.None);
+        var result = await RecognizeAndCheckElapsedAsync(client, Request());
 
         Assert.False(result.Succeeded);
         Assert.Equal(TranslationErrorCode.InvalidResponse, result.Error!.Code);
@@ -185,7 +185,7 @@ public class QwenOcrClientTests
         };
         using var client = new QwenOcrClient(() => "sk-bad", new QwenOcrOptions { BaseUrl = server.Url });
 
-        var result = await client.RecognizeAsync(Request(), CancellationToken.None);
+        var result = await RecognizeAndCheckElapsedAsync(client, Request());
 
         Assert.Equal(TranslationErrorCode.Authentication, result.Error!.Code);
     }
@@ -201,9 +201,40 @@ public class QwenOcrClientTests
         };
         using var client = new QwenOcrClient(() => "sk-test", new QwenOcrOptions { BaseUrl = server.Url });
 
-        var result = await client.RecognizeAsync(Request(), CancellationToken.None);
+        var result = await RecognizeAndCheckElapsedAsync(client, Request());
 
         Assert.Equal(TranslationErrorCode.QuotaExhausted, result.Error!.Code);
         Assert.Contains("本月额度已用完", result.Error.Message);
+    }
+
+    [Fact]
+    public async Task Failed_recognition_includes_the_wait_between_attempts()
+    {
+        var attempts = new List<long>();
+        using var server = new FakeQwenServer
+        {
+            Handler = _ =>
+            {
+                attempts.Add(Environment.TickCount64);
+                return (429, """{"error":"rate_limited"}""");
+            },
+        };
+        using var client = new QwenOcrClient(() => "test-key", new QwenOcrOptions { BaseUrl = server.Url });
+
+        var result = await RecognizeAndCheckElapsedAsync(client, Request());
+
+        Assert.Equal(TranslationErrorCode.RateLimited, result.Error?.Code);
+        Assert.Equal(2, attempts.Count);
+        // 用两次到达测试服务器的实际间隔作下限，不把重试策略或调度误差写死在断言里。
+        Assert.True(result.ElapsedMs >= attempts[1] - attempts[0]);
+    }
+
+    private static async Task<ImageOcrResult> RecognizeAndCheckElapsedAsync(
+        IImageOcrProvider client, ImageOcrRequest request)
+    {
+        var started = Environment.TickCount64;
+        var result = await client.RecognizeAsync(request, CancellationToken.None);
+        Assert.InRange(result.ElapsedMs, 0L, Environment.TickCount64 - started);
+        return result;
     }
 }
