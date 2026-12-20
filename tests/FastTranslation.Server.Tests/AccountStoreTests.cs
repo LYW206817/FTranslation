@@ -52,6 +52,18 @@ public sealed class AccountStoreTests : IDisposable
     }
 
     [Fact]
+    public void UserLookups_ReturnTheSameCurrentProfileForIdAndNormalizedEmail()
+    {
+        var user = _store.CreateUser("profile@example.com", "hash", PlanTier.Light, _database.NowUnix + 600);
+        Assert.True(_store.SetDisplayName(user.Id, "Page tester"));
+        Assert.True(_store.SetDisabled(user.Id, true));
+
+        var expected = user with { DisplayName = "Page tester", Disabled = true };
+        Assert.Equal(expected, _store.FindUserByEmail("  Profile@Example.COM  "));
+        Assert.Equal(expected, _store.FindUserById(user.Id));
+    }
+
+    [Fact]
     public void SetPlan_RoundTrips()
     {
         var user = CreateUser();
@@ -89,6 +101,22 @@ public sealed class AccountStoreTests : IDisposable
         Assert.False(overflow.Succeeded);
         Assert.Equal("device_limit_reached", overflow.Error);
         Assert.Null(overflow.Device);
+    }
+
+    [Fact]
+    public void DeviceLookups_SeparateOwnersAndExcludeRemovedFingerprints()
+    {
+        var first = CreateUser("first@example.com");
+        var second = CreateUser("second@example.com");
+        var removed = Assert.IsType<DeviceRecord>(_store.RegisterDevice(first.Id, " shared ", "first").Device);
+        var kept = Assert.IsType<DeviceRecord>(_store.RegisterDevice(second.Id, "shared", "second").Device);
+
+        Assert.Equal(removed.Id, _store.FindDeviceByFingerprint(first.Id, "shared")?.Id);
+        Assert.Null(_store.FindDevice(first.Id, kept.Id));
+        Assert.True(_store.DeleteDevice(first.Id, removed.Id));
+        Assert.Null(_store.FindDeviceByFingerprint(first.Id, "shared"));
+        Assert.Empty(_store.ListDevices(first.Id));
+        Assert.Equal(kept.Id, _store.FindDeviceByFingerprint(second.Id, " shared ")?.Id);
     }
 
     [Fact]
@@ -411,6 +439,41 @@ public sealed class AccountStoreTests : IDisposable
 
         _store.DeleteVerificationCode("code@example.com");
         Assert.Null(_store.FindVerificationCode("code@example.com"));
+    }
+
+    [Fact]
+    public void AccountPage_UsesEachAccountsMonthlyUsageAndZeroForAnUnusedAccount()
+    {
+        var first = CreateUser("page-a@example.com");
+        var second = CreateUser("page-b@example.com");
+        var third = CreateUser("page-c@example.com");
+        var a = Assert.IsType<DeviceRecord>(_store.RegisterDevice(first.Id, "a", "first").Device);
+        var c = Assert.IsType<DeviceRecord>(_store.RegisterDevice(third.Id, "c", "third").Device);
+        var now = _database.NowUnix;
+        Assert.True(_store.RecordUsage(first.Id, a.Id, 11, "sample", 2, 3, 5, now, "gateway"));
+        Assert.True(_store.RecordUsage(third.Id, c.Id, 23, "sample", 3, 4, 7, now, "speech"));
+
+        var (items, total) = _store.ReadAccountPage("page-", null, null, 3, 0, now);
+
+        Assert.Equal(3, total);
+        Assert.Equal(11, Assert.Single(items, row => row.Email == first.Email).MonthlyChars);
+        Assert.Equal(0, Assert.Single(items, row => row.Email == second.Email).MonthlyChars);
+        Assert.Equal(23, Assert.Single(items, row => row.Email == third.Email).MonthlyChars);
+    }
+
+    [Fact]
+    public void UsageReports_GroupBySourceAndUtcDayAndExcludeEarlierActivity()
+    {
+        var user = CreateUser();
+        var device = Assert.IsType<DeviceRecord>(_store.RegisterDevice(user.Id, "reports", "pc").Device);
+        var start = new DateTimeOffset(2025, 4, 1, 0, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds();
+        Assert.True(_store.RecordUsage(user.Id, device.Id, 100, "sample", 1, 1, 50, start - 1, "earlier"));
+        Assert.True(_store.RecordUsage(user.Id, device.Id, 10, "sample", 1, 1, 5, start, "speech"));
+        Assert.True(_store.RecordUsage(user.Id, device.Id, 20, "sample", 1, 1, 7, start + 1, "gateway"));
+        Assert.True(_store.RecordUsage(user.Id, device.Id, 30, "sample", 1, 1, 8, start + 86_400, "speech"));
+
+        Assert.Equal([("gateway", 1L, 20L, 7L), ("speech", 2L, 40L, 13L)], _store.ReadUsageBySource(start));
+        Assert.Equal([("2025-04-01", 2L, 30L, 12L), ("2025-04-02", 1L, 30L, 8L)], _store.ReadUsageByDay(start));
     }
 
     [Fact]
