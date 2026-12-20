@@ -49,18 +49,7 @@ public partial class App
                 CancellationToken.None,
                 // 本地词库命中的单词卡把词性/多义项一起存进单词本，复习时才有词典可看
                 dictionary: result.Dictionary);
-            if (!IsCurrentSession(account, generation)) return;
-            if (saved.Succeeded)
-            {
-                var origin = IsCurrentCard() ? _card?.VisibleResultOrigin : null;
-                if (origin.HasValue) _card?.Hide();
-                ToastWindow.ShowNoteSaved(saved.Value!.Kind, origin);
-                return;
-            }
-            if (!IsCurrentCard()) return;
-            var error = saved.Error!;
-            _card?.ShowNotice(SaveErrorMessage(error));
-            if (error.Code == AccountErrorCode.SubscriptionRequired) ShowAccount();
+            if (IsCurrentSession(account, generation)) ShowCardSaveResult(saved, IsCurrentCard());
         }
         catch (Exception ex)
         {
@@ -70,6 +59,23 @@ public partial class App
                 _card?.ShowNotice(SaveFailed);
             }
         }
+    }
+
+    private void ShowCardSaveResult(AccountApiResult<Note> saved, bool isCurrentCard)
+    {
+        if (saved.Succeeded)
+        {
+            // 旧卡片的成功回执仍应可见，但只能在默认位置提示，不能收起新卡片。
+            var origin = isCurrentCard ? _card?.VisibleResultOrigin : null;
+            if (origin.HasValue) _card?.Hide();
+            ToastWindow.ShowNoteSaved(saved.Value!.Kind, origin);
+            return;
+        }
+
+        if (!isCurrentCard) return;
+        var error = saved.Error!;
+        _card?.ShowNotice(SaveErrorMessage(error));
+        if (error.Code == AccountErrorCode.SubscriptionRequired) ShowAccount();
     }
 
     /// <summary>

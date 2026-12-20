@@ -220,53 +220,23 @@ public sealed class OrderStore(ServerDatabase database)
             return ConfirmResult.NotPending;
         }
 
-        PlanTier currentPlan;
-        long? expiresAt;
-        using (var owner = connection.CreateCommand())
+        // 审核期间可能手工换过套餐，必须在同一事务内重读当前档位，不能用下单时的快照。
+        if (AccountStore.ReadPlan(connection, transaction, order.UserId) is not { } owner)
         {
-            owner.Transaction = transaction;
-            owner.CommandText = "SELECT plan, plan_expires_at FROM users WHERE id = $id";
-            owner.Parameters.AddWithValue("$id", order.UserId.ToString("D"));
-            using var reader = owner.ExecuteReader();
-            if (!reader.Read())
-            {
-                transaction.Rollback();
-                return ConfirmResult.NotPending;
-            }
-
-            currentPlan = (PlanTier)reader.GetInt32(0);
-            expiresAt = reader.IsDBNull(1) ? null : reader.GetInt64(1);
+            transaction.Rollback();
+            return ConfirmResult.NotPending;
         }
 
-        var active = Entitlement.EffectiveTier(currentPlan, expiresAt, now);
+        var active = Entitlement.EffectiveTier(owner.Plan, owner.ExpiresAt, now);
         if (active != PlanTier.Free && active != order.Plan)
         {
             transaction.Rollback();
             return ConfirmResult.PlanMismatch;
         }
 
-        using (var update = connection.CreateCommand())
-        {
-            update.Transaction = transaction;
-            update.CommandText = """
-                UPDATE orders SET status = $fulfilled, confirmed_at = $now, receipt_kind = $receipt
-                WHERE id = $id AND status = $pendingReview
-                """;
-            update.Parameters.AddWithValue("$fulfilled", OrderStatus.Fulfilled);
-            update.Parameters.AddWithValue("$receipt", (object?)receipt ?? DBNull.Value);
-            update.Parameters.AddWithValue("$now", now);
-            update.Parameters.AddWithValue("$id", id.ToString("D"));
-            update.Parameters.AddWithValue("$pendingReview", OrderStatus.PendingReview);
-            if (update.ExecuteNonQuery() == 0)
-            {
-                transaction.Rollback();
-                return ConfirmResult.NotPending;
-            }
-        }
-
-        var extended = AccountStore.ExtendPlan(
-            connection, transaction, order.UserId, order.Plan, order.Days, now);
-        if (!extended)
+        // 只有首次确认才能延展套餐；开通失败时，订单状态和触发器累计的实收要一起回滚。
+        if (!TryMarkFulfilled(connection, transaction, id, now, receipt)
+            || !AccountStore.ExtendPlan(connection, transaction, order.UserId, order.Plan, order.Days, now))
         {
             transaction.Rollback();
             return ConfirmResult.NotPending;
@@ -320,6 +290,23 @@ public sealed class OrderStore(ServerDatabase database)
         }
 
         return (rows, total);
+    }
+
+    private static bool TryMarkFulfilled(
+        SqliteConnection connection, SqliteTransaction transaction, Guid id, long now, string? receipt)
+    {
+        using var update = connection.CreateCommand();
+        update.Transaction = transaction;
+        update.CommandText = """
+            UPDATE orders SET status = $fulfilled, confirmed_at = $now, receipt_kind = $receipt
+            WHERE id = $id AND status = $pendingReview
+            """;
+        update.Parameters.AddWithValue("$fulfilled", OrderStatus.Fulfilled);
+        update.Parameters.AddWithValue("$receipt", (object?)receipt ?? DBNull.Value);
+        update.Parameters.AddWithValue("$now", now);
+        update.Parameters.AddWithValue("$id", id.ToString("D"));
+        update.Parameters.AddWithValue("$pendingReview", OrderStatus.PendingReview);
+        return update.ExecuteNonQuery() != 0;
     }
 
     private static OrderRecord? Find(SqliteConnection connection, SqliteTransaction? transaction, Guid id)

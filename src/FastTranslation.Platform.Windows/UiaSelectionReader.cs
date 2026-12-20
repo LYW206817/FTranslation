@@ -57,12 +57,6 @@ public sealed class UiaSelectionReader
     }
 
     /// <summary>
-    /// 可写性启发式(用户反馈：可编辑字段上必须出现插入/替换按钮)：
-    /// 持有者链上任意位置有 Edit(浏览器输入框/textarea/contenteditable
-    /// 都会暴露 Edit)，或有一个属于原生编辑器(Word、记事本)的 Document——
-    /// 浏览器页面的 Document 并不可写。
-    /// </summary>
-    /// <summary>
     /// 乐观的可写性判断(用户要求：不要白名单——一切都可翻译、可写)。
     /// 唯一的硬性拒绝是密码字段；真正的可写性在点击时由
     /// WriteBackService 的粘贴后校验来证明(粘贴到只读界面会无事发生，
@@ -155,6 +149,7 @@ public sealed class UiaSelectionReader
 
     private static UiaSelection? Snapshot(TextPattern pattern, AutomationElement element, string? sourceProcessName = null)
     {
+        // 获取范围时树可能被重建，交给 ReadAt 重试；拿到范围后则只读这一次快照。
         var ranges = pattern.GetSelection();
         if (ranges.Length == 0) return null;
 
@@ -178,10 +173,17 @@ public sealed class UiaSelectionReader
         }
         catch
         {
+            // 范围已失效，不能把读了一半的矩形与下一次读取的文本拼在一起。
             return null;
         }
         if (string.IsNullOrEmpty(text)) return null; // 退化范围——没有选中任何内容
 
+        return AttachSource(element, sourceProcessName, text, rects);
+    }
+
+    private static UiaSelection AttachSource(
+        AutomationElement element, string? sourceProcessName, string text, IReadOnlyList<System.Windows.Rect> rects)
+    {
         long hwnd = 0;
         int[]? runtimeId = null;
         bool writable = false;
@@ -209,11 +211,6 @@ public sealed class UiaSelectionReader
         return new UiaSelection(text, rects, hwnd, runtimeId, writable);
     }
 
-    /// <summary>
-    /// 为那些选区范围只有矩形、没有文本的 Chromium 页面重建选区文本：
-    /// 按选区覆盖的 x 范围切出每条可见行的可读文本。
-    /// 基于行，所以边界处可能有一两个字符偏差——仍然比什么都没有强得多。
-    /// </summary>
     /// <summary>
     /// 一行渲染文本中被选区矩形覆盖的部分；该行完全未被选中时返回 null。
     /// 矩形与行的 y 重叠按较小高度的 40% 判定，避免渗入相邻行的矩形

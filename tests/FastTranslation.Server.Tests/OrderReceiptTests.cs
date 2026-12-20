@@ -32,6 +32,42 @@ public sealed class OrderReceiptTests
     }
 
     [Fact]
+    public async Task A_failed_plan_extension_rolls_back_the_order_and_receipt_before_retry()
+    {
+        using var factory = new ServerFactory();
+        using var admin = factory.CreateClient();
+        admin.DefaultRequestHeaders.Add(AdminEndpoints.HeaderName, ServerFactory.AdminToken);
+        var order = Submit(factory, 1234);
+        var path = $"/api/v1/admin/orders/{order.Id}/confirm?receipt=paid";
+        var orders = factory.Services.GetRequiredService<OrderStore>();
+        var accounts = factory.Services.GetRequiredService<AccountStore>();
+        using var connection = factory.Services.GetRequiredService<ServerDatabase>().Open();
+        using var command = connection.CreateCommand();
+        // 只拦截最后一步开通，让订单状态和匿名实收都已写入同一事务，再验证整笔回滚。
+        command.CommandText = """
+            CREATE TRIGGER skip_extension BEFORE UPDATE OF plan ON users
+            BEGIN SELECT RAISE(IGNORE); END;
+            """;
+        command.ExecuteNonQuery();
+        using var failed = await admin.PostAsync(path, null);
+        Assert.Equal(HttpStatusCode.Conflict, failed.StatusCode);
+        Assert.Equal("order_not_pending", (await failed.Content.ReadFromJsonAsync<ErrorResponse>())?.Error);
+        Assert.Equal(OrderStatus.PendingReview, orders.Find(order.Id)?.Status);
+        Assert.Equal(PlanTier.Free, accounts.FindUserById(order.UserId)?.Plan);
+        command.CommandText = "SELECT COUNT(*) FROM order_receipt_daily";
+        Assert.Equal(0L, command.ExecuteScalar());
+
+        command.CommandText = "DROP TRIGGER skip_extension";
+        command.ExecuteNonQuery();
+        using var retry = await admin.PostAsync(path, null);
+        retry.EnsureSuccessStatusCode();
+        Assert.Equal(OrderStatus.Fulfilled, orders.Find(order.Id)?.Status);
+        Assert.Equal(PlanTier.Light, accounts.FindUserById(order.UserId)?.Plan);
+        command.CommandText = "SELECT SUM(paid_cents) FROM order_receipt_daily";
+        Assert.Equal((long)order.AmountCents, command.ExecuteScalar());
+    }
+
+    [Fact]
     public async Task Receipts_follow_Beijing_confirmation_day_and_survive_deletion_and_restart_once()
     {
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 15, 59, 59, TimeSpan.Zero).ToUnixTimeSeconds());

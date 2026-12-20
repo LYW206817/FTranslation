@@ -110,6 +110,33 @@ public class NotesEndpointTests : IClassFixture<ServerFactory>
     }
 
     [Fact]
+    public async Task Saving_again_after_a_downgrade_cannot_backfill_the_existing_note()
+    {
+        using var client = await SignedInClientAsync();
+        var pair = Pair("compass", "指南针");
+        using var first = await SaveAsync(client, pair);
+        first.EnsureSuccessStatusCode();
+        var account = await client.GetFromJsonAsync<AccountDto>("/api/v1/account/me");
+        Assert.NotNull(account);
+        using var admin = _factory.CreateClient();
+        admin.DefaultRequestHeaders.Add(AdminEndpoints.HeaderName, ServerFactory.AdminToken);
+        using var downgrade = await admin.PostAsJsonAsync($"/api/v1/admin/accounts/{account.Email}/plan",
+            new PlanChangeRequest("free"));
+        downgrade.EnsureSuccessStatusCode();
+
+        var dictionary = JsonSerializer.SerializeToElement(new { headword = "compass" });
+        using var denied = await SaveAsync(client, pair with { Dictionary = dictionary });
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Equal("subscription_required", (await denied.Content.ReadFromJsonAsync<ErrorResponse>())?.Error);
+
+        var page = await client.GetFromJsonAsync<NotePageResponse>("/api/v1/notes/");
+        Assert.NotNull(page);
+        var saved = Assert.Single(page.Items);
+        Assert.Equal(pair.TargetText, saved.TargetText);
+        Assert.Null(saved.Dictionary);
+    }
+
+    [Fact]
     public async Task Save_IgnoresOversizedDictionaryButKeepsTheNote()
     {
         var client = await SignedInClientAsync();

@@ -18,6 +18,14 @@ namespace FastTranslation.Platform.Windows;
 /// </summary>
 public sealed class ResultCardWindow : IDisposable
 {
+    private const int SelectionGapPixels = 10;
+    private const int CursorGapPixels = 20;
+    private const int EstimatedHeightDip = 160;
+    private const int BottomReserveDip = 180;
+    private const int MaxSenses = 4;
+    private const int MaxDefinitionsPerSense = 6;
+    private const int MaxForms = 4;
+
     private readonly Window _window;
     private readonly Button _copyButton;
     private readonly Button _replaceButton;
@@ -308,28 +316,7 @@ public sealed class ResultCardWindow : IDisposable
         // 会被按旧 DPI 解读，落到错误的位置。
         var monitor = MonitorWorkArea.ForPoint(anchor);
         var work = monitor.WorkPhysical;
-        var cardWidth = (int)Math.Round(_window.Width * monitor.ScaleX);
-
-        int x, y;
-        if (selectionRect is { Height: > 0 } r)
-        {
-            x = r.X;
-            y = r.Y + r.Height + 10;
-        }
-        else
-        {
-            x = anchor.X + 20;
-            y = anchor.Y + 20;
-        }
-
-        // 夹取只用目标屏的工作区；虚拟屏幕的原点可以是负数，不能按 0 夹。
-        x = Math.Clamp(x, work.X, Math.Max(work.X, work.X + work.Width - cardWidth));
-        var tipHeight = (int)Math.Round(160 * monitor.ScaleY);
-        if (y + tipHeight > work.Y + work.Height)
-        {
-            y = work.Y + work.Height - (int)Math.Round(180 * monitor.ScaleY);
-        }
-        y = Math.Max(work.Y, y);
+        var (x, y) = InitialPosition(anchor, selectionRect, monitor);
 
         _lastAnchor = anchor;
         _lastRect = selectionRect;
@@ -349,6 +336,22 @@ public sealed class ResultCardWindow : IDisposable
             MonitorWorkArea.SetPhysicalPosition(_window, x, Math.Max(work.Y, y - bottomOverflow));
         });
         _window.Topmost = true;
+    }
+
+    private ScreenPoint InitialPosition(ScreenPoint anchor, ScreenRect? selection, MonitorWorkArea.Placement monitor)
+    {
+        var (x, y) = selection is { Height: > 0 } rect
+            ? (rect.X, rect.Y + rect.Height + SelectionGapPixels)
+            : (anchor.X + CursorGapPixels, anchor.Y + CursorGapPixels);
+
+        // 选区和锚点已经是物理坐标。只换算卡片大小，工作区原点可能在虚拟屏幕的负半轴。
+        var work = monitor.WorkPhysical;
+        var width = (int)Math.Round(_window.Width * monitor.ScaleX);
+        x = Math.Clamp(x, work.X, Math.Max(work.X, work.X + work.Width - width));
+        var bottom = work.Y + work.Height;
+        if (y + (int)Math.Round(EstimatedHeightDip * monitor.ScaleY) > bottom)
+            y = bottom - (int)Math.Round(BottomReserveDip * monitor.ScaleY);
+        return new ScreenPoint(x, Math.Max(work.Y, y));
     }
 
     private bool TryGetPhysicalBounds(out NativeMethods.RECT rect)
@@ -421,46 +424,53 @@ public sealed class ResultCardWindow : IDisposable
             }.Bind(TextBlock.ForegroundProperty, FtTheme.Keys.TextSecondary));
         }
 
-        foreach (var sense in entry.Senses.Take(4))
-        {
-            var row = new Grid { Margin = new Thickness(0, 0, 0, 4) };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        foreach (var sense in entry.Senses.Take(MaxSenses))
+            _dictionaryPanel.Children.Add(CreateSenseRow(sense));
 
-            var pos = new TextBlock
-            {
-                Text = sense.PartOfSpeech.Length == 0 ? "·" : sense.PartOfSpeech,
-                FontSize = 12,
-                FontStyle = FontStyles.Italic,
-                Margin = new Thickness(0, 2, 8, 0),
-                VerticalAlignment = VerticalAlignment.Top,
-            }.Bind(TextBlock.ForegroundProperty, FtTheme.Keys.Brand);
-            var definitions = new TextBlock
-            {
-                Text = string.Join("；", sense.Definitions.Take(6)),
-                FontSize = 13,
-                TextWrapping = TextWrapping.Wrap,
-                LineHeight = 20,
-            }.Bind(TextBlock.ForegroundProperty, FtTheme.Keys.TextPrimary);
-            Grid.SetColumn(definitions, 1);
-            row.Children.Add(pos);
-            row.Children.Add(definitions);
-            _dictionaryPanel.Children.Add(row);
-        }
-
-        var meta = new List<string>();
-        if (entry.Forms.Count > 0) meta.Add("变形 " + string.Join(" · ", entry.Forms.Take(4)));
-        if (entry.Tags.Count > 0) meta.Add("词表 " + string.Join(" · ", entry.Tags));
-        if (meta.Count > 0)
+        var details = DictionaryDetails(entry);
+        if (details.Length == 0) return;
+        _dictionaryPanel.Children.Add(new TextBlock
         {
-            _dictionaryPanel.Children.Add(new TextBlock
-            {
-                Text = string.Join("    ", meta),
-                FontSize = 11,
-                Margin = new Thickness(0, 4, 0, 0),
-                TextWrapping = TextWrapping.Wrap,
-            }.Bind(TextBlock.ForegroundProperty, FtTheme.Keys.TextMuted));
-        }
+            Text = details,
+            FontSize = 11,
+            Margin = new Thickness(0, 4, 0, 0),
+            TextWrapping = TextWrapping.Wrap,
+        }.Bind(TextBlock.ForegroundProperty, FtTheme.Keys.TextMuted));
+    }
+
+    private static Grid CreateSenseRow(DictionarySense sense)
+    {
+        var row = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var pos = new TextBlock
+        {
+            Text = sense.PartOfSpeech.Length == 0 ? "·" : sense.PartOfSpeech,
+            FontSize = 12,
+            FontStyle = FontStyles.Italic,
+            Margin = new Thickness(0, 2, 8, 0),
+            VerticalAlignment = VerticalAlignment.Top,
+        }.Bind(TextBlock.ForegroundProperty, FtTheme.Keys.Brand);
+        var definitions = new TextBlock
+        {
+            Text = string.Join("；", sense.Definitions.Take(MaxDefinitionsPerSense)),
+            FontSize = 13,
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 20,
+        }.Bind(TextBlock.ForegroundProperty, FtTheme.Keys.TextPrimary);
+        Grid.SetColumn(definitions, 1);
+        row.Children.Add(pos);
+        row.Children.Add(definitions);
+        return row;
+    }
+
+    private static string DictionaryDetails(DictionaryEntry entry)
+    {
+        var forms = entry.Forms.Count == 0 ? string.Empty : "变形 " + string.Join(" · ", entry.Forms.Take(MaxForms));
+        if (entry.Tags.Count == 0) return forms;
+        var tags = "词表 " + string.Join(" · ", entry.Tags);
+        return forms.Length == 0 ? tags : forms + "    " + tags;
     }
 
     /// <summary>模型 · 耗时 · 缓存 · tokens，后面再跟上组合 provider 想说的那一句。</summary>

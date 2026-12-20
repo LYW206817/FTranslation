@@ -360,41 +360,22 @@ public partial class PlanPage : UserControl
         {
             // 先恢复未结算订单：用户可能关过应用，再点订阅不应再生成一笔。
             SubscribeHint.Text = "正在检查待处理订单…";
-            var current = await _account.GetCurrentOrderAsync(CancellationToken.None);
-            if (_account.SessionGeneration != generation) return;
-            if (current.Succeeded)
+            var order = await _account.GetCurrentOrderAsync(CancellationToken.None);
+            if (TryFinishSubscription(order, generation)) return;
+            if (order.Error!.Code == AccountErrorCode.OrderMissing)
             {
-                ShowOrder(current.Value!);
-                return;
-            }
-
-            if (current.Error!.Code != AccountErrorCode.OrderMissing)
-            {
-                SubscribeHint.Text = current.Error.Display;
-                return;
-            }
-
-            SubscribeHint.Text = "正在创建订单…";
-            var created = await _account.CreateOrderAsync(tier, cycle, CancellationToken.None);
-            if (_account.SessionGeneration != generation) return;
-            if (created.Succeeded)
-            {
-                ShowOrder(created.Value!);
-                return;
-            }
-
-            if (created.Error!.Code == AccountErrorCode.OrderPending)
-            {
-                var again = await _account.GetCurrentOrderAsync(CancellationToken.None);
-                if (_account.SessionGeneration != generation) return;
-                if (again.Succeeded)
+                SubscribeHint.Text = "正在创建订单…";
+                order = await _account.CreateOrderAsync(tier, cycle, CancellationToken.None);
+                if (TryFinishSubscription(order, generation)) return;
+                if (order.Error!.Code == AccountErrorCode.OrderPending)
                 {
-                    ShowOrder(again.Value!);
-                    return;
+                    // 并发创建冲突只回查一次；回查也失败时保留创建错误，不再发起第二笔订单。
+                    var again = await _account.GetCurrentOrderAsync(CancellationToken.None);
+                    if (TryFinishSubscription(again, generation)) return;
                 }
             }
 
-            SubscribeHint.Text = created.Error.Display;
+            SubscribeHint.Text = order.Error!.Display;
         }
         catch (Exception)
         {
@@ -411,6 +392,15 @@ public partial class PlanPage : UserControl
                 SyncTierCards();
             }
         }
+    }
+
+    private bool TryFinishSubscription(AccountApiResult<AccountOrder> result, long generation)
+    {
+        // 查单、创建和回查都可能跨账号。旧会话的回执不仅不能弹窗，也不能触发后续下单。
+        if (_account.SessionGeneration != generation) return true;
+        if (!result.Succeeded) return false;
+        ShowOrder(result.Value!);
+        return true;
     }
 
     private void ShowOrder(AccountOrder order)

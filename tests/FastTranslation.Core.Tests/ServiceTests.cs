@@ -158,6 +158,58 @@ public class TranslationServiceTests
         Assert.True((await service.TranslateScreenshotAsync("Shared text", Settings())).FromCache);
     }
 
+    [Fact]
+    public async Task A_cancelled_miss_keeps_the_active_selection_and_reports_the_resolved_direction()
+    {
+        using var provider = new WaitingProvider(immediate: "Cached selection");
+        var service = new TranslationService(provider);
+        await service.TranslateAsync("Cached selection", Settings());
+        var pending = service.TranslateAsync("Still translating", Settings());
+        var token = new CancellationToken(canceled: true);
+
+        var rejected = await service.TranslateAsync("  Uncached  ", Settings(), token);
+        Assert.Equal(TranslationErrorCode.Cancelled, rejected.Error?.Code);
+        Assert.Equal(("  Uncached  ", "en", "zh"), (rejected.RequestText, rejected.SourceLanguage, rejected.TargetLanguage));
+        Assert.False(provider.Requests[1].Token.IsCancellationRequested);
+
+        // 已有结果不必再访问上游。截图取缓存不替代划词，新的交互输入才替代它。
+        Assert.True((await service.TranslateScreenshotAsync("Cached selection", Settings(), token)).FromCache);
+        Assert.False(provider.Requests[1].Token.IsCancellationRequested);
+        Assert.True((await service.TranslateAsync("Cached selection", Settings(), token)).FromCache);
+        Assert.True(provider.Requests[1].Token.IsCancellationRequested);
+        provider.Resume();
+        Assert.Equal(TranslationErrorCode.Cancelled, (await pending).Error?.Code);
+        Assert.Equal(2, provider.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData(TranslationWorkload.Text)]
+    [InlineData(TranslationWorkload.Screenshot)]
+    public async Task Provider_failure_is_not_cached_and_a_retry_can_fill_the_shared_cache(TranslationWorkload workload)
+    {
+        using var provider = new FakeProvider();
+        var service = new TranslationService(provider);
+        var success = provider.Handler;
+        provider.Handler = request =>
+        {
+            Assert.Equal(workload, request.Workload);
+            throw new IOException("Synthetic provider failure.");
+        };
+        Task<TranslationResult> SendAsync() => workload == TranslationWorkload.Text
+            ? service.TranslateAsync("Retry input", Settings())
+            : service.TranslateScreenshotAsync("Retry input", Settings());
+
+        await Assert.ThrowsAsync<IOException>(SendAsync);
+        provider.Handler = success;
+        var retry = await SendAsync();
+
+        Assert.True(retry.Succeeded);
+        Assert.False(retry.FromCache);
+        Assert.True((await service.TranslateAsync("Retry input", Settings())).FromCache);
+        Assert.True((await service.TranslateScreenshotAsync("Retry input", Settings())).FromCache);
+        Assert.Equal(2, provider.Calls);
+    }
+
     private sealed class WaitingProvider(string? immediate = null) : ITranslationProvider
     {
         private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -176,26 +228,15 @@ public class TranslationServiceTests
     [Fact]
     public async Task NewRequest_Cancels_PreviousInFlight()
     {
-        var entered = new TaskCompletionSource();
-        var gate = new TaskCompletionSource();
-        var provider = new FakeProvider
-        {
-            Handler = r =>
-            {
-                if (r.Text == "slow") { entered.TrySetResult(); gate.Task.Wait(5000); }
-                return new TranslationResult(r.Text, "x", r.SourceLanguage, r.TargetLanguage, r.Model, 1, false);
-            },
-        };
+        using var provider = new WaitingProvider(immediate: "fast");
         var service = new TranslationService(provider);
+        var slow = service.TranslateAsync("slow", Settings());
 
-        var slowTask = Task.Run(() => service.TranslateAsync("slow", Settings()));
-        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2)); // 此时慢请求正停在被伪造的 provider 内部
-        var fast = await service.TranslateAsync("fast", Settings());
-        Assert.True(fast.Succeeded);
+        Assert.True((await service.TranslateAsync("fast", Settings())).Succeeded);
 
-        gate.TrySetResult();
-        var slowResult = await slowTask;
-        Assert.Equal(TranslationErrorCode.Cancelled, slowResult.Error?.Code);
+        provider.Resume();
+        Assert.Equal(TranslationErrorCode.Cancelled, (await slow).Error?.Code);
+        Assert.False((await service.TranslateAsync("slow", Settings())).FromCache);
     }
 }
 

@@ -91,37 +91,46 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
             return;
         }
         Diag($"gate pass kind={kind} proc={processName} hwnd=0x{s.SourceWindowHandle:X}");
-        var trigger = new TriggerEvent(
-            kind, s.UpPoint, s.SourceWindowHandle, processName, Environment.TickCount64);
-
         // UX 方向(用户，2026-10-25)：选中文本绝不自动翻译。趁着选区还新鲜，
         // 在后台立刻捕获选区并交给工具条；显式点击「翻译」才提交这份快照。
         if (kind != TriggerKind.Hotkey && kind != TriggerKind.PillClick)
         {
-            var gestureVersion = _toolbarGestureVersion;
-            var point = s.UpPoint;
-            var hwnd = s.SourceWindowHandle;
-            var sourceProcess = ForegroundInfo.ProcessNameOf(hwnd);
-            _ = Task.Run(() =>
-            {
-                CapturedSelection captured;
-                try { captured = ReadSelectionAt(point, sourceProcess, hwnd); }
-                catch { captured = CapturedSelection.Failed(point, sourceProcess ?? string.Empty, hwnd); }
-                _dispatcher.BeginInvoke(() =>
-                {
-                    // 慢 UIA 回包不能盖住后一次外部选区或直接提交的字幕选区。
-                    if (_toolbarGestureVersion != gestureVersion) return;
-                    try
-                    {
-                        Diag("toolbar requested, captured=" + captured.Text.Length + "ch writable=" + captured.IsWritable);
-                        SelectionToolbarRequested?.Invoke(captured);
-                    }
-                    catch (Exception ex) { _log?.Invoke($"toolbar event error: {ex.Message}"); }
-                });
-            });
+            RequestSelectionToolbar(s);
             return;
         }
-        if (order >= 0) TriggerRaised?.Invoke(trigger);
+        if (order >= 0)
+            TriggerRaised?.Invoke(new TriggerEvent(kind, s.UpPoint, s.SourceWindowHandle, processName, Environment.TickCount64));
+    }
+
+    private void RequestSelectionToolbar(RawMouseSnapshot snapshot)
+    {
+        // 版本号只在 UI 线程读写；后台取词未完成时，下一次按下或字幕选区都能使它失效。
+        var gestureVersion = _toolbarGestureVersion;
+        var point = snapshot.UpPoint;
+        var hwnd = snapshot.SourceWindowHandle;
+        var sourceProcess = ForegroundInfo.ProcessNameOf(hwnd);
+        _ = Task.Run(() =>
+        {
+            CapturedSelection captured;
+            try { captured = ReadSelectionAt(point, sourceProcess, hwnd); }
+            catch
+            {
+                // UIA 异常与空选区一样要保留原窗口，点击工具条时仍可走剪贴板兜底。
+                captured = CapturedSelection.Failed(point, sourceProcess, hwnd);
+            }
+            _dispatcher.BeginInvoke(() => PublishSelection(gestureVersion, captured));
+        });
+    }
+
+    private void PublishSelection(long gestureVersion, CapturedSelection captured)
+    {
+        if (_toolbarGestureVersion != gestureVersion) return;
+        try
+        {
+            Diag("toolbar requested, captured=" + captured.Text.Length + "ch writable=" + captured.IsWritable);
+            SelectionToolbarRequested?.Invoke(captured);
+        }
+        catch (Exception ex) { _log?.Invoke($"toolbar event error: {ex.Message}"); }
     }
 
     private static (TriggerKind kind, int order) Classify(RawMouseSnapshot s, bool drag) => s.ClickCount switch
@@ -170,6 +179,12 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
         try { System.IO.File.AppendAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ft-debug.log"), $"[{DateTime.Now:HH:mm:ss.fff}] {message}" + Environment.NewLine); } catch { }
     }
 
+    private static IReadOnlyList<ScreenRect> ToScreenRects(UiaSelection selection) =>
+        selection.Rects
+            .Where(r => !r.IsEmpty && r.Width > 0 && r.Height > 0)
+            .Select(r => new ScreenRect((int)r.X, (int)r.Y, (int)r.Width, (int)r.Height))
+            .ToList();
+
     private CapturedSelection ReadSelectionAt(ScreenPoint point, string? sourceProcessName = null, long fallbackWindowHandle = 0)
     {
         var uia = _reader.ReadAt(point, sourceProcessName);
@@ -177,10 +192,7 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
         // (Qwen AI 等)仍然要能走到点击时的 Ctrl+C 兜底(v21)
         if (uia is null || string.IsNullOrEmpty(uia.Text))
             return CapturedSelection.Failed(point, sourceProcessName ?? string.Empty, fallbackWindowHandle);
-        var rects = uia.Rects
-            .Where(r => !r.IsEmpty && r.Width > 0 && r.Height > 0)
-            .Select(r => new ScreenRect((int)r.X, (int)r.Y, (int)r.Width, (int)r.Height))
-            .ToList();
+        var rects = ToScreenRects(uia);
         // 无窗口元素(Chromium)没有 hwnd——由触发源的 GA_ROOT 补上
         var sourceWindow = uia.SourceWindowHandle != 0 ? uia.SourceWindowHandle : fallbackWindowHandle;
         return new CapturedSelection(
@@ -196,12 +208,8 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
         {
             return Task.FromResult(CapturedSelection.Empty(point));
         }
-        var rects = uia.Rects
-            .Where(r => !r.IsEmpty && r.Width > 0 && r.Height > 0)
-            .Select(r => new ScreenRect((int)r.X, (int)r.Y, (int)r.Width, (int)r.Height))
-            .ToList();
         return Task.FromResult(new CapturedSelection(
-            uia.Text, rects, point, CaptureMethod.UiAutomation,
+            uia.Text, ToScreenRects(uia), point, CaptureMethod.UiAutomation,
             ForegroundInfo.ProcessNameOf(uia.SourceWindowHandle), uia.SourceWindowHandle,
             uia.RuntimeId, uia.IsWritable && uia.RuntimeId is { Length: > 0 }));
     }

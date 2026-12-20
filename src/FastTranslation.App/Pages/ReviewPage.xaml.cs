@@ -322,10 +322,7 @@ public partial class ReviewPage : UserControl
             }
             if (!result.Succeeded)
             {
-                // 卡片留在原地：评分失败不能让用户把卡弄丢（设计 §9）。
-                StatusText.Text = result.Error!.Display;
-                StatusText.Visibility = Visibility.Visible;
-                SetGradeEnabled(true);
+                ShowGradeError(result.Error!.Display);
                 return;
             }
 
@@ -335,21 +332,22 @@ public partial class ReviewPage : UserControl
         }
         catch (Exception)
         {
-            if (ReferenceEquals(_session, session))
-            {
-                StatusText.Text = "打分没成功，稍后再试一次。";
-                StatusText.Visibility = Visibility.Visible;
-                SetGradeEnabled(true);
-            }
+            if (ReferenceEquals(_session, session)) ShowGradeError("打分没成功，稍后再试一次。");
         }
         finally
         {
             GradeBar.IsHitTestVisible = true;
             _grading = false;
-            // v210: 不能在这里清 _revealed。评分失败时按钮已经重新启用，答案也还在屏上，
-            // 清掉后鼠标点四个按钮都会静默返回，看起来像卡死（按空格才能救回来）。
-            // 成功推进时 RenderCard 自己会把新卡重置成未显示答案。
+            // v210：失败后答案仍可见，应允许直接重评；只有成功换卡才由 RenderCard 重置 _revealed。
         }
+    }
+
+    private void ShowGradeError(string message)
+    {
+        // 服务端拒绝和网络异常都留在原卡片，恢复四档按钮供直接重试。
+        StatusText.Text = message;
+        StatusText.Visibility = Visibility.Visible;
+        SetGradeEnabled(true);
     }
 
     private void Skip_Click(object _, RoutedEventArgs e) => Skip();

@@ -74,33 +74,11 @@ public sealed class TokenService
     public bool TryValidateAccessToken(string? token, out AccessTokenPrincipal principal)
     {
         principal = default;
-        if (string.IsNullOrWhiteSpace(token))
-        {
-            return false;
-        }
+        if (string.IsNullOrWhiteSpace(token)) return false;
 
+        // 必须先验证收到的原始编码，再解析载荷；重新序列化会改变参与签名的字节。
         var parts = token.Split('.');
-        if (parts.Length != 3)
-        {
-            return false;
-        }
-
-        byte[] expected;
-        byte[] actual;
-        try
-        {
-            expected = Sign(parts[0] + "." + parts[1]);
-            actual = Base64Url.DecodeFromChars(parts[2]);
-        }
-        catch (FormatException)
-        {
-            return false;
-        }
-
-        if (!CryptographicOperations.FixedTimeEquals(actual, expected))
-        {
-            return false;
-        }
+        if (parts.Length != 3 || !HasValidSignature(parts)) return false;
 
         JsonDocument document;
         try
@@ -114,34 +92,7 @@ public sealed class TokenService
 
         using (document)
         {
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-            {
-                return false;
-            }
-
-            if (GetString(root, "iss") != Issuer || GetString(root, "aud") != Audience)
-            {
-                return false;
-            }
-
-            if (!TryGetInt64(root, "exp", out var exp) || exp <= _time.GetUtcNow().ToUnixTimeSeconds())
-            {
-                return false;
-            }
-
-            if (!Guid.TryParse(GetString(root, "sub"), out var userId))
-            {
-                return false;
-            }
-
-            principal = new AccessTokenPrincipal(
-                userId,
-                GetString(root, "email") ?? string.Empty,
-                GetString(root, "plan") ?? "free",
-                exp,
-                Guid.TryParse(GetString(root, "sid"), out var sid) ? sid : null);
-            return true;
+            return TryReadPrincipal(document.RootElement, out principal);
         }
     }
 
@@ -150,6 +101,40 @@ public sealed class TokenService
     /// <summary>refresh token 以哈希形式存储，这样数据库泄露也不会直接交出可用会话。</summary>
     public static string HashRefreshToken(string token)
         => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+
+    private bool HasValidSignature(string[] parts)
+    {
+        byte[] expected;
+        byte[] actual;
+        try
+        {
+            expected = Sign(parts[0] + "." + parts[1]);
+            actual = Base64Url.DecodeFromChars(parts[2]);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+
+        return CryptographicOperations.FixedTimeEquals(actual, expected);
+    }
+
+    private bool TryReadPrincipal(JsonElement root, out AccessTokenPrincipal principal)
+    {
+        principal = default;
+        if (root.ValueKind != JsonValueKind.Object) return false;
+        if (GetString(root, "iss") != Issuer || GetString(root, "aud") != Audience) return false;
+        if (!TryGetInt64(root, "exp", out var exp) || exp <= _time.GetUtcNow().ToUnixTimeSeconds()) return false;
+        if (!Guid.TryParse(GetString(root, "sub"), out var userId)) return false;
+
+        principal = new AccessTokenPrincipal(
+            userId,
+            GetString(root, "email") ?? string.Empty,
+            GetString(root, "plan") ?? "free",
+            exp,
+            Guid.TryParse(GetString(root, "sid"), out var sid) ? sid : null);
+        return true;
+    }
 
     private byte[] Sign(string signingInput) => HMACSHA256.HashData(_signingKey, Encoding.UTF8.GetBytes(signingInput));
 

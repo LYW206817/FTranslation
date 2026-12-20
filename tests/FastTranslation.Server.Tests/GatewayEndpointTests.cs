@@ -358,6 +358,36 @@ public class GatewayEndpointTests : IClassFixture<GatewayFactory>
     }
 
     [Fact]
+    public async Task Both_quota_denial_and_a_reservation_error_release_the_budget_for_retry()
+    {
+        // 只容一笔的预算能暴露预留泄漏：任一次拒绝或异常未归还，下一次就会被预算闸门挡住。
+        using var factory = new TinyBudgetGatewayFactory();
+        using var client = await BudgetTestClient.RegisterAsync(factory, PlanTier.Free);
+        using var refused = await ChatAsync(client, Plans.FreeDailyChars + 1);
+        Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
+        Assert.Equal("daily_quota_exhausted", Assert.Single(refused.Headers.GetValues("X-FT-Quota-Reason")));
+
+        using var connection = factory.Services.GetRequiredService<ServerDatabase>().Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TRIGGER interrupt_reservation BEFORE INSERT ON quota_reservations
+            BEGIN SELECT RAISE(ABORT, 'interrupted'); END;
+            """;
+        command.ExecuteNonQuery();
+        using var failed = await ChatAsync(client, 100);
+        Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        Assert.Empty(factory.Upstream.Calls);
+        Assert.Equal(0, (await ReadUsageAsync(client)).UsedMonthlyChars);
+
+        command.CommandText = "DROP TRIGGER interrupt_reservation";
+        command.ExecuteNonQuery();
+        using var retry = await ChatAsync(client, 100);
+        retry.EnsureSuccessStatusCode();
+        Assert.Single(factory.Upstream.Calls);
+        Assert.Equal(100, (await ReadUsageAsync(client)).UsedMonthlyChars);
+    }
+
+    [Fact]
     public async Task Chat_RejectsOverlongAndEmptyText()
     {
         var client = await SignedInClientAsync(PlanTier.Light);

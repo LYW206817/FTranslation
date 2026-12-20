@@ -80,38 +80,64 @@ public static class SegmentTranslator
         var units = SegmentBatches.Build(segments);
         if (units.Count == 0) return segments;
 
-        var pacer = new RequestPacer(RequestsPerMinute, CharsPerMinute, RetryBackoff);
+        var run = new BatchRun(translate, progress, onUnitCompleted);
         using var gate = new SemaphoreSlim(MaxConcurrency, MaxConcurrency);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        QuotaExhaustedException? quotaFailure = null;
-        var completed = 0;
+        var tasks = new Task<IReadOnlyList<DocumentSegment>>[units.Count];
+        for (var i = 0; i < units.Count; i++)
+            tasks[i] = run.RunUnitAsync(units[i], gate, stop);
 
-        IReadOnlyList<DocumentSegment>[] perUnit;
+        IReadOnlyList<DocumentSegment>[] batches;
         try
         {
-            perUnit = await Task.WhenAll(units.Select(RunUnitAsync)).ConfigureAwait(false);
+            batches = await Task.WhenAll(tasks).ConfigureAwait(false);
         }
-        catch (Exception) when (quotaFailure is not null)
+        catch (Exception) when (run.QuotaFailure is { } failure)
         {
             // 其它请求会因为联动取消而失败，不能用取消异常覆盖真正的额度错误。
-            throw quotaFailure;
+            throw failure;
         }
+        return MergeInSourceOrder(segments, batches);
+    }
 
-        var translated = perUnit.SelectMany(unit => unit).ToDictionary(segment => segment.Index);
+    private static IReadOnlyList<DocumentSegment> MergeInSourceOrder(
+        IReadOnlyList<DocumentSegment> segments, IReadOnlyList<DocumentSegment>[] batches)
+    {
+        // 已译段和跳过段不在这轮批次里，按原始索引回填，不能用完成顺序代替文档顺序。
+        var translated = new Dictionary<int, DocumentSegment>();
+        foreach (var batch in batches)
+        {
+            foreach (var segment in batch)
+                translated.Add(segment.Index, segment);
+        }
         return [.. segments.Select(segment => translated.GetValueOrDefault(segment.Index, segment))];
+    }
 
-        async Task<IReadOnlyList<DocumentSegment>> RunUnitAsync(IReadOnlyList<DocumentSegment> unit)
+    // 进度、节流和首个额度错误只属于一份文档。并发门与取消源由外层持有，等所有单元退出后再释放。
+    private sealed class BatchRun(
+        Func<string, Guid, CancellationToken, Task<string>> translate,
+        IProgress<int>? progress,
+        Func<IReadOnlyList<DocumentSegment>, Task>? onUnitCompleted)
+    {
+        private readonly RequestPacer _pacer = new(RequestsPerMinute, CharsPerMinute, RetryBackoff);
+        private QuotaExhaustedException? _quotaFailure;
+        private int _completed;
+
+        internal QuotaExhaustedException? QuotaFailure => _quotaFailure;
+
+        internal async Task<IReadOnlyList<DocumentSegment>> RunUnitAsync(
+            IReadOnlyList<DocumentSegment> unit, SemaphoreSlim gate, CancellationTokenSource stop)
         {
             await gate.WaitAsync(stop.Token).ConfigureAwait(false);
             IReadOnlyList<DocumentSegment> done;
             try
             {
-                done = await TranslateUnitAsync(unit, translate, pacer, stop.Token).ConfigureAwait(false);
+                done = await TranslateUnitAsync(unit, translate, _pacer, stop.Token).ConfigureAwait(false);
             }
             catch (QuotaExhaustedException ex)
             {
                 // v75：额度耗尽影响整份文档，先记首个原因，再停止执行中和排队中的请求。
-                Interlocked.CompareExchange(ref quotaFailure, ex, null);
+                Interlocked.CompareExchange(ref _quotaFailure, ex, null);
                 await stop.CancelAsync().ConfigureAwait(false);
                 throw;
             }
@@ -122,7 +148,7 @@ public static class SegmentTranslator
             }
 
             // 二分降级的子包不单独上报：进度按原包完成段数累计，断点也仅保存一次。
-            progress?.Report(Interlocked.Add(ref completed, done.Count));
+            progress?.Report(Interlocked.Add(ref _completed, done.Count));
             if (onUnitCompleted is not null) await onUnitCompleted(done).ConfigureAwait(false);
             return done;
         }

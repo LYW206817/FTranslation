@@ -16,6 +16,7 @@ namespace FastTranslation.App.Speech;
 public sealed class GatewaySpeechTransport : ISpeechTransport
 {
     private const int MaxMessageBytes = 128 * 1024;
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan TailTimeout = TimeSpan.FromSeconds(4);
     private readonly Func<Task<string?>> _accessToken;
     private readonly Uri _gatewayBaseUri;
@@ -46,33 +47,12 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
         Interlocked.Exchange(ref _socket, null)?.Dispose();
         var token = await _accessToken().ConfigureAwait(false)
             ?? throw new InvalidOperationException("speech requires sign-in");
-        // 升级前先发一次普通 GET:网关把 401/403/429/503 以普通 HTTP 状态给出,
-        // 400(非 WS 请求)才是闸门全过的绿灯——额度类失败在这里就能拿到明确文案,
-        // 不用等 WS 握手莫名其妙地失败
         var asr = LiveUri();
         var probeUri = new UriBuilder(asr) { Scheme = asr.Scheme == "wss" ? "https" : "http" }.Uri;
         // 预检自己限时 10 秒:共享 HttpClient 的 Timeout 是 45 秒,不能让它拖着开始会话
         using var probeTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        probeTimeout.CancelAfter(TimeSpan.FromSeconds(10));
-        var probeClient = _sharedClient ?? new HttpClient();
-        try
-        {
-            using var probe = new HttpRequestMessage(HttpMethod.Get, probeUri);
-            probe.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            probe.Headers.Add("X-FT-Device", _deviceFingerprint);
-            using var probeResponse = await probeClient.SendAsync(probe, probeTimeout.Token).ConfigureAwait(false);
-            if (probeResponse.StatusCode != HttpStatusCode.BadRequest)
-            {
-                throw new InvalidOperationException(await DescribeRefusalAsync(probeResponse).ConfigureAwait(false));
-            }
-        }
-        finally
-        {
-            if (_sharedClient is null)
-            {
-                probeClient.Dispose();
-            }
-        }
+        probeTimeout.CancelAfter(ProbeTimeout);
+        await ProbeAsync(probeUri, token, probeTimeout.Token).ConfigureAwait(false);
 
         var socket = new ClientWebSocket();
         socket.Options.SetRequestHeader("Authorization", "Bearer " + token);
@@ -137,6 +117,26 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
         // base 已含 /v1，不能再拼一次。新客户端从不请求旧 ASR 路径。
         var path = _gatewayBaseUri.AbsolutePath.TrimEnd('/') + "/asr/live";
         return new UriBuilder(_gatewayBaseUri) { Scheme = scheme, Path = path }.Uri;
+    }
+
+    // 普通 GET 只有在闸门全过后才会因不是 WebSocket 请求收到 400；
+    // 提前读出其他状态的拒绝原因，避免额度错误被握手失败掩盖。
+    private async Task ProbeAsync(Uri uri, string token, CancellationToken ct)
+    {
+        var client = _sharedClient ?? new HttpClient();
+        try
+        {
+            using var probe = new HttpRequestMessage(HttpMethod.Get, uri);
+            probe.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            probe.Headers.Add("X-FT-Device", _deviceFingerprint);
+            using var response = await client.SendAsync(probe, ct).ConfigureAwait(false);
+            if (response.StatusCode != HttpStatusCode.BadRequest)
+                throw new InvalidOperationException(await DescribeRefusalAsync(response).ConfigureAwait(false));
+        }
+        finally
+        {
+            if (_sharedClient is null) client.Dispose();
+        }
     }
 
     // 把网关在升级前给的状态码翻译成用户能懂的话;400 之外都视为拒绝
@@ -217,70 +217,60 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
 
     private static bool TryParseEvent(ReadOnlyMemory<byte> json, out SpeechTransportEvent e)
     {
-        e = new SpeechTransportEvent(SpeechTransportKind.Error);
         try
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-            if (root.ValueKind != System.Text.Json.JsonValueKind.Object
-                || !root.TryGetProperty("type", out var type)
-                || type.ValueKind != System.Text.Json.JsonValueKind.String)
+            if (root.ValueKind == JsonValueKind.Object && ReadEvent(root) is { } parsed)
             {
-                return false;
-            }
-
-            switch (type.GetString())
-            {
-                case "ready":
-                    // 旧网关不回传目标；显式发来的非法值不能被误判为旧版。
-                    string? language = null;
-                    if (root.TryGetProperty("targetLanguage", out var confirmed))
-                        language = confirmed.ValueKind == JsonValueKind.String ? confirmed.GetString() : "";
-                    e = new SpeechTransportEvent(SpeechTransportKind.Ready, TargetLanguage: language);
-                    return true;
-                case "finished":
-                    e = new SpeechTransportEvent(SpeechTransportKind.Finished);
-                    return true;
-                case "caption":
-                {
-                    if (!root.TryGetProperty("id", out var number) || number.ValueKind != JsonValueKind.Number
-                        || !number.TryGetInt32(out var id) || id < 0
-                        || !root.TryGetProperty("text", out var source) || source.ValueKind != JsonValueKind.String
-                        || !root.TryGetProperty("target", out var target) || target.ValueKind != JsonValueKind.String)
-                        return false;
-                    // 只有一侧的提示不足以配对，旧网关仍可按整条显示。
-                    var cue = root.TryGetProperty("sourceStart", out var a) && a.ValueKind == JsonValueKind.Number
-                        && a.TryGetInt32(out var sourceStart) && root.TryGetProperty("targetStart", out var b)
-                        && b.ValueKind == JsonValueKind.Number && b.TryGetInt32(out var targetStart)
-                        ? new CaptionStart(sourceStart, targetStart) : default;
-                    e = new(SpeechTransportKind.Caption, id, source.GetString() ?? "",
-                        root.TryGetProperty("final", out var done) && done.ValueKind == JsonValueKind.True,
-                        Target: target.GetString() ?? "", Cue: cue);
-                    return true;
-                }
-                case "usage":
-                {
-                    var seconds = root.TryGetProperty("seconds", out var secondsEl) && secondsEl.ValueKind == System.Text.Json.JsonValueKind.Number
-                        ? secondsEl.GetDouble() : 0;
-                    e = new SpeechTransportEvent(SpeechTransportKind.Usage, Seconds: seconds);
-                    return true;
-                }
-                case "error":
-                {
-                    var code = root.TryGetProperty("code", out var codeEl) && codeEl.ValueKind == System.Text.Json.JsonValueKind.String
-                        ? codeEl.GetString() ?? "" : "";
-                    var text = root.TryGetProperty("message", out var messageEl) && messageEl.ValueKind == System.Text.Json.JsonValueKind.String
-                        ? messageEl.GetString() ?? "" : "";
-                    e = new SpeechTransportEvent(SpeechTransportKind.Error, Code: code, Message: text);
-                    return true;
-                }
-                default:
-                    return false;
+                e = parsed;
+                return true;
             }
         }
-        catch (System.Text.Json.JsonException)
+        catch (JsonException)
         {
-            return false;
+            // 每帧都是独立快照，丢弃损坏的这一帧即可，不能中断接收后续字幕。
         }
+        e = new(SpeechTransportKind.Error);
+        return false;
+    }
+
+    private static SpeechTransportEvent? ReadEvent(JsonElement root) => ReadOptionalString(root, "type") switch
+    {
+        "ready" => new(SpeechTransportKind.Ready, TargetLanguage: ReadOptionalString(root, "targetLanguage")),
+        "finished" => new(SpeechTransportKind.Finished),
+        "caption" => ReadCaption(root),
+        "usage" => new(SpeechTransportKind.Usage,
+            Seconds: root.TryGetProperty("seconds", out var seconds) && seconds.ValueKind == JsonValueKind.Number
+                ? seconds.GetDouble() : 0),
+        "error" => new(SpeechTransportKind.Error,
+            Code: ReadOptionalString(root, "code") ?? "", Message: ReadOptionalString(root, "message") ?? ""),
+        _ => null,
+    };
+
+    private static SpeechTransportEvent? ReadCaption(JsonElement root)
+    {
+        if (ReadInt32(root, "id") is not int id || id < 0
+            || !root.TryGetProperty("text", out var source) || source.ValueKind != JsonValueKind.String
+            || !root.TryGetProperty("target", out var target) || target.ValueKind != JsonValueKind.String)
+            return null;
+
+        // 只有一侧的提示不足以配对，旧网关仍可按整条显示。
+        var cue = ReadInt32(root, "sourceStart") is int sourceStart && ReadInt32(root, "targetStart") is int targetStart
+            ? new CaptionStart(sourceStart, targetStart) : default;
+        return new(SpeechTransportKind.Caption, id, source.GetString() ?? "",
+            root.TryGetProperty("final", out var done) && done.ValueKind == JsonValueKind.True,
+            Target: target.GetString() ?? "", Cue: cue);
+    }
+
+    private static int? ReadInt32(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number)
+            ? number : null;
+
+    private static string? ReadOptionalString(JsonElement root, string name)
+    {
+        // 旧网关缺少 ready.targetLanguage 才返回 null；显式的非法值不能误判为旧版。
+        if (!root.TryGetProperty(name, out var value)) return null;
+        return value.ValueKind == JsonValueKind.String ? value.GetString() : "";
     }
 }

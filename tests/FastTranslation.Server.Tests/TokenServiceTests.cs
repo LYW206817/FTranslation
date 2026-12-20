@@ -48,15 +48,21 @@ public class TokenServiceTests
     }
 
     [Fact]
-    public void Validate_RejectsExpiredToken()
+    public void A_session_token_expires_at_its_exact_expiration_second()
     {
-        var time = new MutableTimeProvider(DateTimeOffset.UtcNow);
+        var time = new MutableTimeProvider(DateTimeOffset.UnixEpoch);
         var service = new TokenService(Key, TimeSpan.FromMinutes(30), time);
-        var token = service.CreateAccessToken(Guid.NewGuid(), "a@b.com", "free", out _);
+        var sessionId = Guid.NewGuid();
+        var token = service.CreateAccessToken(Guid.NewGuid(), "clock@example.com", "free", out var expiry, sessionId);
 
-        time.Advance(TimeSpan.FromMinutes(31));
+        time.Advance(service.AccessTokenLifetime - TimeSpan.FromSeconds(1));
+        Assert.True(service.TryValidateAccessToken(token, out var valid));
+        Assert.Equal(sessionId, valid.SessionId);
+        Assert.Equal(expiry.ToUnixTimeSeconds(), valid.ExpiresAtUnix);
 
-        Assert.False(service.TryValidateAccessToken(token, out _));
+        time.Advance(TimeSpan.FromSeconds(1));
+        Assert.False(service.TryValidateAccessToken(token, out var expired));
+        Assert.Equal(default(AccessTokenPrincipal), expired);
     }
 
     [Fact]
@@ -74,6 +80,7 @@ public class TokenServiceTests
     [InlineData("   ")]
     [InlineData("not-a-token")]
     [InlineData("a.b")]
+    [InlineData("a.b.!")]
     [InlineData("a.b.c.d")]
     [InlineData(null)]
     public void Validate_RejectsMalformedInput(string? token)

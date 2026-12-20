@@ -253,6 +253,52 @@ public sealed class LiveTranslationTests
         await CaptionAsync(socket, 1, "I see.", "我明白了。", true);
     }
 
+    [Fact]
+    public async Task A_batched_response_finishes_each_paired_sentence_once_in_output_order()
+    {
+        using var factory = new LiveFactory();
+        using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
+        using var upstream = factory.UpstreamSocket;
+        using var socket = await ReadyAsync(factory, http);
+        await upstream.SendTextAsync("""{"type":"conversation.item.input_audio_transcription.completed","item_id":"a","transcript":"Near."}""");
+        await CaptionAsync(socket, 1, "Near.", "", false);
+        await upstream.SendTextAsync("""{"type":"conversation.item.input_audio_transcription.completed","item_id":"b","transcript":"Far."}""");
+        await CaptionAsync(socket, 2, "Far.", "", false);
+        await upstream.SendTextAsync("""{"type":"conversation.item.created","previous_item_id":"a","item":{"role":"assistant","id":"x"}}""");
+        await upstream.SendTextAsync("""{"type":"conversation.item.created","previous_item_id":"b","item":{"role":"assistant","id":"y"}}""");
+        const string batch = """
+            {"type":"response.done","response":{"status":"completed","output":[
+                {"id":"y","content":[{"type":"text","text":"远"},{"type":"text","text":"。"}]},
+                {"id":"x","content":[{"type":"text","text":"近。"}]}
+            ]}}
+            """;
+        await upstream.SendTextAsync(batch);
+        await CaptionAsync(socket, 2, "Far.", "远。", true);
+        await CaptionAsync(socket, 1, "Near.", "近。", true);
+
+        // 用下一句作顺序标记，重播没有事件号的终稿也不能重复发字幕或占用新句号。
+        await upstream.SendTextAsync(batch);
+        await upstream.SendTextAsync("""{"type":"conversation.item.input_audio_transcription.delta","item_id":"c","delta":"Here"}""");
+        await CaptionAsync(socket, 3, "Here", "", false);
+    }
+
+    [Fact]
+    public async Task Conflicting_pairing_ends_the_session_before_another_speakers_caption_can_leak()
+    {
+        using var factory = new LiveFactory();
+        using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
+        using var upstream = factory.UpstreamSocket;
+        using var socket = await ReadyAsync(factory, http);
+        await upstream.SendTextAsync("""{"type":"conversation.item.created","previous_item_id":"a","item":{"role":"assistant","id":"x"}}""");
+        await upstream.SendTextAsync("""{"type":"response.text.delta","item_id":"x","delta":"早上好"}""");
+        await CaptionAsync(socket, 1, "", "早上好", false);
+        await upstream.SendTextAsync("""{"type":"conversation.item.created","previous_item_id":"b","item":{"role":"assistant","id":"x"}}""");
+        var error = await ReceiveAsync(socket, "error");
+        Assert.Equal("live_failed", error.GetProperty("code").GetString());
+        using var next = await http.GetAsync(Path);
+        Assert.Equal(HttpStatusCode.BadRequest, next.StatusCode);
+    }
+
     [Theory]
     [InlineData("""{"type":"session.updated","session":{"output_modalities":["text","audio"]}}""")]
     [InlineData("""{"type":"session.updated","session":{"output_modalities":["text"],"translation":{"language":"fr"}}}""")]

@@ -41,26 +41,18 @@ public sealed class TranslationService
     private Task<TranslationResult> TranslateAsync(string text, AppSettings settings, TranslationWorkload workload,
         CancellationToken external)
     {
+        Task<TranslationResult> Reject(TranslationError error, string? from = null, string? to = null) =>
+            Task.FromResult(new TranslationResult(text, string.Empty, from ?? settings.SourceLanguage,
+                to ?? settings.TargetLanguage, settings.Model, 0, false) { Error = error });
+
         if (_canTranslate is { } canTranslate && !canTranslate())
-        {
-            return Task.FromResult(new TranslationResult(text, string.Empty, settings.SourceLanguage,
-                settings.TargetLanguage, settings.Model, 0, false)
-            { Error = TranslationError.SignInRequired() });
-        }
+            return Reject(TranslationError.SignInRequired());
 
         var normalized = TextNormalization.Normalize(text);
         if (!TextNormalization.IsMeaningful(normalized))
-        {
-            return Task.FromResult(new TranslationResult(text, string.Empty, settings.SourceLanguage,
-                settings.TargetLanguage, settings.Model, 0, false)
-            { Error = new TranslationError(TranslationErrorCode.InvalidResponse, "没有可翻译的文本") });
-        }
+            return Reject(new TranslationError(TranslationErrorCode.InvalidResponse, "没有可翻译的文本"));
         if (normalized.Length > TranslationRequest.MaxInputLength)
-        {
-            return Task.FromResult(new TranslationResult(text, string.Empty, settings.SourceLanguage,
-                settings.TargetLanguage, settings.Model, 0, false)
-            { Error = TranslationError.ContentTooLong(normalized.Length, TranslationRequest.MaxInputLength) });
-        }
+            return Reject(TranslationError.ContentTooLong(normalized.Length, TranslationRequest.MaxInputLength));
 
         var (source, target) = LanguagePolicy.Resolve(settings.SourceLanguage, settings.TargetLanguage, normalized);
         var request = new TranslationRequest(normalized, LanguageCatalog.ToApiName(source), LanguageCatalog.ToApiName(target), settings.Model)
@@ -72,48 +64,46 @@ public sealed class TranslationService
         if (FindCached(cacheKey) is { } cached)
         {
             // 即时命中也是新的交互输入，之前的慢请求不能在它之后覆盖结果卡。
-            if (workload == TranslationWorkload.Text) ReplaceInteractive(null);
+            ReplaceInteractive(workload);
             return Task.FromResult(cached with { FromCache = true });
         }
 
+        // 已有结果不需要新请求。未命中时，提前取消的输入不能取代正在进行的划词。
         if (external.IsCancellationRequested)
+            return Reject(TranslationError.Cancelled(), source, target);
+
+        if (LookupDictionary(normalized, source, target) is { } local)
         {
-            return Task.FromResult(new TranslationResult(text, string.Empty, source, target, settings.Model, 0, false)
-            { Error = TranslationError.Cancelled() });
+            ReplaceInteractive(workload);
+            Remember(cacheKey, local);
+            return Task.FromResult(local);
         }
 
-        // 单个英文词先查本地词库：词性与多义项是 MT 模型给不出的，本地命中还不需要
-        // 网络、不消耗额度。只有「英→中」才成立——ECDICT 是英汉词典，反向查不到。
-        if (_lexicon is not null
-            && target == LanguageCatalog.ChineseCode
-            && source == LanguageCatalog.EnglishCode
-            && WordShape.TryNormalize(normalized) is { } headword)
-        {
-            var lookupStarted = Environment.TickCount64;
-            if (_lexicon.TryLookup(headword, out var dictionary))
-            {
-                var local = new TranslationResult(
-                    normalized, dictionary.Summary, source, target,
-                    Lexicon.DictionaryEntry.SourceName, Environment.TickCount64 - lookupStarted, FromCache: false)
-                {
-                    Dictionary = dictionary,
-                };
-                // 词库命中不建立新的 in-flight，但上一笔在线请求仍要按「最后一次输入赢」
-                // 取消；否则它晚到的译文会盖掉这张词典卡。
-                if (workload == TranslationWorkload.Text) ReplaceInteractive(null);
-                Remember(cacheKey, local);
-                return Task.FromResult(local);
-            }
-        }
-
-        // v248：OCR 文字和划词曾互相取消，导致译图正常却没有文字译文。只替换交互文本的取消源。
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(external);
-        if (workload == TranslationWorkload.Text) ReplaceInteractive(cancellation);
+        ReplaceInteractive(workload, cancellation);
         return RunAsync(request, cacheKey, cancellation);
     }
 
-    private void ReplaceInteractive(CancellationTokenSource? current)
+    private TranslationResult? LookupDictionary(string normalized, string source, string target)
     {
+        // ECDICT 只提供英汉词条。先查本地既能保留词性与多义项，也不消耗在线额度。
+        if (_lexicon is null || target != LanguageCatalog.ChineseCode || source != LanguageCatalog.EnglishCode
+            || WordShape.TryNormalize(normalized) is not { } headword)
+            return null;
+
+        var started = Environment.TickCount64;
+        if (!_lexicon.TryLookup(headword, out var dictionary)) return null;
+        return new TranslationResult(normalized, dictionary.Summary, source, target,
+            DictionaryEntry.SourceName, Environment.TickCount64 - started, FromCache: false)
+        {
+            Dictionary = dictionary,
+        };
+    }
+
+    private void ReplaceInteractive(TranslationWorkload workload, CancellationTokenSource? current = null)
+    {
+        // v248：OCR 和划词曾互相取消。只有新的交互输入（包括缓存或词库命中）能替代之前的划词。
+        if (workload != TranslationWorkload.Text) return;
         var previous = Interlocked.Exchange(ref _inFlight, current);
         try { previous?.Cancel(); }
         catch (ObjectDisposedException)

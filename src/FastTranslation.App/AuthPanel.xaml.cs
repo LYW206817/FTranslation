@@ -155,12 +155,21 @@ public sealed partial class AuthPanel : UserControl
         SubmitButton.Content = reset ? "重置密码" : register ? "注册并登录" : "登录";
     }
 
+    private bool ValidateEmail(string email, string emptyMessage)
+    {
+        // 登录也先验格式，否则服务端只会报含糊的「邮箱或密码不正确」。
+        if (email.Length == 0) { SetError(emptyMessage); return false; }
+        if (EmailFormat.IsValid(email)) return true;
+
+        SetError("邮箱格式不对，检查一下有没有输错。");
+        return false;
+    }
+
     private async void SendCode_Click(object sender, RoutedEventArgs e)
     {
         if (_account is null) return;
         var email = EmailBox.Text.Trim();
-        if (email.Length == 0) { SetError("请先填写邮箱。"); return; }
-        if (!EmailFormat.IsValid(email)) { SetError("邮箱格式不对，检查一下有没有输错。"); return; }
+        if (!ValidateEmail(email, "请先填写邮箱。")) return;
 
         _codeCooldown = true;
         SendCodeButton.IsEnabled = false;
@@ -169,33 +178,26 @@ public sealed partial class AuthPanel : UserControl
             if (_mode == AuthPanelMode.Reset)
             {
                 var reset = await _account.RequestPasswordResetCodeAsync(email, CancellationToken.None);
-                if (!reset.Succeeded)
-                {
-                    SetError(reset.Error!.Display);
-                    return;
-                }
+                if (!reset.Succeeded) { SetError(reset.Error!.Display); return; }
+
                 // 服务端不区分邮箱是否存在，界面也必须保持同样的口径。
                 CodeHint.Text = "如果该邮箱已注册，验证码已发送，10 分钟内有效。";
-                SetError(null);
-                return;
             }
-
-            var result = await _account.RequestCodeAsync(email, CancellationToken.None);
-            if (!result.Succeeded)
+            else
             {
-                SetError(result.Error!.Display);
-                return;
+                var result = await _account.RequestCodeAsync(email, CancellationToken.None);
+                if (!result.Succeeded) { SetError(result.Error!.Display); return; }
+                if (!result.Value!.VerificationRequired)
+                {
+                    // 服务端未开启验证时，不能让用户等待一封不会收到的邮件。
+                    _verificationRequired = false;
+                    CodeRow.Visibility = Visibility.Collapsed;
+                    SetError(null);
+                    CodeHint.Text = "这个服务器不需要邮箱验证码，直接注册即可。";
+                    return;
+                }
+                CodeHint.Text = "验证码已发送，10 分钟内有效。";
             }
-            if (!result.Value!.VerificationRequired)
-            {
-                // 这个服务端不校验邮箱：别再去要一个永远不会到的验证码
-                _verificationRequired = false;
-                CodeRow.Visibility = Visibility.Collapsed;
-                SetError(null);
-                CodeHint.Text = "这个服务器不需要邮箱验证码，直接注册即可。";
-                return;
-            }
-            CodeHint.Text = "验证码已发送，10 分钟内有效。";
             SetError(null);
         }
         catch (Exception)
@@ -205,7 +207,7 @@ public sealed partial class AuthPanel : UserControl
         }
         finally
         {
-            // 重发在服务端也有限流；本地冷却只是避免点下去没反应
+            // 即使请求失败也可能已经触发服务端限流；冷却结束时仍需尊重正在提交的表单。
             await Task.Delay(TimeSpan.FromSeconds(60));
             _codeCooldown = false;
             SendCodeButton.IsEnabled = !_busy;
@@ -217,9 +219,7 @@ public sealed partial class AuthPanel : UserControl
         if (_busy || _account is null) return;
         var email = EmailBox.Text.Trim();
         var password = PasswordBox.Password;
-        if (email.Length == 0) { SetError("请填写邮箱。"); return; }
-        // 登录也先查格式:服务端登录只查不校验,填错格式只会得到含糊的「邮箱或密码不正确」。
-        if (!EmailFormat.IsValid(email)) { SetError("邮箱格式不对，检查一下有没有输错。"); return; }
+        if (!ValidateEmail(email, "请填写邮箱。")) return;
         if (password.Length == 0) { SetError(_mode == AuthPanelMode.Reset ? "请填写新密码。" : "请填写密码。"); return; }
 
         SetBusy(true);
@@ -228,52 +228,32 @@ public sealed partial class AuthPanel : UserControl
             if (_mode == AuthPanelMode.Reset)
             {
                 var code = CodeBox.Text.Trim();
-                if (code.Length == 0) { SetError("请填写邮箱验证码。"); return; }
-                if (password.Length < 8) { SetError("新密码至少 8 位。"); return; }
-                if (!string.Equals(password, ResetConfirmPasswordBox.Password, StringComparison.Ordinal))
-                {
-                    SetError("两次输入的新密码不一样。");
-                    return;
-                }
-
+                if (!ValidatePasswordReset(code, password)) return;
                 var reset = await _account.ResetPasswordAsync(email, code, password, CancellationToken.None);
                 if (!reset.Succeeded) { SetError(reset.Error!.Display); return; }
-
-                PasswordBox.Clear();
-                ResetConfirmPasswordBox.Clear();
-                CodeBox.Clear();
-                _mode = AuthPanelMode.Login;
-                ApplyMode();
-                SetError(null);
-                UpdateWatermarks();
-                ToastWindow.ShowSuccess("密码已重置，请用新密码登录。");
+                CompletePasswordReset();
                 return;
             }
 
-            if (_mode == AuthPanelMode.Register)
+            // 登录成功可能触发宿主切换面板；回执按提交时的模式处理，不能再读此时的选项卡。
+            var registering = _mode == AuthPanelMode.Register;
+            var result = registering
+                ? await _account.RegisterAsync(email, password,
+                    _verificationRequired ? CodeBox.Text.Trim() : null, CancellationToken.None)
+                : await _account.SignInAsync(email, password, CancellationToken.None);
+            if (!result.Succeeded)
             {
-                var code = _verificationRequired ? CodeBox.Text.Trim() : null;
-                var result = await _account.RegisterAsync(email, password, code, CancellationToken.None);
-                if (!result.Succeeded) { SetError(RegisterError(result.Error!)); return; }
-                PasswordBox.Clear();
-                CodeBox.Clear();
-                SetError(null);
-                UpdateWatermarks();
-                // 弹窗/面板随后就会收起或切走，先给明确的非模态反馈。
-                ToastWindow.ShowSuccess("注册成功，已自动登录，免费额度立刻可用。");
-                Authenticated?.Invoke();
+                SetError(registering ? RegisterError(result.Error!) : result.Error!.Display);
                 return;
             }
 
-            var signIn = await _account.SignInAsync(email, password, CancellationToken.None);
-            if (!signIn.Succeeded) { SetError(signIn.Error!.Display); return; }
             PasswordBox.Clear();
+            if (registering) CodeBox.Clear();
             SetError(null);
             UpdateWatermarks();
-            var profile = _account.Session?.Profile;
-            ToastWindow.ShowSuccess(profile is null
-                ? "登录成功。"
-                : $"登录成功：{profile.Email}（{profile.PlanDisplay}）");
+            ToastWindow.ShowSuccess(registering
+                ? "注册成功，已自动登录，免费额度立刻可用。"
+                : SignInMessage(_account.Session?.Profile));
             Authenticated?.Invoke();
         }
         catch (Exception)
@@ -285,6 +265,32 @@ public sealed partial class AuthPanel : UserControl
             SetBusy(false);
         }
     }
+
+    private bool ValidatePasswordReset(string code, string password)
+    {
+        if (code.Length == 0) { SetError("请填写邮箱验证码。"); return false; }
+        if (password.Length < 8) { SetError("新密码至少 8 位。"); return false; }
+        if (string.Equals(password, ResetConfirmPasswordBox.Password, StringComparison.Ordinal)) return true;
+
+        SetError("两次输入的新密码不一样。");
+        return false;
+    }
+
+    private void CompletePasswordReset()
+    {
+        // 重置不等于登录：先清掉重置表单的敏感字段，再回到登录页，不触发 Authenticated。
+        PasswordBox.Clear();
+        ResetConfirmPasswordBox.Clear();
+        CodeBox.Clear();
+        _mode = AuthPanelMode.Login;
+        ApplyMode();
+        SetError(null);
+        UpdateWatermarks();
+        ToastWindow.ShowSuccess("密码已重置，请用新密码登录。");
+    }
+
+    private static string SignInMessage(AccountProfile? profile) =>
+        profile is null ? "登录成功。" : $"登录成功：{profile.Email}（{profile.PlanDisplay}）";
 
     private static string RegisterError(AccountError error) => error.Code switch
     {

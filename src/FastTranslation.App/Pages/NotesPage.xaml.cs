@@ -118,20 +118,7 @@ public partial class NotesPage : UserControl
         {
             var page = await _account.ListNotesAsync(_shelf, _search, 200, 0, cts.Token);
             if (cts.IsCancellationRequested || _demo) return;
-            _items.Clear();
-            if (page.Succeeded)
-            {
-                foreach (var note in page.Value!.Items) _items.Add(note);
-                _total = page.Value.Total;
-                EmptyText.Text = string.IsNullOrEmpty(_search)
-                    ? "这一栏还是空的。翻译时点结果卡上的「保存」就会出现在这里。"
-                    : "没有匹配「" + _search + "」的条目。";
-            }
-            else
-            {
-                _total = 0;
-                EmptyText.Text = page.Error!.Display;
-            }
+            ApplyNotesPage(page);
         }
         catch (OperationCanceledException)
         {
@@ -145,12 +132,31 @@ public partial class NotesPage : UserControl
         }
         finally
         {
+            // 新搜索接管了加载指示；旧请求结束时不能再替它收起占位。
             if (!cts.IsCancellationRequested)
             {
                 _loading = false;
                 Render();
             }
         }
+    }
+
+    private void ApplyNotesPage(AccountApiResult<NotePage> page)
+    {
+        _items.Clear();
+        if (!page.Succeeded)
+        {
+            _total = 0;
+            EmptyText.Text = page.Error!.Display;
+            return;
+        }
+
+        var notes = page.Value!;
+        foreach (var note in notes.Items) _items.Add(note);
+        _total = notes.Total;
+        EmptyText.Text = string.IsNullOrEmpty(_search)
+            ? "这一栏还是空的。翻译时点结果卡上的「保存」就会出现在这里。"
+            : "没有匹配「" + _search + "」的条目。";
     }
 
     private void Render()

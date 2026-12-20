@@ -19,60 +19,70 @@ internal sealed class LiveCaptionAssembler
 
     internal IEnumerable<LiveCaption> Apply(JsonElement frame)
     {
-        // 同一个词可能真的说两遍。只按事件标识防重放，不能按增量文本去重。
-        if (frame.String("event_id") is { Length: > 0 } eventId)
+        if (!TryAcceptEvent(frame.String("event_id"))) yield break;
+
+        var id = frame.String("item_id");
+        var type = frame.String("type");
+        if (type != "response.done")
         {
-            if (!_seen.Add(eventId)) yield break;
-            _events.Enqueue(eventId);
-            if (_events.Count > RecentEvents) _seen.Remove(_events.Dequeue());
+            if (Snapshot(ApplyItem(frame, type, id)) is { } caption) yield return caption;
+            yield break;
         }
 
-        Sentence? changed = null;
-        var id = frame.String("item_id");
-        switch (frame.String("type"))
+        // 一帧可能补齐多条终稿。按输出顺序逐条配对并交付，不提前推进尚未消费的字幕状态。
+        foreach (var output in frame.Field("response").Field("output").Items())
+        {
+            var text = string.Concat(output.Field("content").Items()
+                .Where(part => part.String("type") == "text").Select(part => part.String("text")));
+            if (text.Length > 0 && Snapshot(Translate(output.String("id"), text, true)) is { } final)
+                yield return final;
+        }
+    }
+
+    private bool TryAcceptEvent(string eventId)
+    {
+        // 同一个词可能真的说两遍。只按事件标识防重放，不能按增量文本去重。
+        if (eventId.Length == 0) return true;
+        if (!_seen.Add(eventId)) return false;
+        _events.Enqueue(eventId);
+        if (_events.Count > RecentEvents) _seen.Remove(_events.Dequeue());
+        return true;
+    }
+
+    private Sentence? ApplyItem(JsonElement frame, string type, string id)
+    {
+        switch (type)
         {
             case "input_audio_buffer.speech_started":
                 // 同时说话或先返回后一条译文时，字幕顺序仍按开口顺序，而非完成顺序。
                 Source(id);
-                break;
+                return null;
             case "conversation.item.created":
                 var item = frame.Field("item");
-                if (item.String("role") == "user") Source(item.String("id"));
-                if (item.String("role") == "assistant")
-                    changed = Bind(item.String("id"), frame.String("previous_item_id"));
-                break;
+                var role = item.String("role");
+                if (role == "user") Source(item.String("id"));
+                return role == "assistant" ? Bind(item.String("id"), frame.String("previous_item_id")) : null;
             case "conversation.item.input_audio_transcription.delta":
-                changed = Source(id);
+                var sentence = Source(id);
                 var delta = frame.String("delta");
-                changed?.BeginDelta(delta);
-                changed?.Source.Update(delta, false);
-                break;
+                sentence?.BeginDelta(delta);
+                sentence?.Source.Update(delta, false);
+                return sentence;
             case "conversation.item.input_audio_transcription.completed":
-                changed = Source(id);
-                changed?.Source.Update(frame.String("transcript"), true);
-                break;
+                var completed = Source(id);
+                completed?.Source.Update(frame.String("transcript"), true);
+                return completed;
             case "response.text.delta":
-                changed = Translate(id, frame.String("delta"), false);
-                break;
+                return Translate(id, frame.String("delta"), false);
             case "response.inference_unit_finished":
                 // v225：同一条发言内会有多次推理。此事件只是提示，不能代替双路终稿或凭到达顺序认领别人的片段。
                 if (_targets.TryGetValue(id, out var target)) target.Owner?.FinishUnit();
-                break;
+                return null;
             case "response.text.done":
-                changed = Translate(id, frame.String("text"), true);
-                break;
-            case "response.done":
-                foreach (var output in frame.Field("response").Field("output").Items())
-                {
-                    var text = string.Concat(output.Field("content").Items()
-                        .Where(part => part.String("type") == "text").Select(part => part.String("text")));
-                    if (text.Length > 0 && Snapshot(Translate(output.String("id"), text, true)) is { } final)
-                        yield return final;
-                }
-                break;
+                return Translate(id, frame.String("text"), true);
+            default:
+                return null;
         }
-
-        if (Snapshot(changed) is { } caption) yield return caption;
     }
 
     private Sentence? Source(string id)

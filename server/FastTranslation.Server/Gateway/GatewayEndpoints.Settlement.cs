@@ -17,16 +17,12 @@ public static partial class GatewayEndpoints
         var userId = context.User.GetUserId();
         var estimatedCostMicros = request.EstimatedCostMicros;
 
-        // v191: 免费用户把日预算烧穿后，已付费的会员也跟着 429——两类账号共用一个桶。
-        // 现在按「有效档位」分桶（订阅到期的与免费同桶，和额度口径一致）；档位要先于预算闸门
-        // 读出，所以用户查询提前了，闸门顺序（限流 → 预算 → 禁用 → 额度）不变。
+        // 为分桶提前查档位，仍按限流 → 预算 → 禁用 → 额度的顺序拒绝。
         var user = store.FindUserById(userId);
         var tier = user is null
             ? PlanTier.Free
             : Entitlement.EffectiveTier(user.Plan, user.PlanExpiresAt, database.NowUnix);
-        var (source, budgetMicros) = tier == PlanTier.Free
-            ? (GatewayBuckets.Free, gateway.DailyBudgetMicros)
-            : (GatewayBuckets.Paid, gateway.PaidDailyBudgetMicros);
+        var (source, budgetMicros) = SelectBudget(tier, gateway);
         if (!budget.TryReserve(source, budgetMicros, estimatedCostMicros))
         {
             return Fail(diagnostics, StatusCodes.Status429TooManyRequests, "budget_exhausted");
@@ -55,15 +51,24 @@ public static partial class GatewayEndpoints
         if (!decision.Allowed)
         {
             budget.Release(source, estimatedCostMicros);
-            // 故意用 429（而不是 403）：客户端会把它读作“额度用尽”并静默切换到
-            // 用户自己的 Key，于是套餐耗尽只是让产品降级，而不是把它弄坏。
-            var reason = decision.Reason ?? "quota_exhausted";
-            context.Response.Headers["X-FT-Quota-Reason"] = reason;
-            return Fail(diagnostics, StatusCodes.Status429TooManyRequests, reason);
+            return QuotaRefused(context, diagnostics, decision.Reason ?? "quota_exhausted");
         }
 
         reservation = new Reservation(userId, deviceId, quotaId, source);
         return null;
+    }
+
+    // v191：免费预算耗尽曾连带拦截会员。预算和额度必须按同一有效档位分桶，过期订阅按免费处理。
+    private static (string Source, long BudgetMicros) SelectBudget(PlanTier tier, GatewayOptions gateway) =>
+        tier == PlanTier.Free
+            ? (GatewayBuckets.Free, gateway.DailyBudgetMicros)
+            : (GatewayBuckets.Paid, gateway.PaidDailyBudgetMicros);
+
+    private static IResult QuotaRefused(HttpContext context, GatewayDiagnostics diagnostics, string reason)
+    {
+        // 限流也返回 429；响应体的额度错误码让客户端区分两者，原因头沿用同一个值。
+        context.Response.Headers["X-FT-Quota-Reason"] = reason;
+        return Fail(diagnostics, StatusCodes.Status429TooManyRequests, reason);
     }
 
     private static async Task<IResult> ForwardAsync(

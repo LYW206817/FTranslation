@@ -26,6 +26,7 @@ public static class NotesEndpoints
 
     private const int DefaultNewLimit = 20;
     private const int DefaultQueueLimit = 50;
+    private const int MaxDictionaryChars = 8192;
 
     private static IResult Save(
         [FromBody] SaveNoteRequest request,
@@ -38,10 +39,7 @@ public static class NotesEndpoints
 
         // 保存是付费墙（设计 §5 阶段二 / D8）。故意在幂等查询之前检查：
         // 免费账号连“已存在相同条目”这件事都不该得知。
-        if (CheckNotebookAccess(userId, accounts, database) is { } denied)
-        {
-            return denied;
-        }
+        if (CheckNotebookAccess(userId, accounts, database) is { } denied) return denied;
 
         var source = (request.SourceText ?? string.Empty).Trim();
         if (source.Length == 0)
@@ -53,23 +51,13 @@ public static class NotesEndpoints
             ? parsed
             : NoteClassifier.Classify(source);
 
-        // 词典快照只透传不解析：服务端不需要理解词性结构，只限制大小，
-        // 免得坏客户端把单行撑到几 MB。超限时只丢词典，词条本身照常保存。
-        var dictionaryJson = request.Dictionary is { ValueKind: JsonValueKind.Object } dictionary
-            && dictionary.GetRawText().Length <= 8192
-                ? dictionary.GetRawText()
-                : string.Empty;
+        var dictionaryJson = ReadDictionarySnapshot(request.Dictionary);
 
-        // 双击「保存」会把同一对内容提交两次；这只算一条记录，而不是两条。
+        // 双击「保存」会重复提交；已有词条不占新名额，所以先查重再检查上限。
         if (store.FindLive(userId, kind, source) is { } existing)
         {
-            // v105: 老词条（词典功能之前保存的）重新保存时顺手补上词典快照，
-            // 否则用户会看到「再存一次还是没有词性」。
-            if (existing.DictionaryJson.Length == 0 && dictionaryJson.Length > 0)
-            {
-                existing = store.SetDictionary(userId, existing.Id, dictionaryJson) ?? existing;
-            }
-            return Results.Ok(ToDto(existing));
+            var saved = BackfillDictionary(store, userId, existing, dictionaryJson);
+            return Results.Ok(ToDto(saved));
         }
 
         if (store.CountLive(userId) >= NoteStore.MaxNotesPerAccount)
@@ -82,13 +70,30 @@ public static class NotesEndpoints
             kind,
             source,
             (request.TargetText ?? string.Empty).Trim(),
-            string.IsNullOrWhiteSpace(request.SourceLang) ? "auto" : request.SourceLang!,
-            string.IsNullOrWhiteSpace(request.TargetLang) ? "auto" : request.TargetLang!,
+            LanguageOrAuto(request.SourceLang),
+            LanguageOrAuto(request.TargetLang),
             request.Model ?? string.Empty,
             request.OriginApp ?? string.Empty,
             dictionaryJson);
 
         return Results.Ok(ToDto(created));
+    }
+
+    private static string LanguageOrAuto(string? language) => string.IsNullOrWhiteSpace(language) ? "auto" : language;
+
+    private static string ReadDictionarySnapshot(JsonElement? value)
+    {
+        // 词典快照只透传对象。超限时丢弃快照而非截断 JSON，词条本身仍可保存。
+        if (value is not { ValueKind: JsonValueKind.Object } dictionary) return string.Empty;
+        var json = dictionary.GetRawText();
+        return json.Length <= MaxDictionaryChars ? json : string.Empty;
+    }
+
+    private static NoteRecord BackfillDictionary(NoteStore store, Guid userId, NoteRecord existing, string dictionaryJson)
+    {
+        // v105：老词条没有词性信息，重新保存只补缺失的快照，不覆盖已有词典或译文。
+        if (existing.DictionaryJson.Length > 0 || dictionaryJson.Length == 0) return existing;
+        return store.SetDictionary(userId, existing.Id, dictionaryJson) ?? existing;
     }
 
     private static IResult List(

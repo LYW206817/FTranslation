@@ -23,6 +23,14 @@ internal static class ThemeBridge
         var r = Application.Current?.Resources;
         if (r is null) return;
 
+        SetPalette(r, c, theme);
+        SetReviewGrades(r, c);
+        SetBackgrounds(r, c);
+        SetWindowChrome(r, c, ThemePalette.Current == AppTheme.Dark);
+    }
+
+    private static void SetPalette(ResourceDictionary r, ThemeColors c, AppTheme theme)
+    {
         Set(r, "BrandBrush", c.Brand);
         Set(r, "BrandHoverBrush", c.BrandHover);
         Set(r, "BrandPressedBrush", c.BrandPressed);
@@ -54,26 +62,28 @@ internal static class ThemeBridge
         Set(r, "ToastSuccessFillBrush", successToast.Fill);
         Set(r, "ToastSuccessBorderBrush", successToast.Border);
         Set(r, "ToastSuccessGlyphBrush", successToast.Glyph);
+    }
 
+    private static void SetReviewGrades(ResourceDictionary r, ThemeColors c)
+    {
         // 四档自评：文字 / 底色 / 描边各一条，XAML 只引用键名
         SetGrade(r, "Known", c.GradeKnown, c.GradeKnownFill, c.GradeKnownBorder);
         SetGrade(r, "Familiar", c.GradeFamiliar, c.GradeFamiliarFill, c.GradeFamiliarBorder);
         SetGrade(r, "Fuzzy", c.GradeFuzzy, c.GradeFuzzyFill, c.GradeFuzzyBorder);
         SetGrade(r, "Forgot", c.GradeForgot, c.GradeForgotFill, c.GradeForgotBorder);
         // 深色主题的档位色是亮色，选中实底时必须配深字；浅色则相反。
-        Set(r, "GradeSelectedTextBrush", ThemePalette.Current == AppTheme.Dark ? "#101820" : "#FFFFFF");
+        Set(r, "GradeSelectedTextBrush", (ThemePalette.Current == AppTheme.Dark ? ThemePalette.Dark : ThemePalette.Light).OnBrandText);
+    }
 
+    private static void SetBackgrounds(ResourceDictionary r, ThemeColors c)
+    {
         // v85 雾光：页底改成三段——冷雾起手、近白在中段 58% 收住、右下一角压一点暖色。
         // 两段渐变的过渡在中段附近会形成一条可见的软边，所以中段必须取「几乎无色」的那一档。
-        SetGradient(
-            r, "PageGradientBrush",
-            (c.PageFrom, 0d), (c.PageTo, 0.58), (c.PageEnd, 1d),
-            new Point(0, 0), new Point(1, 1));
-        SetGradient(r, "SidebarGradientBrush", c.SidebarFrom, c.SidebarTo, 0.0, 1.0);
-        // 品牌渐变只给两处用：侧栏活动项与主按钮。光从左上打进来，所以从 Brand 走到 BrandPressed。
-        SetGradient(r, "BrandGradientBrush", c.Brand, c.BrandPressed, new Point(0, 0), new Point(1, 1));
-        // 引文线那道窄渐变斜着走（0,0 → 0.35,1），不是上下铺满，所以单独给端点。
-        SetGradient(r, "BoltRuleBrush", c.BoltFrom, c.BoltTo, new Point(0, 0), new Point(0.35, 1));
+        SetGradient(r, "PageGradientBrush", c.PageFrom, c.PageEnd, middle: (c.PageTo, 0.58));
+        SetGradient(r, "SidebarGradientBrush", c.SidebarFrom, c.SidebarTo);
+        // 品牌光从左上打进来；引文线只照到横向的 35%，不能铺满整列。
+        SetGradient(r, "BrandGradientBrush", c.Brand, c.BrandPressed);
+        SetGradient(r, "BoltRuleBrush", c.BoltFrom, c.BoltTo, endX: 0.35);
         // 窗口里那两团光：右上冷、左下暖。各自都是一个径向渐变，压得很淡，
         // 只在整片雾色底上透出来，落在卡片底下时因为卡片是不透明的而被挡住。
         SetGlow(r, "GlowBrandBrush", c.GlowBrand);
@@ -81,39 +91,60 @@ internal static class ThemeBridge
         Set(r, "GlassBrush", c.Glass);
         Set(r, "GlassEdgeBrush", c.GlassEdge);
         Set(r, "WarmBrush", c.Warm);
-        var dark = ThemePalette.Current == AppTheme.Dark;
+    }
 
+    private static void SetWindowChrome(ResourceDictionary r, ThemeColors c, bool dark)
+    {
         // v189：自定义无边框标题栏的右上角磨砂控制胶囊与悬停色，随深浅主题切换保持通透与对比。
         Set(r, "TitleBarGlassBrush", dark ? "#8A1F242C" : "#9EFFFFFF");
         Set(r, "TitleBarButtonHoverBrush", dark ? "#1AFFFFFF" : "#141B2536");
         Set(r, "TitleBarButtonPressedBrush", dark ? "#28FFFFFF" : "#221B2536");
-        Set(r, "TitleBarCloseHoverBrush", "#DC2626");
+        Set(r, "TitleBarCloseHoverBrush", ThemePalette.Light.Danger);
         Set(r, "TitleBarClosePressedBrush", "#B91C1C");
-        Set(r, "TitleBarCloseIconBrush", "#FFFFFF");
+        Set(r, "TitleBarCloseIconBrush", ThemePalette.Light.OnBrandText);
 
-        // v91：效果图 A 的装饰底。深色下不能照搬浅色的冷雾——白底会亮成一块斑，
-        // 所以径向光在深色里收成「卡片面 → 窗口底」的一点落差，浅色才给满蓝调。
+        // v91：深色装饰底只取「卡片面 → 窗口底」的一点落差，照搬浅色冷雾会亮成一块斑。
         SetRadial(r, "StageWashBrush", c.Surface, dark ? c.WindowBg : "#F2F7FF", new Point(0.5, 0.34), 0.78);
-        SetLinear(r, "TileGradientBrush",
-            dark ? c.BrandFill : "#EFF4FF", dark ? c.Surface : "#E1EAFF",
-            new Point(0, 0), new Point(1, 1));
+        SetGradient(r, "TileGradientBrush", dark ? c.BrandFill : "#EFF4FF", dark ? c.Surface : "#E1EAFF");
     }
 
-    /// <summary>两段线性渐变：图标砖这类「一头亮一头暗」的薄底。</summary>
-    private static void SetLinear(
-        ResourceDictionary resources, string key, string from, string to, Point start, Point end)
+    private static Color Parse(string hex) => (Color)ColorConverter.ConvertFromString(hex);
+
+    private static void Store(ResourceDictionary resources, string key, Brush brush)
     {
-        var brush = new LinearGradientBrush { StartPoint = start, EndPoint = end };
-        brush.GradientStops.Add(new GradientStop(Parse(from), 0));
-        brush.GradientStops.Add(new GradientStop(Parse(to), 1));
+        // v89：可变画刷每帧都要重新送到渲染线程；冻结后整支替换，由 DynamicResource 重新解析。
         brush.Freeze();
         resources[key] = brush;
     }
 
-    /// <summary>径向：中心一处亮、外圈压暗，中心点与半径由调用方给。</summary>
-    private static void SetRadial(
-        ResourceDictionary resources, string key, string inner, string outer, Point center, double radius)
+    private static Color Set(ResourceDictionary resources, string key, string hex)
     {
+        var color = Parse(hex);
+        if (resources[key] is not SolidColorBrush existing || existing.Color != color)
+            Store(resources, key, new SolidColorBrush(color));
+        return color;
+    }
+
+    private static void SetGradient(ResourceDictionary resources, string key, string from, string to,
+        double endX = 1, (string Hex, double At)? middle = null)
+    {
+        var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(endX, 1) };
+        brush.GradientStops.Add(new GradientStop(Parse(from), 0));
+        if (middle is { } stop)
+            brush.GradientStops.Add(new GradientStop(Parse(stop.Hex), stop.At));
+        brush.GradientStops.Add(new GradientStop(Parse(to), 1));
+        Store(resources, key, brush);
+    }
+
+    private static void SetGlow(ResourceDictionary resources, string key, string hex) =>
+        SetRadial(resources, key, hex, null, new Point(0.35, 0.35), 0.68);
+
+    private static void SetRadial(
+        ResourceDictionary resources, string key, string inner, string? outer, Point center, double radius)
+    {
+        // 光晕没有单独的外圈色：保留中心的 RGB 只让透明度渐隐，否则边缘会发灰。
+        var color = Parse(inner);
+        var edge = outer is null ? Color.FromArgb(0, color.R, color.G, color.B) : Parse(outer);
         var brush = new RadialGradientBrush
         {
             Center = center,
@@ -121,102 +152,21 @@ internal static class ThemeBridge
             RadiusX = radius,
             RadiusY = radius,
         };
-        brush.GradientStops.Add(new GradientStop(Parse(inner), 0));
-        brush.GradientStops.Add(new GradientStop(Parse(outer), 1));
-        brush.Freeze();
-        resources[key] = brush;
-    }
-
-    private static Color Parse(string hex) => (Color)ColorConverter.ConvertFromString(hex);
-
-    /// <summary>三段线性渐变。中段的 stop 位置由调用方给，用来把冷暖两半的分界推开一点。</summary>
-    private static void SetGradient(
-        ResourceDictionary resources,
-        string key,
-        (string Hex, double At) from,
-        (string Hex, double At) mid,
-        (string Hex, double At) to,
-        Point start,
-        Point end)
-    {
-        var brush = new LinearGradientBrush { StartPoint = start, EndPoint = end };
-        brush.GradientStops.Add(new GradientStop(Parse(from.Hex), from.At));
-        brush.GradientStops.Add(new GradientStop(Parse(mid.Hex), mid.At));
-        brush.GradientStops.Add(new GradientStop(Parse(to.Hex), to.At));
-        brush.Freeze();
-        resources[key] = brush;
-    }
-
-    /// <summary>
-    /// 径向光晕：中心偏左上，颜色在外圈渐隐成同色全透明。
-    /// 用径向而不是线性，是因为它要看起来像"一团光打在窗口角上"，线性会留下一条直边。
-    /// </summary>
-    private static void SetGlow(ResourceDictionary resources, string key, string hex)
-    {
-        var color = Parse(hex);
-        var brush = new RadialGradientBrush
-        {
-            Center = new Point(0.35, 0.35),
-            GradientOrigin = new Point(0.35, 0.35),
-            RadiusX = 0.68,
-            RadiusY = 0.68,
-        };
         brush.GradientStops.Add(new GradientStop(color, 0));
-        brush.GradientStops.Add(new GradientStop(Color.FromArgb(0, color.R, color.G, color.B), 1));
-        brush.Freeze();
-        resources[key] = brush;
-    }
-
-    private static void Set(ResourceDictionary resources, string key, string hex)
-    {
-        var color = (Color)ColorConverter.ConvertFromString(hex);
-        // v89：一律换掉整支画刷（而不是就地改 Color）。就地改色要求画刷不能被冻结，
-        // 而可变画刷每一帧都要重新送到渲染线程；冻结的新画刷由 DynamicResource 自动重新解析。
-        if (resources[key] is SolidColorBrush existing && existing.Color == color) return;
-        var brush = new SolidColorBrush(color);
-        brush.Freeze();
-        resources[key] = brush;
+        brush.GradientStops.Add(new GradientStop(edge, 1));
+        Store(resources, key, brush);
     }
 
     /// <summary>一档颜色：默认浅底，悬停时向档位色加深 20%；选中态在样式里用实色。</summary>
     private static void SetGrade(ResourceDictionary resources, string name, string grade, string fill, string border)
     {
-        Set(resources, $"Grade{name}Brush", grade);
-        Set(resources, $"Grade{name}FillBrush", fill);
+        var to = Set(resources, $"Grade{name}Brush", grade);
+        var from = Set(resources, $"Grade{name}FillBrush", fill);
         Set(resources, $"Grade{name}BorderBrush", border);
-        var from = (Color)ColorConverter.ConvertFromString(fill);
-        var to = (Color)ColorConverter.ConvertFromString(grade);
         var hover = Color.FromRgb(
             (byte)(from.R + (to.R - from.R) * 0.20),
             (byte)(from.G + (to.G - from.G) * 0.20),
             (byte)(from.B + (to.B - from.B) * 0.20));
-        var brush = new SolidColorBrush(hover);
-        brush.Freeze();
-        resources[$"Grade{name}HoverBrush"] = brush;
-    }
-
-    /// <summary>
-    /// 组装一支两点线性渐变。起点/终点是相对坐标：页面用 0.15→0.85 让转角处的
-    /// 色带更缓，侧栏用 0→1 铺满整列高度。
-    /// </summary>
-    private static void SetGradient(
-        ResourceDictionary resources, string key, string fromHex, string toHex, double y1, double y2)
-        => SetGradient(resources, key, fromHex, toHex, new Point(0, y1), new Point(1, y2));
-
-    private static void SetGradient(
-        ResourceDictionary resources, string key, string fromHex, string toHex, Point start, Point end)
-    {
-        var brush = new LinearGradientBrush
-        {
-            StartPoint = start,
-            EndPoint = end,
-            GradientStops =
-            {
-                new GradientStop((Color)ColorConverter.ConvertFromString(fromHex), 0),
-                new GradientStop((Color)ColorConverter.ConvertFromString(toHex), 1),
-            },
-        };
-        brush.Freeze();
-        resources[key] = brush;
+        Store(resources, $"Grade{name}HoverBrush", new SolidColorBrush(hover));
     }
 }

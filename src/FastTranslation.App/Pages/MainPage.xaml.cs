@@ -85,7 +85,7 @@ public partial class MainPage : UserControl
 
     private void InputBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        TranslateButton.IsEnabled = InputBox.Text.Trim().Length > 0;
+        TranslateButton.IsEnabled = !string.IsNullOrWhiteSpace(InputBox.Text);
         InputHint.Visibility = InputBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -101,8 +101,48 @@ public partial class MainPage : UserControl
     private async void Translate_Click(object sender, RoutedEventArgs e)
     {
         var text = InputBox.Text;
-        if (text.Trim().Length == 0) return;
+        if (string.IsNullOrWhiteSpace(text)) return;
 
+        BeginTranslation();
+        using var cts = new CancellationTokenSource();
+        var previous = Interlocked.Exchange(ref _translateCts, cts);
+        // 取消回调属于旧请求，即使它抛错也不能拦住新输入。
+        try { previous?.Cancel(); }
+        catch (AggregateException ex) { System.Diagnostics.Debug.WriteLine($"cancel translation: {ex.GetType().Name}"); }
+
+        try
+        {
+            var result = await _translation.TranslateAsync(text, _settings(), cts.Token);
+            if (cts.Token.IsCancellationRequested) return;
+            if (!result.Succeeded)
+            {
+                ShowTranslationError(result.Error?.Message ?? "翻译失败");
+                return;
+            }
+
+            ResultBlock.Text = result.TranslatedText;
+            ResultBlock.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+            CopyResultButton.IsEnabled = true;
+            SaveButton.IsEnabled = true;
+            _lastSource = text;
+            _lastTarget = result.TranslatedText;
+            _lastDictionary = result.Dictionary;
+        }
+        catch (Exception)
+        {
+            // async void 的异常会直接终结 UI 线程；翻译链路失败只该毁掉这一次结果。
+            ShowTranslationError("翻译失败，请稍后再试");
+        }
+        finally
+        {
+            // v253：连续翻译时曾反复取消已释放的请求。只撤下本次登记，不能清掉后来的请求。
+            Interlocked.CompareExchange(ref _translateCts, null, cts);
+            TranslateButton.IsEnabled = !string.IsNullOrWhiteSpace(InputBox.Text);
+        }
+    }
+
+    private void BeginTranslation()
+    {
         TranslateButton.IsEnabled = false;
         ResultBlock.Text = "正在翻译…";
         // 新一笔结果从「保存」开始，旧保存请求回包时也不能改写它的按钮。
@@ -113,43 +153,13 @@ public partial class MainPage : UserControl
         _lastSource = null;
         _lastTarget = null;
         _lastDictionary = null;
+    }
 
-        var cts = new CancellationTokenSource();
-        var previous = Interlocked.Exchange(ref _translateCts, cts);
-        try { previous?.Cancel(); } catch { }
-
-        try
-        {
-            var result = await _translation.TranslateAsync(text, _settings(), cts.Token);
-            if (cts.Token.IsCancellationRequested) return;
-            if (result.Succeeded)
-            {
-                ResultBlock.Text = result.TranslatedText;
-                ResultBlock.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
-                CopyResultButton.IsEnabled = true;
-                SaveButton.IsEnabled = true;
-                _lastSource = text;
-                _lastTarget = result.TranslatedText;
-                _lastDictionary = result.Dictionary;
-            }
-            else
-            {
-                // v143：失败文案原来沿用正文颜色，读起来像一条正常译文。
-                ResultBlock.Text = result.Error?.Message ?? "翻译失败";
-                ResultBlock.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
-            }
-        }
-        catch (Exception)
-        {
-            // async void 的异常会直接终结 UI 线程；翻译链路失败只该毁掉这一次结果。
-            ResultBlock.Text = "翻译失败，请稍后再试";
-            ResultBlock.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
-        }
-        finally
-        {
-            TranslateButton.IsEnabled = InputBox.Text.Trim().Length > 0;
-            cts.Dispose();
-        }
+    private void ShowTranslationError(string message)
+    {
+        // v143：失败文案原来沿用正文颜色，读起来像一条正常译文。
+        ResultBlock.Text = message;
+        ResultBlock.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
     }
 
     private void CopyResult_Click(object sender, RoutedEventArgs e)
@@ -168,26 +178,23 @@ public partial class MainPage : UserControl
         try
         {
             var settings = _settings();
-            // kind 传 null 让服务端的 NoteClassifier 判断——和工具栏走同一条路径
+            // 首页不指定分类，交给服务端判断；来源就是本程序，不额外记录。
             var saved = await _account.SaveNoteAsync(
                 kind: null,
                 sourceText: _lastSource,
                 targetText: _lastTarget,
-                sourceLang: string.IsNullOrWhiteSpace(settings.SourceLanguage) ? "auto" : settings.SourceLanguage,
-                targetLang: string.IsNullOrWhiteSpace(settings.TargetLanguage) ? "auto" : settings.TargetLanguage,
+                sourceLang: LanguageOrAuto(settings.SourceLanguage),
+                targetLang: LanguageOrAuto(settings.TargetLanguage),
                 model: settings.Model,
-                originApp: string.Empty,          // 来源就是本程序，记下来没有意义
+                originApp: string.Empty,
                 cancellationToken: CancellationToken.None,
                 dictionary: _lastDictionary);
 
+            // 切账号后不能提示前一个账号的结果；只切了译文时仍可提示保存成功。
             var sameResult = resultGeneration == _resultGeneration;
             if (accountGeneration != _account.SessionGeneration)
             {
-                if (sameResult)
-                {
-                    SaveButton.Content = original;
-                    SaveButton.IsEnabled = true;
-                }
+                if (sameResult) RestoreSaveButton(original);
                 return;
             }
             if (saved.Succeeded)
@@ -196,32 +203,35 @@ public partial class MainPage : UserControl
                 ToastWindow.ShowNoteSaved(saved.Value!.Kind);
                 return;
             }
-            if (!sameResult) return;
-
-            // 两道闸门都靠把读者送到能解决它的地方来应答，而不是在这里解释套餐
-            //（与工具栏的保存处理一致）。
-            switch (saved.Error!.Code)
-            {
-                case AccountErrorCode.NotSignedIn:
-                case AccountErrorCode.SubscriptionRequired:
-                    SaveButton.Content = original;
-                    SaveButton.IsEnabled = true;
-                    PlanRequested?.Invoke();
-                    return;
-                default:
-                    SaveButton.Content = "保存失败";
-                    SaveButton.IsEnabled = true;
-                    ResultBlock.Text = saved.Error.Display;
-                    return;
-            }
+            if (sameResult) ShowSaveError(saved.Error!, original);
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"manual note save failed: {ex.GetType().Name}");
             if (resultGeneration != _resultGeneration) return;
-            SaveButton.Content = accountGeneration == _account.SessionGeneration ? "保存失败" : original;
-            SaveButton.IsEnabled = true;
+            RestoreSaveButton(accountGeneration == _account.SessionGeneration ? "保存失败" : original);
         }
+    }
+
+    private static string LanguageOrAuto(string? language) =>
+        string.IsNullOrWhiteSpace(language) ? "auto" : language;
+
+    private void ShowSaveError(AccountError error, object? original)
+    {
+        if (error.Code is AccountErrorCode.NotSignedIn or AccountErrorCode.SubscriptionRequired)
+        {
+            RestoreSaveButton(original);
+            PlanRequested?.Invoke();
+            return;
+        }
+        RestoreSaveButton("保存失败");
+        ResultBlock.Text = error.Display;
+    }
+
+    private void RestoreSaveButton(object? content)
+    {
+        SaveButton.Content = content;
+        SaveButton.IsEnabled = true;
     }
 
     private void Screenshot_Click(object sender, RoutedEventArgs e) => ScreenshotRequested?.Invoke();

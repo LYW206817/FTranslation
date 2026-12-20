@@ -244,20 +244,7 @@ public partial class SettingsPage : UserControl
         _settings.Theme = SelectedThemeSetting;
         _settings.Accent = ThemePalette.AccentSetting(_accent);
 
-        var newHotkey = HotkeyBox.Text.Trim();
-        if (!string.Equals(newHotkey, _settings.Hotkey, System.StringComparison.OrdinalIgnoreCase))
-        {
-            if (_hotkey.Register(newHotkey)) _settings.Hotkey = newHotkey;
-            else
-            {
-                // 内联的非模态错误（在这里用 MessageBox 会阻塞整个应用的托盘流程）
-                HotkeyBox.Text = _settings.Hotkey;
-                HotkeyError.Text = "热键注册失败（可能被其他程序占用），已保留原热键。";
-                HotkeyError.Visibility = Visibility.Visible;
-                return;
-            }
-        }
-        HotkeyError.Visibility = Visibility.Collapsed;
+        if (!TryApplyHotkey()) return;
 
         _settings.ClipboardFallbackEnabled = ClipboardFallbackCheck.IsChecked == true;
         _settings.WriteBackEnabled = WriteBackCheck.IsChecked == true;
@@ -274,25 +261,43 @@ public partial class SettingsPage : UserControl
             KeyBox.Clear();
         }
 
-        // 开机自启是注册表状态，不是设置状态——要真正应用它并汇报失败，
-        // 而不是假装复选框已经生效
+        // 开机自启写的是注册表，失败时仍要保存其它设置，但不能让回填清掉错误提示。
         var wantAutoStart = AutoStartCheck.IsChecked == true;
-        if (StartupRegistration.IsEnabled() != wantAutoStart && !StartupRegistration.SetEnabled(wantAutoStart))
+        var autoStartFailed = StartupRegistration.IsEnabled() != wantAutoStart
+            && !StartupRegistration.SetEnabled(wantAutoStart);
+        if (autoStartFailed)
         {
             HotkeyError.Text = "开机启动设置失败（注册表不可写），其他设置已保存。";
             HotkeyError.Visibility = Visibility.Visible;
-            _service.Save(_settings);
-            App.ApplyAppearance(_settings.Theme, _settings.Accent);
-            return;
         }
 
         _service.Save(_settings);
-        // v149：保存后留在设置页，不再触发 Closed 跳回首页；先应用外观再回填控件，
-        // 确保主题、强调色立即生效，且页内各输入值/提示与落盘后的设置完全一致。
+        // v149：保存后留在设置页；先应用外观再回填控件，确保界面与落盘设置一致。
         App.ApplyAppearance(_settings.Theme, _settings.Accent);
+        if (autoStartFailed) return;
+
         ReloadFromSettings();
         // 回填之后才显示：ReloadFromSettings 会清掉各条临时提示，先显示会被一并清掉。
         ShowSaveHint();
+    }
+
+    private bool TryApplyHotkey()
+    {
+        var newHotkey = HotkeyBox.Text.Trim();
+        if (!string.Equals(newHotkey, _settings.Hotkey, System.StringComparison.OrdinalIgnoreCase))
+        {
+            if (_hotkey.Register(newHotkey)) _settings.Hotkey = newHotkey;
+            else
+            {
+                // 内联的非模态错误（在这里用 MessageBox 会阻塞整个应用的托盘流程）
+                HotkeyBox.Text = _settings.Hotkey;
+                HotkeyError.Text = "热键注册失败（可能被其他程序占用），已保留原热键。";
+                HotkeyError.Visibility = Visibility.Visible;
+                return false;
+            }
+        }
+        HotkeyError.Visibility = Visibility.Collapsed;
+        return true;
     }
 
     /// <summary>

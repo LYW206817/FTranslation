@@ -234,15 +234,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var dpi = VisualTreeHelper.GetDpi(this);
-        var pixelWidth = Math.Max(1, (int)Math.Round(TransitionHost.ActualWidth * dpi.DpiScaleX));
-        var pixelHeight = Math.Max(1, (int)Math.Round(TransitionHost.ActualHeight * dpi.DpiScaleY));
-        var snapshot = new RenderTargetBitmap(
-            pixelWidth, pixelHeight, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
-        // 渲染 TransitionHost 本身：若上一轮淡出仍在进行，会把此刻混合中的画面直接接过来。
-        snapshot.Render(TransitionHost);
-        snapshot.Freeze();
-
+        var snapshot = CaptureThemeSnapshot();
         var version = ++_themeTransitionVersion;
         ThemeTransitionOverlay.BeginAnimation(OpacityProperty, null);
         ThemeTransitionOverlay.Source = snapshot;
@@ -256,9 +248,7 @@ public partial class MainWindow : Window
         catch
         {
             // 若换色中途失败，不能把旧截图蒙版永久留在窗口最上层挡住交互
-            ThemeTransitionOverlay.BeginAnimation(OpacityProperty, null);
-            ThemeTransitionOverlay.Source = null;
-            ThemeTransitionOverlay.Visibility = Visibility.Collapsed;
+            ClearThemeOverlay();
             throw;
         }
 
@@ -269,11 +259,29 @@ public partial class MainWindow : Window
         fade.Completed += (_, _) =>
         {
             if (version != _themeTransitionVersion) return;
-            ThemeTransitionOverlay.BeginAnimation(OpacityProperty, null);
-            ThemeTransitionOverlay.Source = null;
-            ThemeTransitionOverlay.Visibility = Visibility.Collapsed;
+            ClearThemeOverlay();
         };
         ThemeTransitionOverlay.BeginAnimation(OpacityProperty, fade);
+    }
+
+    private RenderTargetBitmap CaptureThemeSnapshot()
+    {
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var pixelWidth = Math.Max(1, (int)Math.Round(TransitionHost.ActualWidth * dpi.DpiScaleX));
+        var pixelHeight = Math.Max(1, (int)Math.Round(TransitionHost.ActualHeight * dpi.DpiScaleY));
+        var snapshot = new RenderTargetBitmap(
+            pixelWidth, pixelHeight, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        // 渲染 TransitionHost 本身：若上一轮淡出仍在进行，会把此刻混合中的画面直接接过来。
+        snapshot.Render(TransitionHost);
+        snapshot.Freeze();
+        return snapshot;
+    }
+
+    private void ClearThemeOverlay()
+    {
+        ThemeTransitionOverlay.BeginAnimation(OpacityProperty, null);
+        ThemeTransitionOverlay.Source = null;
+        ThemeTransitionOverlay.Visibility = Visibility.Collapsed;
     }
 
     /// <summary>切换到指定页面；同一个页面重复调用只刷新内容，不重建控件。</summary>
