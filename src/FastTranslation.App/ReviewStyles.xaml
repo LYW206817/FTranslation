@@ -1,0 +1,125 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- ===== 四档自评（v61） =====
+       默认浅底、悬停加深、选中实色。选中是评分请求期间的持续状态，
+       不是只有鼠标按住那一帧；不再用阴影或位移假装层次。 -->
+  <Style x:Key="GradeButton" TargetType="Button">
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="Height" Value="40"/>
+    <Setter Property="Padding" Value="0"/>
+    <Setter Property="FontSize" Value="13"/>
+    <Setter Property="FontWeight" Value="Medium"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Grid>
+            <Border x:Name="ring" BorderBrush="Transparent" BorderThickness="2"
+                    CornerRadius="11" Margin="-1"/>
+            <Border x:Name="bd" Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}"
+                    CornerRadius="10" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="bd" Property="Background" Value="{DynamicResource WindowBgBrush}"/>
+              <Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource HairBrush}"/>
+              <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="ring" Property="BorderBrush" Value="{DynamicResource BrandBrush}"/>
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style x:Key="GradeForgotButton" TargetType="Button" BasedOn="{StaticResource GradeButton}">
+    <Setter Property="Background" Value="{DynamicResource GradeForgotFillBrush}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource GradeForgotBorderBrush}"/>
+    <Setter Property="Foreground" Value="{DynamicResource GradeForgotBrush}"/>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+        <Setter Property="Background" Value="{DynamicResource GradeForgotHoverBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource GradeForgotBrush}"/>
+      </Trigger>
+      <Trigger Property="IsPressed" Value="True">
+        <Setter Property="Background" Value="{DynamicResource GradeForgotBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource GradeSelectedTextBrush}"/>
+      </Trigger>
+      <DataTrigger Binding="{Binding SelectedGrade, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="forgot">
+        <Setter Property="Background" Value="{DynamicResource GradeForgotBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource GradeForgotBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource GradeSelectedTextBrush}"/>
+      </DataTrigger>
+    </Style.Triggers>
+  </Style>
+
+  <Style x:Key="GradeFuzzyButton" TargetType="Button" BasedOn="{StaticResource GradeButton}">
+    <Setter Property="Background" Value="{DynamicResource GradeFuzzyFillBrush}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource GradeFuzzyBorderBrush}"/>
+    <Setter Property="Foreground" Value="{DynamicResource GradeFuzzyBrush}"/>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+        <Setter Property="Background" Value="{DynamicResource GradeFuzzyHoverBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource GradeFuzzyBrush}"/>
+      </Trigger>
+      <Trigger Property="IsPressed" Value="True">
+        <Setter Property="Background" Value="{DynamicResource GradeFuzzyBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource GradeSelectedTextBrush}"/>
+      </Trigger>
+      <DataTrigger Binding="{Binding SelectedGrade, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="fuzzy">
+        <Setter Property="Background" Value="{DynamicResource GradeFuzzyBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource GradeFuzzyBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource GradeSelectedTextBrush}"/>
+      </DataTrigger>
+    </Style.Triggers>
+  </Style>
+
+  <Style x:Key="GradeFamiliarButton" TargetType="Button" BasedOn="{StaticResource GradeButton}">
+    <Setter Property="Background" Value="{DynamicResource GradeFamiliarFillBrush}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource GradeFamiliarBorderBrush}"/>
+    <Setter Property="Foreground" Value="{DynamicResource GradeFamiliarBrush}"/>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+        <Setter Property="Background" Value="{DynamicResource GradeFamiliarHoverBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource GradeFamiliarBrush}"/>
+      </Trigger>
+      <Trigger Property="IsPressed" Value="True">
+        <Setter Property="Background" Value="{DynamicResource GradeFamiliarBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource GradeSelectedTextBrush}"/>
+      </Trigger>
+      <DataTrigger Binding="{Binding SelectedGrade, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="familiar">
+        <Setter Property="Background" Value="{DynamicResource GradeFamiliarBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource GradeFamiliarBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource GradeSelectedTextBrush}"/>
+      </DataTrigger>
+    </Style.Triggers>
+  </Style>
+
+  <Style x:Key="GradeKnownButton" TargetType="Button" BasedOn="{StaticResource GradeButton}">
+    <Setter Property="Background" Value="{DynamicResource GradeKnownFillBrush}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource GradeKnownBorderBrush}"/>
+    <Setter Property="Foreground" Value="{DynamicResource GradeKnownBrush}"/>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True">
+        <Setter Property="Background" Value="{DynamicResource GradeKnownHoverBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource GradeKnownBrush}"/>
+      </Trigger>
+      <Trigger Property="IsPressed" Value="True">
+        <Setter Property="Background" Value="{DynamicResource GradeKnownBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource GradeSelectedTextBrush}"/>
+      </Trigger>
+      <DataTrigger Binding="{Binding SelectedGrade, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="known">
+        <Setter Property="Background" Value="{DynamicResource GradeKnownBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource GradeKnownBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource GradeSelectedTextBrush}"/>
+      </DataTrigger>
+    </Style.Triggers>
+  </Style>
+</ResourceDictionary>

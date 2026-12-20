@@ -125,8 +125,12 @@ public class ReviewScheduleTests
     [InlineData("")]
     [InlineData(null)]
     [InlineData("easy")]
-    public void TryParseGrade_RejectsUnknown(string? wire) =>
-        Assert.False(ReviewSchedule.TryParseGrade(wire, out _));
+    [InlineData("3")]
+    public void TryParseGrade_RejectsUnknown(string? wire)
+    {
+        Assert.False(ReviewSchedule.TryParseGrade(wire, out var grade));
+        Assert.Equal(ReviewGrade.Forgot, grade);
+    }
 
     [Fact]
     public void ToWire_RoundTripsEveryGrade()

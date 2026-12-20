@@ -198,6 +198,38 @@ public class NotesEndpointTests : IClassFixture<ServerFactory>
     }
 
     [Fact]
+    public async Task Save_infers_an_unknown_kind_but_patch_rejects_it()
+    {
+        using var client = await SignedInClientAsync();
+        using var saved = await SaveAsync(client, Pair("月光\u3000river", "译文", "paragraph"));
+        saved.EnsureSuccessStatusCode();
+        var note = await saved.Content.ReadFromJsonAsync<NoteDto>();
+        Assert.NotNull(note);
+        Assert.Equal("phrase", note.Kind);
+
+        using var patched = await client.PatchAsJsonAsync($"/api/v1/notes/{note.Id}",
+            new UpdateNoteRequest("paragraph", null));
+        Assert.Equal(HttpStatusCode.BadRequest, patched.StatusCode);
+        Assert.Equal("kind_invalid", (await patched.Content.ReadFromJsonAsync<ErrorResponse>())?.Error);
+    }
+
+    [Fact]
+    public async Task Blank_kind_neither_filters_the_list_nor_moves_a_card()
+    {
+        using var client = await SignedInClientAsync();
+        using var saved = await SaveAsync(client, Pair("moon", "月亮"));
+        saved.EnsureSuccessStatusCode();
+
+        var all = await client.GetFromJsonAsync<NotePageResponse>("/api/v1/notes/?kind=%20");
+        Assert.NotNull(all);
+        var note = Assert.Single(all.Items);
+        using var patched = await client.PatchAsJsonAsync($"/api/v1/notes/{note.Id}",
+            new UpdateNoteRequest(" ", "备注"));
+        patched.EnsureSuccessStatusCode();
+        Assert.Equal("word", (await patched.Content.ReadFromJsonAsync<NoteDto>())?.Kind);
+    }
+
+    [Fact]
     public async Task Patch_RefilesAndAnnotates()
     {
         var client = await SignedInClientAsync();

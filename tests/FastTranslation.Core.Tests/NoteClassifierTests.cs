@@ -20,6 +20,24 @@ public class NoteClassifierTests
     public void Classify_picks_the_shelf(string source, NoteKind expected) =>
         Assert.Equal(expected, NoteClassifier.Classify(source));
 
+    [Theory]
+    [InlineData(null, NoteKind.Sentence)]
+    [InlineData(" \tred\u00a0  blue\r\ngreen\u3000one\ttwo   three ", NoteKind.Phrase)]
+    [InlineData("red blue green one two three\u2003four", NoteKind.Sentence)]
+    [InlineData("key:value", NoteKind.Word)]
+    [InlineData("键:value", NoteKind.Sentence)]
+    [InlineData("one two three four five six 月", NoteKind.Phrase)]
+    public void Whitespace_and_separators_keep_their_language_specific_meaning(string? source, NoteKind expected) =>
+        Assert.Equal(expected, NoteClassifier.Classify(source));
+
+    [Theory]
+    [InlineData(24, NoteKind.Word)]
+    [InlineData(25, NoteKind.Phrase)]
+    [InlineData(80, NoteKind.Phrase)]
+    [InlineData(81, NoteKind.Sentence)]
+    public void Length_boundaries_apply_after_trimming(int length, NoteKind expected) =>
+        Assert.Equal(expected, NoteClassifier.Classify(" " + new string('a', length) + "\t"));
+
     // v63：中文没有空格，旧规则「不含空白且不超过 24 字符就是单词」把整句话都塞进单词本。
     [Theory]
     [InlineData("苹果", NoteKind.Word)]
@@ -49,15 +67,4 @@ public class NoteClassifierTests
 
     [Fact]
     public void Empty_text_is_a_sentence() => Assert.Equal(NoteKind.Sentence, NoteClassifier.Classify("   "));
-
-    [Fact]
-    public void A_long_unbroken_string_is_still_not_a_word() =>
-        Assert.Equal(NoteKind.Word, NoteClassifier.Classify(new string('a', NoteClassifier.MaxWordLength)));
-
-    [Fact]
-    public void Beyond_max_word_length_without_spaces_falls_out_of_word()
-    {
-        var kind = NoteClassifier.Classify(new string('a', NoteClassifier.MaxWordLength + 1));
-        Assert.NotEqual(NoteKind.Word, kind);
-    }
 }

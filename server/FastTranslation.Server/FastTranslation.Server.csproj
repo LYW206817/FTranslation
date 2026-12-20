@@ -3,12 +3,15 @@
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>FastTranslation.Server</RootNamespace>
     <InvariantGlobalization>false</InvariantGlobalization>
+    <DefineConstants>$(DefineConstants);FT_SERVER</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="FastTranslation.Server.Tests" />
     <!-- 只链接纯规则源码，避免两端规则漂移，不引入客户端程序集依赖。 -->
     <Compile Include="..\..\src\FastTranslation.Core\Speech\LiveTargetCodes.cs" Link="Gateway\LiveTargetCodes.cs" />
     <Compile Include="..\..\src\FastTranslation.Core\Account\EmailSyntax.cs" Link="Auth\EmailSyntax.cs" />
+    <Compile Include="..\..\src\FastTranslation.Core\Notes\NoteClassifier.cs" Link="Domain\NoteClassifier.cs" />
+    <Compile Include="..\..\src\FastTranslation.Core\Notes\ReviewSchedule.cs" Link="Domain\ReviewSchedule.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />

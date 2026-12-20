@@ -5,31 +5,6 @@
              xmlns:win="clr-namespace:FastTranslation.Platform.Windows;assembly=FastTranslation.Platform.Windows"
              Background="Transparent"
              FontFamily="Segoe UI, Microsoft YaHei UI" UseLayoutRounding="True">
-  <UserControl.Resources>
-
-    <Style x:Key="MeterBar" TargetType="ProgressBar">
-      <Setter Property="Height" Value="6"/>
-      <Setter Property="Minimum" Value="0"/>
-      <Setter Property="Maximum" Value="1"/>
-      <Setter Property="Margin" Value="0,6,0,0"/>
-      <Setter Property="Foreground" Value="{DynamicResource BrandBrush}"/>
-      <Setter Property="Background" Value="{DynamicResource HairBrush}"/>
-      <Setter Property="BorderThickness" Value="0"/>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="ProgressBar">
-            <Border Background="{TemplateBinding Background}" CornerRadius="3" ClipToBounds="True">
-              <Border x:Name="PART_Track" Background="Transparent">
-                <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}"
-                        CornerRadius="3" HorizontalAlignment="Left"/>
-              </Border>
-            </Border>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-  </UserControl.Resources>
-
   <!-- v111：登录成功时「登录」按钮随未登录面板一起收起，键盘焦点落到这个 ScrollViewer 上，
        WPF 会围绕整个账号页画出默认的深色焦点框（用户反馈的那一圈）。它不参与 Tab 导航，
        不需要焦点指示；关掉后子控件自己的焦点环不受影响。

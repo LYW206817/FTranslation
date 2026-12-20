@@ -5,31 +5,6 @@
              xmlns:win="clr-namespace:FastTranslation.Platform.Windows;assembly=FastTranslation.Platform.Windows"
              Background="Transparent"
              FontFamily="Segoe UI, Microsoft YaHei UI" UseLayoutRounding="True">
-  <UserControl.Resources>
-    <!-- 与 PlanPage 的同名样式一致；App.xaml 里没有全局版，各页自己带一份 -->
-    <Style x:Key="MeterBar" TargetType="ProgressBar">
-      <Setter Property="Height" Value="6"/>
-      <Setter Property="Minimum" Value="0"/>
-      <Setter Property="Maximum" Value="1"/>
-      <Setter Property="Margin" Value="0,8,0,0"/>
-      <Setter Property="Foreground" Value="{DynamicResource BrandBrush}"/>
-      <Setter Property="Background" Value="{DynamicResource HairBrush}"/>
-      <Setter Property="BorderThickness" Value="0"/>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="ProgressBar">
-            <Border Background="{TemplateBinding Background}" CornerRadius="3" ClipToBounds="True">
-              <Border x:Name="PART_Track" Background="Transparent">
-                <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}"
-                        CornerRadius="3" HorizontalAlignment="Left"/>
-              </Border>
-            </Border>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-  </UserControl.Resources>
-
 <!-- v144：页面根滚动视口拿到键盘焦点时会画一圈黑框（最小尺寸截图发现）；
      与账号页 v111 同款处理，子控件的焦点环不受影响。 -->
   <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
@@ -142,7 +117,7 @@
           <TextBlock Style="{StaticResource CardTitle}" Text="进度"/>
           <TextBlock x:Name="ProgressText" FontSize="12" Text="已完成 0 / 0 段"
                      Foreground="{DynamicResource TextSecondaryBrush}"/>
-          <ProgressBar x:Name="Progress" Style="{StaticResource MeterBar}"/>
+          <ProgressBar x:Name="Progress" Style="{StaticResource MeterBar}" Margin="0,8,0,0"/>
         </StackPanel>
       </Border>
 

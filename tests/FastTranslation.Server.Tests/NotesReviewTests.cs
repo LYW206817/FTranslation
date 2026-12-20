@@ -41,6 +41,17 @@ public class NotesReviewTests : IClassFixture<ServerFactory>
     }
 
     [Fact]
+    public async Task Grade_checks_subscription_before_grade_or_card()
+    {
+        using var client = await _factory.SignedInNotesClientAsync(PlanTier.Free);
+        using var response = await client.PostAsJsonAsync(
+            $"/api/v1/notes/{Guid.NewGuid()}/review", new GradeNoteRequest("easy"));
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("subscription_required", (await response.Content.ReadFromJsonAsync<ErrorResponse>())?.Error);
+    }
+
+    [Fact]
     public async Task Review_QueueSplitsDueAndFresh()
     {
         var client = await _factory.SignedInNotesClientAsync();

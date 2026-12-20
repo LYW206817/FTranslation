@@ -1,85 +1,86 @@
+// 两端链接同一份纯规则，只切换命名空间，保留各自的公开类型和程序集边界。
+#if FT_SERVER
+namespace FastTranslation.Server.Domain;
+#else
 namespace FastTranslation.Core.Notes;
+#endif
 
 /// <summary>
-/// 猜一对译文该放进哪个书架，这样点「保存」就不必多一步选择。规则是刻意粗糙的（设计 §4.2）：
-/// 学习者一次 PATCH 就能重新归类，而一个让人意外的「聪明」猜测会消耗信任。
-/// 与服务端分类器保持一致——服务端仍是权威。
+/// 单词本的三个书架。同一张表按这个值过滤——已保存的条目可以从「单词」改归到「短语」，
+/// 而不必删了重存（设计 §4.3）。
 /// </summary>
+public enum NoteKind
+{
+    Word = 0,
+    Phrase = 1,
+    Sentence = 2,
+}
+
+/// <summary>单词本分类的接口值，不依赖客户端展示文本。</summary>
+public static partial class NoteKinds
+{
+    /// <summary>未知分类沿用语句本的协议值。</summary>
+    public static string ToWire(NoteKind kind) => kind switch
+    {
+        NoteKind.Word => "word",
+        NoteKind.Phrase => "phrase",
+        _ => "sentence",
+    };
+
+    /// <summary>无效分类返回 false，并把输出设为语句。</summary>
+    public static bool TryParse(string? wire, out NoteKind kind)
+    {
+        switch ((wire ?? string.Empty).Trim().ToLowerInvariant())
+        {
+            case "word": kind = NoteKind.Word; return true;
+            case "phrase": kind = NoteKind.Phrase; return true;
+            case "sentence": kind = NoteKind.Sentence; return true;
+            default: kind = NoteKind.Sentence; return false;
+        }
+    }
+}
+
+/// <summary>客户端预选保存位置，服务端在请求未指定分类时采用同一规则。</summary>
 public static class NoteClassifier
 {
     public const int MaxWordLength = 24;
     public const int MaxPhraseWords = 6;
     public const int MaxPhraseLength = 80;
 
-    // 中文没有空格，上面那条「不含空白且不超长就是单词」的规则会把整句话判成单词
-    //（v63：用户保存「她安静地离开了房间」被放进单词本）。改成按汉字字数分档：
-    // 1–3 字是词（苹果、图书馆），4–8 字是短语/成语（画蛇添足、无风不起浪），
-    // 再长的一律当句子——中文句子常常十来个字且不带标点（「她安静地离开了房间」）。
+    // v63：中文常不带空格，不能把一整句当作单词。仅按基本汉字分档，保持已有词条的分类边界。
     public const int MaxCjkWordChars = 3;
     public const int MaxCjkPhraseChars = 8;
 
+    /// <summary>按原文推断书架；空白、超长或有句末标点的内容归入语句。</summary>
     public static NoteKind Classify(string? source)
     {
-        var text = (source ?? string.Empty).Trim();
-        if (text.Length == 0)
-        {
+        var text = source.AsSpan().Trim();
+        if (text.IsEmpty || text.Length > MaxPhraseLength || text[^1] is '.' or '!' or '?' or '。' or '！' or '？' or '…')
             return NoteKind.Sentence;
-        }
 
-        // 句末标点优先于「没有空格」这条判断："Really?" 和 "她走了。" 同样不含空格，
-        // 把它们归为单词对学习者来说是明显错误的。
-        if (EndsWithTerminalPunctuation(text) || text.Length > MaxPhraseLength)
-        {
-            return NoteKind.Sentence;
-        }
-
-        var cjkCount = CountCjk(text);
-        if (cjkCount > 0)
-        {
-            return ClassifyCjk(text, cjkCount);
-        }
-
-        if (!text.Any(char.IsWhiteSpace) && text.Length <= MaxWordLength)
-        {
-            return NoteKind.Word;
-        }
-
-        return CountWords(text) <= MaxPhraseWords ? NoteKind.Phrase : NoteKind.Sentence;
-    }
-
-    private static NoteKind ClassifyCjk(string text, int cjkCount)
-    {
-        // 带逗号/分号的是一串小句，不论长短都不是一个词条
-        if (ContainsClauseSeparator(text))
-        {
-            return NoteKind.Sentence;
-        }
-
-        if (cjkCount <= MaxCjkWordChars)
-        {
-            // 「API 失败」这种中英混排虽然只有两个汉字，但它是两段并列的东西，不是单个词
-            return text.Any(char.IsWhiteSpace) ? NoteKind.Phrase : NoteKind.Word;
-        }
-
-        return cjkCount <= MaxCjkPhraseChars ? NoteKind.Phrase : NoteKind.Sentence;
-    }
-
-    private static int CountCjk(string text)
-    {
-        var count = 0;
+        // 首尾已裁去空白；仅在从空白进入正文时计词，连续空白不产生空词，也不为拆词分配子串。
+        var wordCount = 0;
+        var cjkCount = 0;
+        var wasWhiteSpace = true;
+        var hasClauseSeparator = false;
         foreach (var c in text)
         {
-            if (c >= '\u4E00' && c <= '\u9FFF') count++;
+            var isWhiteSpace = char.IsWhiteSpace(c);
+            if (wasWhiteSpace && !isWhiteSpace) wordCount++;
+            wasWhiteSpace = isWhiteSpace;
+
+            if (c is >= '\u4E00' and <= '\u9FFF') cjkCount++;
+            else if (c is '，' or ',' or '、' or '；' or ';' or '：' or ':') hasClauseSeparator = true;
         }
-        return count;
+
+        // 分句符只影响含汉字的文本；中英混排即使汉字很少，有空白也不能当作单词。
+        if (cjkCount > 0)
+        {
+            if (hasClauseSeparator || cjkCount > MaxCjkPhraseChars) return NoteKind.Sentence;
+            return cjkCount <= MaxCjkWordChars && wordCount == 1 ? NoteKind.Word : NoteKind.Phrase;
+        }
+
+        if (wordCount == 1 && text.Length <= MaxWordLength) return NoteKind.Word;
+        return wordCount <= MaxPhraseWords ? NoteKind.Phrase : NoteKind.Sentence;
     }
-
-    private static bool ContainsClauseSeparator(string text) =>
-        text.Any(c => c is '\uFF0C' or ',' or '\u3001' or '\uFF1B' or ';' or '\uFF1A' or ':');
-
-    private static bool EndsWithTerminalPunctuation(string text) =>
-        text[^1] is '.' or '!' or '?' or '\u3002' or '\uFF01' or '\uFF1F' or '\u2026';
-
-    private static int CountWords(string text) =>
-        text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
 }

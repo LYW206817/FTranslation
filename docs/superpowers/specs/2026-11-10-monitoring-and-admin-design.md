@@ -176,7 +176,7 @@
 
 ## 5. 页面
 
-- 页面是纯静态文件：`admin/index.html`、`admin.css`、`admin.js`、`overview.css`、`overview.js`、`site-stats.css`、`site-stats.js`，无构建步骤、无第三方脚本。
+- `admin/index.html` 是纯静态入口，样式和脚本从同目录按页面声明顺序加载。共享控件和列表脚本先于入口脚本加载；保持管理台目录完整，不需要构建步骤或第三方脚本。
 - 由 Caddy 从独立目录提供；与 `/api/v1/admin/*` 同源。
 - 功能：
   - token 登录与退出（`sessionStorage`）；

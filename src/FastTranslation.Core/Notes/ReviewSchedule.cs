@@ -1,4 +1,9 @@
+// 两端链接同一份纯规则，只切换命名空间，保留各自的公开类型和程序集边界。
+#if FT_SERVER
+namespace FastTranslation.Server.Domain;
+#else
 namespace FastTranslation.Core.Notes;
+#endif
 
 /// <summary>
 /// 用户对一张卡的回忆程度。顺序有意义：值越大，卡片排得越远。
@@ -13,41 +18,17 @@ public enum ReviewGrade
 }
 
 /// <summary>
-/// 固定阶梯，不是 SM-2。产品要的是「分个类，过阵子再拿出来」，两个计数器加一张查表就能
-/// 精确回答。只做纯函数——不碰时钟、不碰 IO——这样转移表不需要 fixture 也能测。
+/// 两端共用固定复习阶梯。时间由调用方传入，确保预览与服务端排期采用同样的秒数。
 /// </summary>
-public static class ReviewSchedule
+public static partial class ReviewSchedule
 {
     public const int MaxStage = 7;
-
-    /// <summary>
-    /// 调用方本地日期的零点（unix 秒）。服务端不猜时区，新卡日配额按这个边界重置。
-    /// <para>
-    /// v101: 客户端原先用 <c>utcNow - utcNow % 86400</c>，UTC+8 用户的新卡配额实际在本地 08:00
-    /// 才重置，且 00:00–08:00 存的卡会在 08:00 后从队列里消失。
-    /// </para>
-    /// </summary>
-    public static long StartOfLocalDay(DateTimeOffset now) =>
-        new DateTimeOffset(now.Year, now.Month, now.Day, 0, 0, 0, now.Offset).ToUnixTimeSeconds();
 
     /// <summary>评分后等待的秒数，按结果阶段索引。索引 0 表示「从未评分」。</summary>
     public static readonly IReadOnlyList<long> IntervalsSeconds = new long[]
     {
         0L, 600L, 86_400L, 259_200L, 604_800L, 1_209_600L, 2_419_200L, 4_838_400L,
     };
-
-    /// <summary>四个按钮从左到右的显示顺序。</summary>
-    public static readonly IReadOnlyList<ReviewGrade> AllGrades = new[]
-    {
-        ReviewGrade.Forgot, ReviewGrade.Fuzzy, ReviewGrade.Familiar, ReviewGrade.Known,
-    };
-
-    private static readonly string[] Labels =
-    [
-        "未排期", "10 分钟后", "1 天后", "3 天后", "7 天后", "14 天后", "28 天后", "56 天后",
-    ];
-
-    private static readonly string[] GradeLabels = ["忘记", "模糊", "熟悉", "记住"];
 
     /// <summary>
     /// 四个评分对应四个档位。「记住」首次就跳到 7 天后（用户已经会了，
@@ -74,6 +55,7 @@ public static class ReviewSchedule
         return (stage, nowUnix + IntervalsSeconds[stage]);
     }
 
+    /// <summary>无效评分返回 false，并把输出设为忘记。</summary>
     public static bool TryParseGrade(string? wire, out ReviewGrade grade)
     {
         switch ((wire ?? string.Empty).Trim().ToLowerInvariant())
@@ -86,6 +68,7 @@ public static class ReviewSchedule
         }
     }
 
+    /// <summary>未知枚举值沿用原协议的 known 兜底，与排期时的最低档不同。</summary>
     public static string ToWire(ReviewGrade grade) => grade switch
     {
         ReviewGrade.Forgot => "forgot",
@@ -93,9 +76,4 @@ public static class ReviewSchedule
         ReviewGrade.Familiar => "familiar",
         _ => "known",
     };
-
-    /// <summary>每个评分按钮下方的小字说明（"7 天后"），本地推导，无需请求即可显示。</summary>
-    public static string IntervalLabel(int stage) => Labels[Math.Clamp(stage, 0, MaxStage)];
-
-    public static string Display(ReviewGrade grade) => GradeLabels[Math.Clamp((int)grade, 0, 3)];
 }

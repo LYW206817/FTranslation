@@ -38,15 +38,9 @@ public static class NotesEndpoints
 
         // 保存是付费墙（设计 §5 阶段二 / D8）。故意在幂等查询之前检查：
         // 免费账号连“已存在相同条目”这件事都不该得知。
-        var user = accounts.FindUserById(userId);
-        if (user is null || user.Disabled)
+        if (CheckNotebookAccess(userId, accounts, database) is { } denied)
         {
-            return Results.Json(new ErrorResponse("account_disabled"), statusCode: StatusCodes.Status403Forbidden);
-        }
-
-        if (!Entitlement.AllowsNotebook(user.Plan, user.PlanExpiresAt, database.NowUnix))
-        {
-            return Results.Json(new ErrorResponse("subscription_required"), statusCode: StatusCodes.Status403Forbidden);
+            return denied;
         }
 
         var source = (request.SourceText ?? string.Empty).Trim();
@@ -105,15 +99,9 @@ public static class NotesEndpoints
         ClaimsPrincipal principal,
         NoteStore store)
     {
-        NoteKind? shelf = null;
-        if (!string.IsNullOrWhiteSpace(kind))
+        if (!TryReadShelf(kind, out var shelf))
         {
-            if (!NoteKinds.TryParse(kind, out var parsed))
-            {
-                return Results.BadRequest(new ErrorResponse("kind_invalid"));
-            }
-
-            shelf = parsed;
+            return Results.BadRequest(new ErrorResponse("kind_invalid"));
         }
 
         var take = Math.Clamp(limit ?? 100, 1, 500);
@@ -128,15 +116,9 @@ public static class NotesEndpoints
         ClaimsPrincipal principal,
         NoteStore store)
     {
-        NoteKind? shelf = null;
-        if (!string.IsNullOrWhiteSpace(request.Kind))
+        if (!TryReadShelf(request.Kind, out var shelf))
         {
-            if (!NoteKinds.TryParse(request.Kind, out var parsed))
-            {
-                return Results.BadRequest(new ErrorResponse("kind_invalid"));
-            }
-
-            shelf = parsed;
+            return Results.BadRequest(new ErrorResponse("kind_invalid"));
         }
 
         var updated = store.Update(principal.GetUserId(), id, shelf, request.Note);
@@ -164,15 +146,9 @@ public static class NotesEndpoints
         ServerDatabase database)
     {
         var userId = principal.GetUserId();
-        var user = accounts.FindUserById(userId);
-        if (user is null || user.Disabled)
+        if (CheckNotebookAccess(userId, accounts, database) is { } denied)
         {
-            return Results.Json(new ErrorResponse("account_disabled"), statusCode: StatusCodes.Status403Forbidden);
-        }
-
-        if (!Entitlement.AllowsNotebook(user.Plan, user.PlanExpiresAt, database.NowUnix))
-        {
-            return Results.Json(new ErrorResponse("subscription_required"), statusCode: StatusCodes.Status403Forbidden);
+            return denied;
         }
 
         var start = dayStart is > 0 ? dayStart.Value : StartOfTodayUtc(database.NowUnix);
@@ -204,15 +180,9 @@ public static class NotesEndpoints
         ServerDatabase database)
     {
         var userId = principal.GetUserId();
-        var user = accounts.FindUserById(userId);
-        if (user is null || user.Disabled)
+        if (CheckNotebookAccess(userId, accounts, database) is { } denied)
         {
-            return Results.Json(new ErrorResponse("account_disabled"), statusCode: StatusCodes.Status403Forbidden);
-        }
-
-        if (!Entitlement.AllowsNotebook(user.Plan, user.PlanExpiresAt, database.NowUnix))
-        {
-            return Results.Json(new ErrorResponse("subscription_required"), statusCode: StatusCodes.Status403Forbidden);
+            return denied;
         }
 
         if (!ReviewSchedule.TryParseGrade(request.Grade, out var grade))
@@ -232,6 +202,33 @@ public static class NotesEndpoints
         return updated is null
             ? Results.NotFound(new ErrorResponse("note_missing"))
             : Results.Ok(ToDto(updated));
+    }
+
+    // 只在保存和复习前检查；原有条目的查询、修改和删除不随订阅到期而失效。
+    private static IResult? CheckNotebookAccess(Guid userId, AccountStore accounts, ServerDatabase database)
+    {
+        var user = accounts.FindUserById(userId);
+        if (user is null || user.Disabled)
+        {
+            return Results.Json(new ErrorResponse("account_disabled"), statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        if (!Entitlement.AllowsNotebook(user.Plan, user.PlanExpiresAt, database.NowUnix))
+        {
+            return Results.Json(new ErrorResponse("subscription_required"), statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        return null;
+    }
+
+    // 列表和修改允许省略书架，传错则拒绝；只有保存可以按原文推断，不能共用这条回退。
+    private static bool TryReadShelf(string? kind, out NoteKind? shelf)
+    {
+        shelf = null;
+        if (string.IsNullOrWhiteSpace(kind)) return true;
+        if (!NoteKinds.TryParse(kind, out var parsed)) return false;
+        shelf = parsed;
+        return true;
     }
 
     /// <summary>客户端省略 dayStart 时的兜底：UTC 零点。客户端总会送自己的本地零点。</summary>

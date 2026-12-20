@@ -2,37 +2,9 @@ using FastTranslation.Core.Lexicon;
 
 namespace FastTranslation.Core.Notes;
 
-/// <summary>
-/// 单词本的三个书架。同一张表按这个值过滤——已保存的条目可以从「单词」改归到「短语」，
-/// 而不必删了重存（设计 §4.3）。
-/// </summary>
-public enum NoteKind
+public static partial class NoteKinds
 {
-    Word = 0,
-    Phrase = 1,
-    Sentence = 2,
-}
-
-public static class NoteKinds
-{
-    public static string ToWire(NoteKind kind) => kind switch
-    {
-        NoteKind.Word => "word",
-        NoteKind.Phrase => "phrase",
-        _ => "sentence",
-    };
-
-    public static bool TryParse(string? wire, out NoteKind kind)
-    {
-        switch ((wire ?? string.Empty).Trim().ToLowerInvariant())
-        {
-            case "word": kind = NoteKind.Word; return true;
-            case "phrase": kind = NoteKind.Phrase; return true;
-            case "sentence": kind = NoteKind.Sentence; return true;
-            default: kind = NoteKind.Sentence; return false;
-        }
-    }
-
+    /// <summary>客户端书架名称；服务端只收发分类代码。</summary>
     public static string Display(NoteKind kind) => kind switch
     {
         NoteKind.Word => "单词",
