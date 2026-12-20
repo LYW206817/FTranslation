@@ -162,10 +162,10 @@
 
 发布后，从 [官方 Releases](https://github.com/LYW206817/FTranslation-Updates/releases/latest) 或官网获取 `FastTranslation-1.5.11-Setup.exe`。不支持签名更新的旧版需要手动迁移一次。先从发布方独立提供的受信渠道确认安装包 SHA-256 和项目 P-256 公钥指纹，再运行 `Get-FileHash -Algorithm SHA256 -LiteralPath .\FastTranslation-1.5.11-Setup.exe` 核对下载字节。哈希不符、找不到独立核验材料或 Windows 策略拒绝时停止安装。
 
-上一版 1.5.10 安装包核验信息（不能用于核验 1.5.11）：
+1.5.11 安装包核验信息（仅适用于上述文件，是否已发布以正式 Release 为准）：
 
-- 文件长度：49,376,572 字节
-- 安装包 SHA-256：`d194158351fe55f301dd8949acb7a47232de0b00128b37f82e3ed19dbec4af4b`
+- 文件长度：49,851,213 字节
+- 安装包 SHA-256：`ad69b3f916b19b6672db9cdbb0312eb781623feeddf10d69217f1dbd566f7c0f`
 - 更新清单公钥指纹（P-256 SPKI DER 的 SHA-256）：`a131416d55fc03a311cd04143f1c5ea8fb5ed511520fc6c48bd32d0e79279276`。这是清单验签用的公钥，不是 Windows 发布者证书。
 
 通过浏览器手动下载后，Windows 可能显示未知发布者或 SmartScreen 提示，也可能按系统策略拦截。遇到拦截请停止。浏览器可能为下载文件附加来源标记，应用内下载的系统检查需另行验证。
