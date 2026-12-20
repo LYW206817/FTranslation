@@ -210,14 +210,33 @@ public class TranslationServiceTests
         Assert.Equal(2, provider.Calls);
     }
 
+    [Fact]
+    public async Task An_unreleased_translation_times_out_and_can_be_retried_without_a_cache_hit()
+    {
+        using var provider = new WaitingProvider { WaitTimeout = TimeSpan.Zero };
+        var service = new TranslationService(provider);
+        // 外层只负责取消，避免把保护测试的超时误当成替身自身的超时。
+        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        const string text = "Unreleased request";
+        await Assert.ThrowsAsync<TimeoutException>(() => service.TranslateAsync(text, Settings()).WaitAsync(watchdog.Token));
+
+        provider.Resume();
+        var retry = await service.TranslateAsync(text, Settings());
+        Assert.True(retry.Succeeded);
+        Assert.False(retry.FromCache);
+        Assert.Equal(2, provider.Requests.Count);
+    }
+
     private sealed class WaitingProvider(string? immediate = null) : ITranslationProvider
     {
         private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TimeSpan WaitTimeout { get; init; } = TimeSpan.FromSeconds(5);
         public List<(TranslationWorkload Workload, CancellationToken Token)> Requests { get; } = [];
         public async Task<TranslationResult> TranslateAsync(TranslationRequest request, CancellationToken cancellationToken)
         {
             Requests.Add((request.Workload, cancellationToken));
-            if (request.Text != immediate) await _ready.Task;
+            // 故意等到释放才返回，模拟上游忽略取消的迟到响应；漏掉 Resume 时也要让测试有界失败。
+            if (request.Text != immediate) await _ready.Task.WaitAsync(WaitTimeout);
             return new TranslationResult(request.Text, "译文", "en", "zh", request.Model, 1, false);
         }
 

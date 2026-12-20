@@ -302,9 +302,10 @@ public partial class ReviewPage : UserControl
         if (!_revealed || _grading || _session is null || _session.Current is not { } note) return;
         if (!ReviewSchedule.TryParseGrade(wire, out var grade)) return;
 
-        // v143：评分是网络往返。请求期间用户可能按 Esc 结束、点跳过或切走页面，
-        // 回来时 _session 已经是另一个（或 null）。记下发起时那一个，结果只作用于它。
+        // v254：跳过只移动同一轮的游标。回执必须同时匹配轮次和位置，否则会多跳一张或把错误贴到下一张。
         var session = _session;
+        var position = session.Completed;
+        bool IsCurrentCard() => ReferenceEquals(_session, session) && session.Completed == position;
 
         _grading = true;
         // v61: 评分期间不能再禁用按钮，否则禁用样式会盖住选中实色。
@@ -314,25 +315,17 @@ public partial class ReviewPage : UserControl
         try
         {
             var result = await _account.GradeNoteAsync(note.Id, grade, CancellationToken.None);
-            if (!ReferenceEquals(_session, session))
-            {
-                // 会话已经结束或被换掉：这次评分已落库，但不能再推进当前卡。
-                if (result.Succeeded) QueueSettled?.Invoke();
-                return;
-            }
-            if (!result.Succeeded)
-            {
-                ShowGradeError(result.Error!.Display);
-                return;
-            }
+            // 即使已经跳过或结束，成功的评分也已落库，侧栏仍要刷新。
+            if (result.Succeeded) QueueSettled?.Invoke();
+            if (!IsCurrentCard()) return;
 
-            QueueSettled?.Invoke();
-            if (!session.Advance()) ShowDone();
+            if (!result.Succeeded) ShowGradeError(result.Error!.Display);
+            else if (!session.Advance()) ShowDone();
             else RenderCard();
         }
         catch (Exception)
         {
-            if (ReferenceEquals(_session, session)) ShowGradeError("打分没成功，稍后再试一次。");
+            if (IsCurrentCard()) ShowGradeError("打分没成功，稍后再试一次。");
         }
         finally
         {
