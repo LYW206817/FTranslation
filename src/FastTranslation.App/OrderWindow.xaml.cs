@@ -40,9 +40,10 @@ public partial class OrderWindow : Window
         SummaryText.Text = $"{_order.PlanDisplay} · {_order.CycleDisplay} · {_order.Days} 天 · {_order.AmountDisplay}";
         OrderLine.Text = "订单号：" + _order.ShortId;
         AmountText.Text = _order.AmountDisplay;
-        SpeechTermsText.Visibility = _order.NewSpeechTerms ? Visibility.Visible : Visibility.Collapsed;
-        if (_order.NewSpeechTerms)
-            SpeechTermsText.Text = $"本订单：标准翻译 {_order.StandardSpeechCharsPerSecond} 字符/秒，"
+        var quoted = _order.StandardSpeechCharsPerSecond is > 0 && _order.LiveSpeechCharsPerSecond is > 0;
+        SpeechTermsText.Visibility = quoted ? Visibility.Visible : Visibility.Collapsed;
+        if (quoted)
+            SpeechTermsText.Text = $"会员语音：标准翻译 {_order.StandardSpeechCharsPerSecond} 字符/秒，"
                 + $"实时同传 {_order.LiveSpeechCharsPerSecond} 字符/秒，共用套餐月额度。";
         BuildMethods();
 

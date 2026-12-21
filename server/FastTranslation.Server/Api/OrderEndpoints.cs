@@ -74,22 +74,19 @@ public static class OrderEndpoints
                 statusCode: StatusCodes.Status503ServiceUnavailable);
         }
 
-        var newSpeechTerms = user.SpeechTermsVersion == SpeechTerms.Revised
-            || gateway.Speech.LiveTranslation.NewPurchaseTermsEnabled
-                && user.SpeechTermsVersion == SpeechTerms.NeverSubscribed && user.Plan == PlanTier.Free;
-        // 付款码之前要能展示条款；老客户端不必升级就能继续按旧条款续费。
-        if (newSpeechTerms && request.SpeechTermsVersion != FastTranslation.Core.Speech.SpeechTermsProtocol.Version)
+        // 所有套餐都展示两种费率；客户端只声明显示能力，不能通过订单字段选择价格。
+        if (request.SpeechTermsVersion != FastTranslation.Core.Speech.SpeechTermsProtocol.Version)
             return Results.Conflict(new ErrorResponse("speech_terms_update_required"));
 
-        var order = orders.Create(user.Id, plan, cycle, OrderPricing.Days(cycle), amountCents, now, newSpeechTerms);
+        var order = orders.Create(user.Id, plan, cycle, OrderPricing.Days(cycle), amountCents, now);
         return order is null
             ? Results.Conflict(new ErrorResponse("order_pending"))
             : Results.Ok(ToDto(order, payments, gateway));
     }
 
-    // v257：另一台旧客户端也能找回未付款的订单，不能让它在看不到新条款时展示付款码或提交。
+    // v260：另一台旧客户端也能找回未付款的订单，不能让它在看不到报价时展示付款码或提交。
     private static bool NeedsUpdate(OrderRecord order, HttpRequest http) =>
-        order.NewSpeechTerms && order.Status == OrderStatus.PendingPayment && !SpeechTerms.CanDisplay(http);
+        order.Status == OrderStatus.PendingPayment && !SpeechTerms.CanDisplay(http);
 
     private static IResult Present(OrderRecord order, HttpRequest http, PaymentQrProvider payments, GatewayOptions gateway) =>
         NeedsUpdate(order, http) ? Results.Conflict(new ErrorResponse("speech_terms_update_required"))
@@ -226,9 +223,8 @@ public static class OrderEndpoints
             order.ConfirmedAt,
             order.CancelledAt,
             order.CancelReason,
-            // 首购付款前账号仍是免费档，不能拿当前账号的同传费率给新订单报价。
-            order.NewSpeechTerms,
-            order.NewSpeechTerms ? gateway.Speech.QuotaCharsPerSecond : null,
-            order.NewSpeechTerms ? SpeechTerms.RevisedLiveCharsPerSecond : null);
+            // 付款前可能仍是免费档，订单始终展示开通会员后适用的两种费率。
+            gateway.Speech.QuotaCharsPerSecond,
+            SpeechTerms.MemberLiveCharsPerSecond);
     }
 }

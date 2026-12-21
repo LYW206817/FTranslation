@@ -58,13 +58,12 @@ public static class SpeechEndpoints
 
         var deviceId = principal.GetDeviceId();
         var tier = Entitlement.EffectiveTier(user.Plan, user.PlanExpiresAt, database.NowUnix);
-        // v257：只用服务端记录决定折算。旧客户端没有新同传报价展示能力，不能让它按旧价显示、新价扣费。
-        if (isLive && tier != PlanTier.Free && user.SpeechTermsVersion == SpeechTerms.Revised
-            && !SpeechTerms.CanDisplay(context.Request))
+        // v260：旧客户端不能展示会员实时费率，必须在预留额度、连接上游之前拒绝，避免少报多扣。
+        if (isLive && tier != PlanTier.Free && !SpeechTerms.CanDisplay(context.Request))
             return RejectAsync(context, diagnostics, "speech_terms_update_required", StatusCodes.Status409Conflict);
 
-        var rate = isLive ? SpeechTerms.Rate(user.SpeechTermsVersion, tier, speech.QuotaCharsPerSecond)
-            : speech.QuotaCharsPerSecond;
+        // 只在开场计算一次；续费或到期不重算已预留的会话，也不改写历史用量。
+        var rate = isLive ? SpeechTerms.LiveRate(tier, speech.QuotaCharsPerSecond) : speech.QuotaCharsPerSecond;
         var standard = context.Request.Path.StartsWithSegments(StandardPath) ? translation : null;
         var session = new SpeechSession(userId, deviceId, tier, endpoint, store, capacity.Speech, budget, diagnostics,
             standardConnector, standard, rate);

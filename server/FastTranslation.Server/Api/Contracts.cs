@@ -94,7 +94,6 @@ public sealed record OrderDto(
     long? ConfirmedAt,
     long? CancelledAt,
     string CancelReason,
-    bool NewSpeechTerms = false,
     int? StandardSpeechCharsPerSecond = null,
     int? LiveSpeechCharsPerSecond = null);
 

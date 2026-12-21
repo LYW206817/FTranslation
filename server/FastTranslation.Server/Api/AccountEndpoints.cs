@@ -68,7 +68,7 @@ public static class AccountEndpoints
         return Results.Ok(AuthEndpoints.ToUsageDto(store.ReadUsage(user.Id, deviceId), tier) with
         {
             StandardSpeechCharsPerSecond = rate,
-            LiveSpeechCharsPerSecond = SpeechTerms.Rate(user.SpeechTermsVersion, tier, rate),
+            LiveSpeechCharsPerSecond = SpeechTerms.LiveRate(tier, rate),
         });
     }
 

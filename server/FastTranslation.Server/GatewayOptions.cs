@@ -128,7 +128,7 @@ public sealed class SpeechOptions
     /// <summary>独立开关，未配置同传的部署仍只提供标准语音翻译。</summary>
     public LiveTranslationOptions LiveTranslation { get; set; } = new();
 
-    /// <summary>标准翻译及原权益的每秒字符数。新购实时同传单独报价，仍扣同一月额度。</summary>
+    /// <summary>标准翻译和免费账号实时同传的每秒字符数。会员实时同传单独报价，仍扣同一月额度。</summary>
     public int QuotaCharsPerSecond { get; set; } = 50;
 
     /// <summary>最短按多少秒起算:讲半秒也说了一句话,不能按 0 记。
@@ -155,9 +155,6 @@ public sealed class SpeechOptions
 /// <summary>同传的音频和文本各有费率，不套用普通文本模型的默认价。</summary>
 public sealed class LiveTranslationOptions
 {
-    /// <summary>只影响尚未生成的首购订单；续费和已确认权益不重新报价。</summary>
-    public bool NewPurchaseTermsEnabled { get; set; } = true;
-
     internal const string Model = "qwen3.8-livetranslate-flash-realtime";
     internal const int AudioTokensPerSecond = 7;
     // 译文长度随语速变化。仅在闸门做预留，结算以累计用量为准。

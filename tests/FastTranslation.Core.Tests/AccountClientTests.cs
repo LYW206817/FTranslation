@@ -515,6 +515,7 @@ public class AccountClientTests
           "id": "8f1a2c3d-0000-4000-8000-000000000002",
           "plan": "standard", "cycle": "quarterly", "days": 90, "amountCents": 3570,
           "status": "pending_payment",
+          "standardSpeechCharsPerSecond": 50, "liveSpeechCharsPerSecond": 150,
           "paymentMethods": [
             { "method": "wechat", "label": "微信", "qrDataUrl": "data:image/png;base64,AAAA" },
             { "method": "alipay", "label": "支付宝", "qrDataUrl": "data:image/png;base64,BBBB" }

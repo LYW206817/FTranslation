@@ -12,7 +12,7 @@ namespace FastTranslation.Server.Tests;
 public sealed partial class LiveTranslationTests
 {
     [Fact]
-    public async Task Standard_and_legacy_members_have_the_same_starting_rate()
+    public async Task Member_quote_uses_the_standard_base_and_the_member_live_rate()
     {
         using var factory = new LiveFactory();
         using var member = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
@@ -20,13 +20,13 @@ public sealed partial class LiveTranslationTests
         Assert.Equal(HttpStatusCode.BadRequest, ready.StatusCode);
         var usage = await member.GetFromJsonAsync<JsonElement>("/api/v1/account/usage");
         Assert.Equal(20, usage.GetProperty("standardSpeechCharsPerSecond").GetInt32());
-        Assert.Equal(20, usage.GetProperty("liveSpeechCharsPerSecond").GetInt32());
+        Assert.Equal(150, usage.GetProperty("liveSpeechCharsPerSecond").GetInt32());
     }
 
     [Fact]
     public async Task Checkout_and_resume_quote_the_purchased_terms_not_the_current_free_rate()
     {
-        using var factory = new LiveFactory(enableNewTerms: true);
+        using var factory = new LiveFactory(withCheckout: true);
         using var client = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         factory.Services.GetRequiredService<GatewayOptions>().Speech.QuotaCharsPerSecond = 37;
 
@@ -43,12 +43,12 @@ public sealed partial class LiveTranslationTests
     }
 
     [Fact]
-    public async Task Pending_new_terms_cannot_be_resumed_or_submitted_on_a_client_that_cannot_show_them()
+    public async Task Pending_orders_require_a_client_that_can_display_both_rates()
     {
-        using var factory = new LiveFactory(enableNewTerms: true);
+        using var factory = new LiveFactory(withCheckout: true);
         using var client = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         var order = await OpenOrderAsync(client, "standard");
-        Assert.True(order.NewSpeechTerms);
+        Assert.Equal(150, order.LiveSpeechCharsPerSecond);
 
         using var current = await client.GetAsync("/api/v1/orders/current");
         using var lookup = await client.GetAsync($"/api/v1/orders/{order.Id}");
@@ -62,7 +62,7 @@ public sealed partial class LiveTranslationTests
 
         client.DefaultRequestHeaders.Add("X-FT-Speech-Terms", "2");
         var resumed = await client.GetFromJsonAsync<OrderDto>("/api/v1/orders/current");
-        Assert.True(resumed!.NewSpeechTerms);
+        Assert.Equal(150, resumed!.LiveSpeechCharsPerSecond);
         Assert.Equal("pending_payment", resumed.Status);
         Assert.NotEmpty(resumed.PaymentMethods);
     }
@@ -70,13 +70,13 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task New_paid_purchase_shares_one_balance_between_standard_and_live()
     {
-        using var factory = new LiveFactory(enableNewTerms: true);
+        using var factory = new LiveFactory(withCheckout: true);
         using var client = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var oldCheckout = await client.PostAsJsonAsync("/api/v1/orders", new CreateOrderRequest("standard", "monthly"));
         Assert.Equal("speech_terms_update_required", (await oldCheckout.Content.ReadFromJsonAsync<ErrorResponse>())!.Error);
 
         var order = await OpenOrderAsync(client, "standard");
-        Assert.True(order.NewSpeechTerms);
+        Assert.Equal(150, order.LiveSpeechCharsPerSecond);
         Assert.Equal(50, (await UsageAsync(client)).LiveSpeechCharsPerSecond);
         await ConfirmOrderAsync(client, order.Id, "paid");
         var before = await UsageAsync(client);
@@ -105,33 +105,17 @@ public sealed partial class LiveTranslationTests
     [InlineData("paid", true)]
     [InlineData("test", false)]
     [InlineData(null, false)]
-    public async Task Renewals_and_unconfirmed_receipts_leave_legacy_terms_unchanged(string? receipt, bool legacyMember)
+    public async Task Renewal_and_activation_source_do_not_change_the_member_rate(string? receipt, bool renewing)
     {
-        using var factory = new LiveFactory(enableNewTerms: true);
-        using var client = await SpeechEndpointTests.SignedInAsync(factory, legacyMember ? PlanTier.Standard : PlanTier.Free);
+        using var factory = new LiveFactory(withCheckout: true);
+        using var client = await SpeechEndpointTests.SignedInAsync(factory, renewing ? PlanTier.Standard : PlanTier.Free);
         var order = await OpenOrderAsync(client, "standard");
-        Assert.Equal(!legacyMember, order.NewSpeechTerms);
+        Assert.Equal(150, order.LiveSpeechCharsPerSecond);
         await ConfirmOrderAsync(client, order.Id, receipt);
-        var usage = await UsageAsync(client);
-        Assert.Equal(50, usage.LiveSpeechCharsPerSecond);
-        await CompleteBillableSessionAsync(factory, client, seconds: 10, expectedRate: 50);
-        Assert.Equal(500, (await UsageAsync(client)).UsedMonthlyChars);
-        using var oldClient = await client.GetAsync(Path);
-        Assert.Equal(HttpStatusCode.BadRequest, oldClient.StatusCode);
-    }
-
-    [Fact]
-    public async Task An_order_opened_on_legacy_terms_is_not_repriced_at_confirmation()
-    {
-        using var factory = new LiveFactory(enableNewTerms: true);
-        using var client = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
-        var options = factory.Services.GetRequiredService<GatewayOptions>();
-        options.Speech.LiveTranslation.NewPurchaseTermsEnabled = false;
-        var legacy = await OpenOrderAsync(client, "standard");
-        Assert.False(legacy.NewSpeechTerms);
-        options.Speech.LiveTranslation.NewPurchaseTermsEnabled = true;
-        await ConfirmOrderAsync(client, legacy.Id, "paid");
-        Assert.Equal(50, (await UsageAsync(client)).LiveSpeechCharsPerSecond);
+        Assert.Equal(150, (await UsageAsync(client)).LiveSpeechCharsPerSecond);
+        client.DefaultRequestHeaders.Add("X-FT-Speech-Terms", "2");
+        await CompleteBillableSessionAsync(factory, client, seconds: 10, expectedRate: 150);
+        Assert.Equal(1_500, (await UsageAsync(client)).UsedMonthlyChars);
     }
 
     [Theory]
@@ -139,7 +123,7 @@ public sealed partial class LiveTranslationTests
     [InlineData(false)]
     public async Task Standard_only_acknowledges_confirmed_tail_and_can_reopen_immediately(bool confirmed)
     {
-        using var factory = new LiveFactory(enableNewTerms: true);
+        using var factory = new LiveFactory(withCheckout: true);
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Standard);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -186,7 +170,7 @@ public sealed partial class LiveTranslationTests
     [InlineData("""{"type":"start","sampleRate":16000}""")]
     public async Task Invalid_standard_setup_never_reserves_a_paid_minimum(string setup)
     {
-        using var factory = new LiveFactory(enableNewTerms: true);
+        using var factory = new LiveFactory(withCheckout: true);
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Standard);
         using var socket = await ConnectAsync(factory, http, "/v1/asr/standard");
         await socket.SendTextAsync(setup);
@@ -201,7 +185,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_reports_billable_progress_once_and_settles_without_double_charging()
     {
-        using var factory = new LiveFactory(enableNewTerms: true);
+        using var factory = new LiveFactory(withCheckout: true);
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -225,7 +209,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_translation_failure_preserves_the_final_source_and_bills_only_the_voice_minimum()
     {
-        using var factory = new LiveFactory(enableNewTerms: true);
+        using var factory = new LiveFactory(withCheckout: true);
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         factory.Upstream.Responder = (_, _) => StubUpstreamHandler.Json("{}", HttpStatusCode.BadRequest);
         using var model = factory.StandardSocket;
@@ -248,7 +232,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_does_not_charge_twice_for_the_minimum_or_forward_audio_beyond_the_balance()
     {
-        using var factory = new LiveFactory(enableNewTerms: true, maxSeconds: 60);
+        using var factory = new LiveFactory(withCheckout: true, maxSeconds: 60);
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         var before = await UsageAsync(http);
         var seconds = before.RemainingDailyChars!.Value / 50;

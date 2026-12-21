@@ -72,20 +72,19 @@ public sealed partial class AccountApiClient
         [JsonPropertyName("confirmedAt")] public long? ConfirmedAt { get; init; }
         [JsonPropertyName("cancelledAt")] public long? CancelledAt { get; init; }
         [JsonPropertyName("cancelReason")] public string CancelReason { get; init; } = string.Empty;
-        [JsonPropertyName("newSpeechTerms")] public bool NewSpeechTerms { get; init; }
         [JsonPropertyName("standardSpeechCharsPerSecond")] public int? StandardSpeechCharsPerSecond { get; init; }
         [JsonPropertyName("liveSpeechCharsPerSecond")] public int? LiveSpeechCharsPerSecond { get; init; }
 
         public AccountOrder ToOrder()
         {
-            // 旧网关没有双模式报价。只有明确适用新条款的订单才必须在付款前拿到两种有效费率。
-            if (NewSpeechTerms && (StandardSpeechCharsPerSecond is not > 0 || LiveSpeechCharsPerSecond is not > 0))
-                throw new JsonException("Missing speech rates for revised order terms.");
+            // 付款前必须有完整的会员报价；已付款或取消的历史记录仍能读取。
+            if (Status == "pending_payment" && (StandardSpeechCharsPerSecond is not > 0 || LiveSpeechCharsPerSecond is not > 0))
+                throw new JsonException("Missing speech rates for pending payment.");
 
             return new AccountOrder(Id, Plan, Cycle, Days, AmountCents, Status,
                 PaymentMethods.Select(item => item.ToMethod()).ToList(),
                 PaymentMethod, PaymentRef, CreatedAt, SubmittedAt, ConfirmedAt, CancelledAt, CancelReason,
-                NewSpeechTerms, StandardSpeechCharsPerSecond, LiveSpeechCharsPerSecond);
+                StandardSpeechCharsPerSecond, LiveSpeechCharsPerSecond);
         }
     }
 

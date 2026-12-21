@@ -92,7 +92,7 @@ public sealed record AccountError(AccountErrorCode Code, string Message)
         AccountErrorCode.ConfirmationMismatch => "邮箱输入不一致。请完整输入当前账号的邮箱。",
         AccountErrorCode.MailUnavailable => $"邮箱服务暂不可用,请联系 {SupportEmail}。",
         AccountErrorCode.ResetInvalid => "重置请求已失效,请重新获取验证码。",
-        AccountErrorCode.SpeechTermsUpdateRequired => "请更新客户端后查看新套餐的实时同传规则并下单。",
+        AccountErrorCode.SpeechTermsUpdateRequired => "请更新客户端后查看语音翻译的额度规则并下单。",
         AccountErrorCode.OrderPending => "你还有一笔待处理的订单,先完成或取消它再下单。",
         AccountErrorCode.OrderMissing => "没有找到这笔订单,刷新后再试。",
         AccountErrorCode.OrderNotPending => "这笔订单的状态已经变化,刷新后再试。",
@@ -243,7 +243,6 @@ public sealed record AccountOrder(
     long? ConfirmedAtUnix,
     long? CancelledAtUnix,
     string CancelReason,
-    bool NewSpeechTerms = false,
     int? StandardSpeechCharsPerSecond = null,
     int? LiveSpeechCharsPerSecond = null)
 {

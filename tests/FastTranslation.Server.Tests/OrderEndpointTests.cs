@@ -38,7 +38,7 @@ public class OrderEndpointTests : IClassFixture<ServerFactory>, IClassFixture<Or
     }
 
     private static Task<HttpResponseMessage> CreateOrderAsync(HttpClient client, string plan, string cycle) =>
-        client.PostAsJsonAsync("/api/v1/orders", new CreateOrderRequest(plan, cycle, SpeechTerms.Revised));
+        client.PostAsJsonAsync("/api/v1/orders", new CreateOrderRequest(plan, cycle, FastTranslation.Core.Speech.SpeechTermsProtocol.Version));
 
     private static Task<HttpResponseMessage> SubmitAsync(HttpClient client, Guid id, string method, string reference) =>
         client.PostAsJsonAsync($"/api/v1/orders/{id}/submit", new SubmitOrderRequest(method, reference));

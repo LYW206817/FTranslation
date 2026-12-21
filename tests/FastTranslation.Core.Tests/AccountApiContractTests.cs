@@ -20,9 +20,9 @@ public sealed class AccountApiContractTests
     }
 
     [Theory]
-    [InlineData("""{"newSpeechTerms":true,"liveSpeechCharsPerSecond":150}""")]
-    [InlineData("""{"newSpeechTerms":true,"standardSpeechCharsPerSecond":50,"liveSpeechCharsPerSecond":0}""")]
-    public async Task A_new_order_without_a_valid_quote_cannot_be_used_for_payment(string json)
+    [InlineData("""{"status":"pending_payment","liveSpeechCharsPerSecond":150}""")]
+    [InlineData("""{"status":"pending_payment","standardSpeechCharsPerSecond":50,"liveSpeechCharsPerSecond":0}""")]
+    public async Task An_order_without_a_valid_quote_cannot_be_used_for_payment(string json)
     {
         using var http = new HttpClient(new AccountHttpStub(HttpStatusCode.OK, json));
         var account = new AccountApiClient(http, "https://api.example.com");
@@ -38,7 +38,7 @@ public sealed class AccountApiContractTests
     {
         var handler = new AccountHttpStub(HttpStatusCode.OK,
             """
-            {"newSpeechTerms":true,"plan":"standard","cycle":"monthly","status":"pending_payment",
+            {"plan":"standard","cycle":"monthly","status":"pending_payment",
              "standardSpeechCharsPerSecond":37,"liveSpeechCharsPerSecond":150}
             """);
         using var http = new HttpClient(handler);
@@ -46,8 +46,7 @@ public sealed class AccountApiContractTests
 
         var result = await account.CreateOrderAsync("access-1", "standard", "monthly", CancellationToken.None);
         Assert.True(result.Succeeded);
-        Assert.True(result.Value!.NewSpeechTerms);
-        Assert.Equal(37, result.Value.StandardSpeechCharsPerSecond);
+        Assert.Equal(37, result.Value!.StandardSpeechCharsPerSecond);
         Assert.Equal(150, result.Value.LiveSpeechCharsPerSecond);
         using var body = System.Text.Json.JsonDocument.Parse(handler.LastBody);
         Assert.Equal(2, body.RootElement.GetProperty("speechTermsVersion").GetInt32());

@@ -477,6 +477,7 @@ public sealed partial class LiveTranslationTests
         using var factory = new LiveFactory(dailyBudgetMicros: 100);
         using var free = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var member = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
+        member.DefaultRequestHeaders.Add("X-FT-Speech-Terms", "2");
         using var expired = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         var account = await expired.GetFromJsonAsync<AccountDto>("/api/v1/account/me");
         var store = factory.Services.GetRequiredService<AccountStore>();
@@ -504,15 +505,16 @@ public sealed partial class LiveTranslationTests
     {
         using var factory = new LiveFactory(dailyBudgetMicros: 100);
         using var member = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
+        member.DefaultRequestHeaders.Add("X-FT-Speech-Terms", "2");
         using var free = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         var account = await member.GetFromJsonAsync<AccountDto>("/api/v1/account/me");
         var store = factory.Services.GetRequiredService<AccountStore>();
         var device = Assert.Single(store.ListDevices(account!.Id));
         var now = factory.Services.GetRequiredService<ServerDatabase>().NowUnix;
-        Assert.True(store.RecordUsage(account.Id, device.Id, Plans.LightMonthlyChars - 100,
+        Assert.True(store.RecordUsage(account.Id, device.Id, Plans.LightMonthlyChars - 750,
             "test-history", 0, 0, 999, now, "speech"));
 
-        await CompleteBillableSessionAsync(factory, member);
+        await CompleteBillableSessionAsync(factory, member, expectedRate: 150);
 
         var usage = await member.GetFromJsonAsync<JsonElement>("/api/v1/account/usage");
         Assert.Equal(Plans.LightMonthlyChars, usage.GetProperty("usedMonthlyChars").GetInt32());
@@ -546,7 +548,11 @@ public sealed partial class LiveTranslationTests
         try
         {
             for (var i = 0; i < 6; i++)
-                accounts.Add(await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light));
+            {
+                var account = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
+                account.DefaultRequestHeaders.Add("X-FT-Speech-Terms", "2");
+                accounts.Add(account);
+            }
 
             // 升级后尚未发 start 的连接也占位，不能靠拖慢握手挤入第六路。
             sockets.Add(await ReadyAsync(factory, accounts[0]));
@@ -634,13 +640,13 @@ public sealed partial class LiveTranslationTests
         return frame;
     }
 
-    private sealed class LiveFactory(string workspace = "workspace", string rate = "2", int maxSeconds = 30, int dailyBudgetMicros = 2_000_000, bool enableNewTerms = false)
+    private sealed class LiveFactory(string workspace = "workspace", string rate = "2", int maxSeconds = 30, int dailyBudgetMicros = 2_000_000, bool withCheckout = false)
         : SpeechGatewayFactory, ILiveTranslationConnector, IStandardSpeechConnector
     {
         private readonly (FakeWebSocket Model, FakeWebSocket Gateway) _pair = FakeWebSocket.CreatePair();
 
         private (FakeWebSocket Model, FakeWebSocket Gateway) _standard = FakeWebSocket.CreatePair();
-        protected override int QuotaCharsPerSecond => enableNewTerms ? 50 : 20;
+        protected override int QuotaCharsPerSecond => withCheckout ? 50 : 20;
         private readonly string _qr = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ft-voice-" + Guid.NewGuid().ToString("N") + ".png");
         public FakeWebSocket StandardSocket => _standard.Model;
 
@@ -651,7 +657,7 @@ public sealed partial class LiveTranslationTests
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);
-            if (enableNewTerms)
+            if (withCheckout)
                 File.WriteAllBytes(_qr, Convert.FromBase64String(
                     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII="));
             const string prefix = "Server:Gateway:Speech:";
@@ -662,8 +668,7 @@ public sealed partial class LiveTranslationTests
                 // 留够第二次预检的额度，以便单独验证两种模式共享并发名额。
                 [prefix + "MaxSecondsPerSession"] = maxSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 [prefix + "LiveTranslation:Enabled"] = "true",
-                [prefix + "LiveTranslation:NewPurchaseTermsEnabled"] = enableNewTerms ? "true" : "false",
-                ["Server:Payment:WeChatQrPath"] = enableNewTerms ? _qr : "",
+                ["Server:Payment:WeChatQrPath"] = withCheckout ? _qr : "",
                 // 合成费率仅用于审计增量换算，与实际运营配置无关。
                 [prefix + "LiveTranslation:AudioInputPerMillionTokens"] = rate,
                 [prefix + "LiveTranslation:TextOutputPerMillionTokens"] = "3"
@@ -678,7 +683,7 @@ public sealed partial class LiveTranslationTests
         protected override void Dispose(bool disposing)
         {
             base.Dispose(disposing);
-            if (disposing && enableNewTerms) File.Delete(_qr);
+            if (disposing && withCheckout) File.Delete(_qr);
         }
 
         public Task<WebSocket> ConnectAsync(SpeechOptions options, string apiKey, CancellationToken ct)
