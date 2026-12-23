@@ -18,6 +18,19 @@ public sealed class SpeechQuotaGateTests
         Day: "2026-11-03");
 
     [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(int.MaxValue)]
+    public void A_legacy_fallback_is_not_a_confirmed_rate_for_the_page(int? value)
+    {
+        var usage = Usage(10000, null) with { StandardSpeechCharsPerSecond = 37, LiveSpeechCharsPerSecond = value };
+        Assert.Equal(37, SpeechQuotaGate.QuotedRate(usage, SpeechMode.Standard));
+        Assert.Null(SpeechQuotaGate.QuotedRate(usage, SpeechMode.Live));
+        Assert.Equal(SpeechQuotaGate.CharsPerSecond, SpeechQuotaGate.Rate(usage, SpeechMode.Live));
+    }
+
+    [Theory]
     [InlineData(SpeechMode.Standard, 1499, false)]
     [InlineData(SpeechMode.Standard, 1500, true)]
     [InlineData(SpeechMode.Live, 4499, false)]

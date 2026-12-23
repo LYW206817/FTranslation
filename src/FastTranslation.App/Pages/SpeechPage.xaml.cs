@@ -14,6 +14,7 @@ public sealed partial class SpeechPage : UserControl
 {
     private readonly Func<AppSettings> _settings;
     private readonly SettingsService _settingsService;
+    private readonly AccountUsageRefresh _usage;
     private bool _loading;
 
     /// <summary>「开始」被点；会话的组装、额度预检与采集都在 App 层做。</summary>
@@ -24,6 +25,7 @@ public sealed partial class SpeechPage : UserControl
         InitializeComponent();
         _settings = settings;
         _settingsService = settingsService;
+        _usage = account.UsageRefresh;
         _loading = true;
         ModeCombo.Items.Add(new ComboBoxItem { Content = "实时同传", Tag = SpeechMode.Live });
         ModeCombo.Items.Add(new ComboBoxItem { Content = "标准翻译", Tag = SpeechMode.Standard });
@@ -36,14 +38,20 @@ public sealed partial class SpeechPage : UserControl
         HotkeyBox.Text = _settings().SpeechHotkey;
         _loading = false;
 
-        // 侧栏切换直接经过 MainWindow，不一定走托盘的 ShowPage。页面可见才订阅同一份账号用量。
-        var refresh = account.UsageRefresh;
-        void ShowQuota()
+        AccountPageEvents.Bind(this, account, Reload, RenderQuota, () =>
         {
-            refresh.EnsureLoaded();
-            RenderQuota(refresh);
-        }
-        AccountPageEvents.Bind(this, account, ShowQuota, () => RenderQuota(refresh), ShowQuota);
+            // 续签也会发出账号变化通知；这里只补空缺，避免续签引起新的查询循环。
+            _usage.EnsureLoaded();
+            RenderQuota();
+        });
+    }
+
+    internal void Reload()
+    {
+        // v262：网关切换不会改变登录会话，复用旧快照会一直显示旧报价。
+        // 重新进入或选择模式时读最新用量，进行中的查询由共享刷新器合并；采集时不开新报价。
+        if (IsVisible && ModeCombo.IsEnabled) _ = _usage.RefreshAsync();
+        RenderQuota();
     }
 
     internal void SetTargetLocked(bool locked)
@@ -67,19 +75,23 @@ public sealed partial class SpeechPage : UserControl
         });
     }
 
-    private void RenderQuota(AccountUsageRefresh refresh)
+    private void RenderQuota()
     {
-        if (refresh.Result?.Value is not { } usage)
+        if (_usage.Result?.Value is not { } usage)
         {
-            QuotaText.Text = refresh.IsLoading ? "正在读取额度…" : refresh.Result?.Error is not null
+            QuotaText.Text = _usage.IsLoading ? "正在读取额度…" : _usage.Result?.Error is not null
                 ? "暂时读不到额度，开始前会重新检查。" : "";
             return;
         }
-        var standard = SpeechQuotaGate.Rate(usage, SpeechMode.Standard);
-        var live = SpeechQuotaGate.Rate(usage, SpeechMode.Live);
         var monthly = usage.RemainingMonthlyChars;
         var text = $"本月共享余额 {monthly:N0} 字符";
         if (usage.RemainingDailyChars is { } daily) text += $"，今日剩余 {daily:N0} 字符";
+        if (SpeechQuotaGate.QuotedRate(usage, SpeechMode.Standard) is not { } standard
+            || SpeechQuotaGate.QuotedRate(usage, SpeechMode.Live) is not { } live)
+        {
+            QuotaText.Text = $"{text}\n暂未取得完整费率，开始前会重新检查。";
+            return;
+        }
         var available = Math.Min(monthly, usage.RemainingDailyChars ?? monthly);
         string Estimate(int rate) => $"{rate} 字符/秒（约 {SpeechQuotaGate.DescribeDuration(available, rate)}）";
         QuotaText.Text = $"{text}\n标准 {Estimate(standard)} · 实时 {Estimate(live)}";
@@ -93,6 +105,7 @@ public sealed partial class SpeechPage : UserControl
         ApplyMode();
         _loading = false;
         _settingsService.Save(_settings());
+        Reload();
     }
 
     private void ApplyMode()

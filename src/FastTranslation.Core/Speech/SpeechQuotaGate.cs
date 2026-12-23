@@ -28,13 +28,16 @@ public static class SpeechQuotaGate
     /// <summary>旧网关的开场门槛（字符）。</summary>
     public const int MinStartChars = CharsPerSecond * MinStartSeconds;
 
-    /// <summary>读取本账号当前模式的服务器报价，不根据套餐名称推测新旧权益。</summary>
-    public static int Rate(AccountUsage usage, SpeechMode mode)
+    /// <summary>读取当前模式的有效报价；旧网关缺字段时不向用户展示猜测的费率。</summary>
+    public static int? QuotedRate(AccountUsage usage, SpeechMode mode)
     {
         ArgumentNullException.ThrowIfNull(usage);
         var rate = mode == SpeechMode.Standard ? usage.StandardSpeechCharsPerSecond : usage.LiveSpeechCharsPerSecond;
-        return rate is > 0 and <= (int.MaxValue / MinStartSeconds) ? rate.Value : CharsPerSecond;
+        return rate is > 0 and <= (int.MaxValue / MinStartSeconds) ? rate : null;
     }
+
+    /// <summary>连接旧网关仍使用原来的预检口径；兼容值不是已经确认的报价。</summary>
+    public static int Rate(AccountUsage usage, SpeechMode mode) => QuotedRate(usage, mode) ?? CharsPerSecond;
 
     /// <summary>两种模式都要求余额至少够本次报价的 30 秒。</summary>
     public static string? Refusal(AccountUsage usage, SpeechMode mode) =>

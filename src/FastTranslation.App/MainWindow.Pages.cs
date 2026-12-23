@@ -224,6 +224,7 @@ public partial class MainWindow
         {
             case AccountPage account: account.Reload(); break;
             case PlanPage plan: plan.Reload(); break;
+            case SpeechPage speech: speech.Reload(); break;
             case SettingsPage settings: settings.ReloadFromSettings(); break;
             case NotesPage notes: notes.Reload(); break;
             case ReviewPage review: review.Reload(); break;

@@ -12,4 +12,4 @@
 
 - 创建订单的 `speechTermsVersion: 2` 只声明能展示双模式报价，不选择费率。每笔套餐订单都返回 `standardSpeechCharsPerSecond` 和 `liveSpeechCharsPerSecond`。付款窗显示会员报价及共用月额度，不用免费档或内置常量代替；报价不完整不展示付款码。跨设备找回和提交待付款订单也要声明 `X-FT-Speech-Terms: 2`，旧客户端须先升级。
 - 从新版网关启用起，所有有效会员（含已付费周期、续费、兑换和赠送）开启标准翻译或实时同传，均按该模式统一报价，不看购买历史。开场即固定本轮费率，进行中到期或改变套餐也不改价。历史用量不重计，不重置余额。免费与到期账号按原免费规则；待付款、待审核和已取消订单不授予会员。
-- `/api/v1/account/usage` 返回 `standardSpeechCharsPerSecond` 和 `liveSpeechCharsPerSecond`。桌面使用服务端反馈估算各模式可用时长；以每轮实际确认的费率和最终用量为准。会员日预算不再拦截，设备、频率、并发和月额度仍生效。
+- `/api/v1/account/usage` 返回 `standardSpeechCharsPerSecond` 和 `liveSpeechCharsPerSecond`。语音页在空闲时进入、重新点选侧栏入口或切换模式，均刷新用量；同账号在途查询合并。两项费率都有效时才展示报价和估算时长，不能把旧网关的预检兼容值当作实际报价；以每轮实际确认的费率和最终用量为准。会员日预算不再拦截，设备、频率、并发和月额度仍生效。
