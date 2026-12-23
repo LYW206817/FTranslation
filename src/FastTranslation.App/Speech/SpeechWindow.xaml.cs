@@ -126,6 +126,7 @@ public sealed partial class SpeechWindow : Window
         PauseButton.IsEnabled = true;
         RestartButton.Visibility = Visibility.Collapsed;
         _timer.Start();
+        if (_pagedCaption is not null) FollowLiveCaption();
         UpdateElapsed();
         RefreshView();
         if (!IsVisible) ShowWithoutActivation();
@@ -137,6 +138,8 @@ public sealed partial class SpeechWindow : Window
         CommitCounters();
         _running = false;
         _paused = true;
+        _pageTimer.Stop();
+        ResetDraft();
         _timer.Stop();
         LiveDot.Fill = (Brush)FindResource("TextMutedBrush");
         StateText.Text = $"已暂停，字幕保留；点「继续」重开一轮采集（每轮最少按 {SpeechQuotaGate.MinBilledSeconds} 秒计费）";
@@ -173,6 +176,7 @@ public sealed partial class SpeechWindow : Window
         CommitCounters();
         _running = false;
         _paused = false;
+        ResetDraft();
         _timer.Stop();
         LiveDot.Fill = (Brush)FindResource("TextMutedBrush");
         StateText.Text = string.IsNullOrEmpty(error) ? (awaitingTail ? AwaitingTailText : "已结束") : error;
@@ -286,15 +290,22 @@ public sealed partial class SpeechWindow : Window
     private void RefreshView()
     {
         var current = _lines.LastOrDefault();
-        // v258：标准补译和下一句原文可能同帧到达，直接切句会让译文只留在全文里。
-        // 两种模式都等下一组有可读主行才切换；首句草稿和确认未译的终稿不等待。
-        var keepPrevious = current is { IsFinal: false, MovieTargetVisibility: Visibility.Hidden }
-            && MoviePanel.DataContext is SpeechLineRow previous
-            && previous.SentenceId < current.SentenceId && previous.MovieTargetVisibility == Visibility.Visible;
-        if (IsMovie && SelectedCaption() is null && !keepPrevious && !ReferenceEquals(MoviePanel.DataContext, current))
+        if (IsMovie && SelectedCaption() is null)
         {
-            MoviePanel.DataContext = current;
-            FollowLiveCaption();
+            var previous = MoviePanel.DataContext as SpeechLineRow;
+            var display = current;
+            if (Mode == SpeechMode.Standard && current is not null)
+                display = StandardDisplay(current, previous);
+            else if (current is { IsFinal: false, MovieTargetVisibility: Visibility.Hidden }
+                && previous is { MovieTargetVisibility: Visibility.Visible }
+                && previous.SentenceId < current.SentenceId)
+                display = previous;
+
+            if (!ReferenceEquals(previous, display))
+            {
+                MoviePanel.DataContext = display;
+                FollowLiveCaption();
+            }
         }
 
         var empty = IsMovie ? MoviePanel.DataContext is null : current is null;
@@ -404,6 +415,9 @@ public sealed partial class SpeechWindow : Window
         _clearedEnd = _lastEnd;
         _afterClear = null;
         _pendingLine = null;
+        _presentedStandard = null;
+        ResetDraft();
+        ResetPages();
         _lines.Clear();
         MoviePanel.DataContext = null;
         RefreshView();
@@ -438,7 +452,7 @@ public sealed partial class SpeechWindow : Window
     /// <summary>字幕行的展示形状：非终稿半透明，终稿无译文时标「未翻译」。</summary>
     public sealed record SpeechLineRow(SpeechTranscriptLine Line, CaptionStart Cut)
     {
-        private CaptionText Movie { get; } = Line.MovieText(Cut);
+        internal CaptionText Movie { get; init; } = Line.MovieText(Cut);
         public int SentenceId => Line.SentenceId;
         public string Source => Line.Source[Cut.Source..];
         public string Target => Line.Target[Cut.Target..];

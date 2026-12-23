@@ -5,6 +5,7 @@ using System.Windows.Threading;
 using FastTranslation.Core;
 using FastTranslation.Platform.Windows;
 using Microsoft.Win32;
+using SpeechMode = FastTranslation.Core.Speech.SpeechMode;
 
 namespace FastTranslation.App.Speech;
 
@@ -51,8 +52,14 @@ public sealed partial class SpeechWindow
         MoviePanel.SizeChanged += (_, _) => UpdateControls();
         DpiChanged += (_, _) => ScheduleFit();
         SourceInitialized += (_, _) => SystemEvents.DisplaySettingsChanged += DisplaySettingsChanged;
+        _pageTimer.Tick += PageTimer_Tick;
+        _draftTimer.Tick += DraftTimer_Tick;
         Closed += (_, _) =>
         {
+            ResetPages();
+            _pageTimer.Tick -= PageTimer_Tick;
+            ResetDraft();
+            _draftTimer.Tick -= DraftTimer_Tick;
             SystemEvents.DisplaySettingsChanged -= DisplaySettingsChanged;
             _timer.Stop();
         };
@@ -78,13 +85,18 @@ public sealed partial class SpeechWindow
 
     private void FollowLiveCaption()
     {
-        if (!IsMovie || _followQueued) return;
+        if (!IsMovie || _followQueued || MoviePanel.DataContext is not SpeechLineRow) return;
         // v225：无分段提示或窄窗长句也可能一直没有终稿。等绑定更新后合并本帧的定位，不移动选区。
         _followQueued = true;
-        Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
+        // v263：标准字幕必须等排版完成，首帧在 Render 优先级读取 LineCount 可能仍是 -1。
+        var priority = Mode == SpeechMode.Standard ? DispatcherPriority.Loaded : DispatcherPriority.Render;
+        Dispatcher.BeginInvoke(priority, () =>
         {
             _followQueued = false;
             if (!IsVisible || !IsMovie || SelectedCaption() is not null) return;
+            // v266：等本帧绑定、排版完成才承认已显示；写入历史列表不等于电影字幕已上屏。
+            if (Mode == SpeechMode.Standard) _presentedStandard = MoviePanel.DataContext as SpeechLineRow;
+            if (FollowStandardPages()) return;
             Follow(MovieSource);
             Follow(MovieTarget);
         });
@@ -127,7 +139,12 @@ public sealed partial class SpeechWindow
         // 以底边中点为锚切换，避免切到更高的全文视图后操作区落到任务栏外。
         Place(monitor, anchor, size);
         RefreshView();
-        if (!movie) LineScroll.ScrollToEnd();
+        if (!movie)
+        {
+            ResetDraft();
+            ResetPages();
+            LineScroll.ScrollToEnd();
+        }
     }
 
     private void PlaceAtBottom()
