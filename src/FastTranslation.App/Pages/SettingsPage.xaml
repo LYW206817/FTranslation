@@ -436,8 +436,9 @@
                     <TextBlock Text="自动更新" Style="{StaticResource SKey}"/>
                     <TextBlock Text="发现新版本会提示下载并自动安装。" Style="{StaticResource SDesc}"/>
                   </StackPanel>
+                  <!-- 焦点环会伸出按钮边界，右侧预留空间才能完整画出圆角。 -->
                   <Button x:Name="CheckUpdateButton" Grid.Column="1" Content="检查更新"
-                          Style="{StaticResource SmallButton}" Margin="0" Click="CheckUpdate_Click"/>
+                          Style="{StaticResource SmallButton}" Margin="0,0,4,0" Click="CheckUpdate_Click"/>
                 </Grid>
               </Border>
 
