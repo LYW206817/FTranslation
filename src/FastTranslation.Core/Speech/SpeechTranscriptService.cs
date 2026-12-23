@@ -12,8 +12,11 @@ public sealed partial record SpeechTranscriptLine(int SentenceId, string Source,
     /// <summary>当前片的译文，可能尚未到达。</summary>
     public string CurrentTarget => Target[Cue.Target..];
 
-    /// <summary>终稿缺少译文时提示未翻译。</summary>
-    public bool IsUntranslated => IsFinal && string.IsNullOrWhiteSpace(Target);
+    // v262：标准模式的前几片可能成功而尾段失败，不能因全文里已有译文就把尾句当成已译。
+    internal bool HasUntranslatedTail { get; init; }
+
+    /// <summary>终稿全部或最后一个片段缺少译文时提示未翻译。</summary>
+    public bool IsUntranslated => IsFinal && (HasUntranslatedTail || string.IsNullOrWhiteSpace(Target));
 }
 
 /// <summary>语音翻译模式；固定到本轮会话，暂停时不会切换。</summary>
@@ -111,8 +114,11 @@ public sealed class SpeechTranscriptService : IDisposable
             {
                 Cue = cue,
                 LiveLanguage = _options.LiveTargetLanguage,
+                IsStandard = _options.Mode == SpeechMode.Standard,
+                HasUntranslatedTail = _options.Mode == SpeechMode.Standard && final
+                    && cue.Target > 0 && cue.Target == target.Length && cue.Source < text.Length,
                 // 界面可合并过时的增量，收到快照时就记录分段，不依赖每一帧都上屏。
-                Boundaries = SpeechTranscriptLine.TrackBoundaries(previous, text, target, cue)
+                Boundaries = SpeechTranscriptLine.TrackBoundaries(previous, text, target, cue, _options.Mode)
             };
             _lines[sentenceId] = line;
             if (_lines.Count > _options.MaxSentences)

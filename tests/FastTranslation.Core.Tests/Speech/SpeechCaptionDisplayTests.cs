@@ -8,6 +8,71 @@ public sealed class SpeechCaptionDisplayTests
     private static SpeechTranscriptService Live(string language = "zh") =>
         new(new SpeechSessionOptions(16000, LiveTargetLanguage: language));
 
+    [Theory]
+    [InlineData("嗯")]
+    [InlineData(" 对。")]
+    public void Standard_does_not_replace_a_confirmed_pair_with_one_tentative_han_character(string noise)
+    {
+        using var service = new SpeechTranscriptService(new SpeechSessionOptions(16000, Mode: SpeechMode.Standard));
+        const string source = "Sign the form.", target = "签字。";
+        var cue = new CaptionStart(source.Length, target.Length);
+        service.SubmitCaption(1, source + noise, target, false, cue);
+        var line = Assert.Single(service.Snapshot());
+        Assert.Equal(new CaptionText(source, target), line.MovieText());
+        Assert.Equal(noise, line.HistoryText().Last().Primary);
+        Assert.Equal(new CaptionText("", ""), line.MovieText(cue));
+        service.SubmitCaption(1, source + noise, target + "对。", true, cue);
+        Assert.Equal(new CaptionText("", noise), Assert.Single(service.Snapshot()).MovieText());
+    }
+
+    [Fact]
+    public void A_real_short_answer_survives_confirmation_and_live_captions_are_not_filtered()
+    {
+        using var service = new SpeechTranscriptService(new SpeechSessionOptions(16000, Mode: SpeechMode.Standard));
+        using var live = Live();
+        service.SubmitCaption(1, "对", "", false);
+        live.SubmitCaption(1, "对", "", false);
+        Assert.Equal(new CaptionText("", ""), Assert.Single(service.Snapshot()).MovieText());
+        Assert.Equal(new CaptionText("", "对"), Assert.Single(live.Snapshot()).MovieText());
+        service.SubmitCaption(1, "对", "", true);
+        Assert.Equal(new CaptionText("", "对"), Assert.Single(service.Snapshot()).MovieText());
+        service.SubmitCaption(2, "对面", "", false);
+        Assert.Equal(new CaptionText("", "对面"), service.Snapshot().Last().MovieText());
+        service.SubmitCaption(3, "Right.", "对", false);
+        Assert.Equal(new CaptionText("Right.", "对"), service.Snapshot().Last().MovieText());
+    }
+
+    [Fact]
+    public void Standard_revising_unconfirmed_words_does_not_replay_an_earlier_page()
+    {
+        using var service = new SpeechTranscriptService(new SpeechSessionOptions(16000, Mode: SpeechMode.Standard));
+        const string a = "Check the cabinet.", b = "检查柜子。", c = " Take the brush.", d = "取出刷子。";
+        const string next = " Carry it outside.";
+        service.SubmitCaption(7, a + " Take the bus", b, false, new(a.Length, b.Length));
+        service.SubmitCaption(7, a + c + next, b + d, false, new(a.Length + c.Length, b.Length + d.Length));
+        var line = Assert.Single(service.Snapshot());
+        Assert.Equal(new CaptionText(c, d), line.MovieText());
+        Assert.Equal(new CaptionText(a + c + next, b + d), Assert.Single(line.HistoryText()));
+        Assert.Equal(new CaptionText(next, ""), line.MovieText(line.Cue));
+    }
+
+    [Fact]
+    public void Standard_shows_the_translated_pair_until_a_failed_tail_is_final()
+    {
+        using var service = new SpeechTranscriptService(new SpeechSessionOptions(16000, Mode: SpeechMode.Standard));
+        const string first = "Clear the table.", translated = "清理桌面。", tail = " Stack the cups.";
+        var boundary = new CaptionStart(first.Length, translated.Length);
+        service.SubmitCaption(1, first + tail, translated, false, boundary);
+        Assert.Equal(new CaptionText(first, translated), Assert.Single(service.Snapshot()).MovieText());
+
+        service.SubmitCaption(1, first + tail, translated, true, boundary);
+        var line = Assert.Single(service.Snapshot());
+        Assert.True(line.IsUntranslated);
+        Assert.Equal(new CaptionText(tail, ""), line.MovieText());
+        Assert.Equal(first + tail, line.Source);
+        Assert.Equal(translated, line.Target);
+    }
+
     [Fact]
     public void A_burst_posts_once_per_sentence_without_hiding_the_first_source_or_a_late_final()
     {

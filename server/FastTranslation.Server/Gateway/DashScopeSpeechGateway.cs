@@ -191,7 +191,10 @@ public sealed class DashScopeSpeechGateway
             }
             try
             {
-                return _pump is not null && await _pump.WaitAsync(PumpGrace).ConfigureAwait(false) && _finishSent;
+                // v262：点结束时可能还欠一次稳定短句和一次尾段补译。仅标准模式留出这一次等待，
+                // 总时限仍短于客户端的收尾超时，旧识别通道不延长。
+                var grace = standard is null ? PumpGrace : PumpGrace + StandardSpeechTranslation.TranslationTimeout;
+                return _pump is not null && await _pump.WaitAsync(grace).ConfigureAwait(false) && _finishSent;
             }
             catch (Exception ex) when (ex is TimeoutException or WebSocketException or IOException
                 or OperationCanceledException or JsonException or InvalidOperationException or FormatException)
@@ -232,6 +235,7 @@ public sealed class DashScopeSpeechGateway
         private bool _settled;
         private volatile bool _finishing;
         internal void StopProgress() => _finishing = true;
+        internal TimeSpan AudioSent => TimeSpan.FromSeconds((double)Interlocked.Read(ref _sentBytes) / BytesPerSecond);
         internal long AvailableBytes => isStandard ? (long)sessionSeconds * BytesPerSecond - _sentBytes : long.MaxValue;
         internal void Sent(int bytes) => Interlocked.Add(ref _sentBytes, bytes);
 
@@ -304,7 +308,12 @@ public sealed class DashScopeSpeechGateway
         {
             while (upstream.State == WebSocketState.Open && !ct.IsCancellationRequested)
             {
-                var received = await upstream.ReceiveAsync(new ArraySegment<byte>(buffer), ct).ConfigureAwait(false);
+                var reading = upstream.ReceiveAsync(new ArraySegment<byte>(buffer), ct);
+                // v262：短句 MT 不得卡住原文。完成通知和识别帧由同一处串行写客户端，
+                // 即使上游正停顿，也不必等下一帧语音才显示已返回的译文。
+                if (standard?.Pending is { } pending && await Task.WhenAny(pending, reading).ConfigureAwait(false) == pending)
+                    await standard.CompletePreviewAsync(client, ct).ConfigureAwait(false);
+                var received = await reading.ConfigureAwait(false);
                 if (received.MessageType == WebSocketMessageType.Close) return false;
                 if (received.MessageType != WebSocketMessageType.Text) continue;
 
@@ -329,6 +338,10 @@ public sealed class DashScopeSpeechGateway
         {
             // 会话到期或请求中止，调用方统一收尾。
         }
+        finally
+        {
+            if (standard is not null) await standard.CancelPreviewAsync().ConfigureAwait(false);
+        }
         return false;
     }
 
@@ -348,7 +361,7 @@ public sealed class DashScopeSpeechGateway
                     // 翻译或下行可能超时；先记录上游用量，进度回执发累计秒数而非增量。
                     var progress = TryReadUsage(root, out var observed) ? usage.Observe(observed) : null;
                     if (TryReadSentence(root, out var id, out var text, out var done))
-                        await standard.SendCaptionAsync(client, id, text, done, ct).ConfigureAwait(false);
+                        await standard.SendCaptionAsync(client, id, text, done, usage.AudioSent, ct).ConfigureAwait(false);
                     if (progress is { } seconds)
                         await SendTextAsync(client, JsonSerializer.Serialize(new { type = "usage", seconds }), ct)
                             .ConfigureAwait(false);

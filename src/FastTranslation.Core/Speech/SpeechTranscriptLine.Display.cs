@@ -5,6 +5,7 @@ public readonly record struct CaptionText(string Secondary, string Primary);
 
 public sealed partial record SpeechTranscriptLine
 {
+    internal bool IsStandard { get; init; }
     internal string? LiveLanguage { get; init; }
     internal CaptionStart[] Boundaries { get; init; } = [];
 
@@ -14,8 +15,14 @@ public sealed partial record SpeechTranscriptLine
         var source = CurrentSource;
         var target = CurrentTarget;
         if (LiveLanguage is not { } language) return Pair(source, target, false);
-        if (IsSameLanguage(source, target, language)) return Pair(source, target, true);
-        if (!string.IsNullOrWhiteSpace(target) || Cue.Target <= cut.Target || Cue.Source < cut.Source)
+        // v266：识别器可能先把外语猜成一个汉字。仅暂缓没有对应译文的单字草稿，
+        // 不过滤真实短答、全文或同传；同一帧带回的上一片译文仍由下方正常配对。
+        if (IsStandard && !IsFinal && string.IsNullOrWhiteSpace(target) && IsLoneHan(source))
+        {
+            if (Cue.Target <= cut.Target) return new("", "");
+        }
+        else if (IsSameLanguage(source, target, language)) return Pair(source, target, true);
+        if (HasUntranslatedTail || !string.IsNullOrWhiteSpace(target) || Cue.Target <= cut.Target || Cue.Source < cut.Source)
             return Pair(source, target, false);
 
         // v240：新片原文常比译文先到；这时平移两个起点会清空主行，且不能把旧译文配给新原文。
@@ -42,7 +49,8 @@ public sealed partial record SpeechTranscriptLine
 
             var merge = LiveLanguage is not null
                 && IsSameLanguage(Source[start.Source..end.Source], Target[start.Target..end.Target], LiveLanguage);
-            if (single.HasValue && single != merge)
+            // 尾段补译失败时把它单独留在“未翻译”提示前，不能把前面成功的译文配给它。
+            if (single.HasValue && (single != merge || HasUntranslatedTail && start == Cue))
             {
                 yield return Block(group, start, single.Value);
                 group = start;
@@ -113,6 +121,18 @@ public sealed partial record SpeechTranscriptLine
         return matched;
     }
 
+    private static bool IsLoneHan(string source)
+    {
+        bool seen = false;
+        foreach (var c in source)
+        {
+            if (char.IsWhiteSpace(c) || char.IsPunctuation(c)) continue;
+            if (seen || c is < '\u3400' or > '\u9fff') return false;
+            seen = true;
+        }
+        return seen;
+    }
+
     private static bool IsChineseCue(string source)
     {
         // v227：切回中文时，一处游离的假名会把整段又拆成双行。至少四个汉字且有两种
@@ -139,7 +159,8 @@ public sealed partial record SpeechTranscriptLine
         return han > 0 && (!kana || han >= MinHanWithKana && distinct);
     }
 
-    internal static CaptionStart[] TrackBoundaries(SpeechTranscriptLine? previous, string source, string target, CaptionStart cue)
+    internal static CaptionStart[] TrackBoundaries(SpeechTranscriptLine? previous, string source, string target,
+        CaptionStart cue, SpeechMode mode)
     {
         if (cue == default) return [];
         if (previous is null || previous.Cue == default) return [cue];
@@ -150,9 +171,12 @@ public sealed partial record SpeechTranscriptLine
             && source.AsSpan().StartsWith(previous.Source.AsSpan(0, old.Source), StringComparison.Ordinal)
             && target.AsSpan().StartsWith(previous.Target.AsSpan(0, old.Target), StringComparison.Ordinal))
             return previous.Boundaries;
-        // 前片的终稿补字也会让起点变大。必须确认是完整追加，否则会凭空多出一个片段。
+        // v265：标准短译快照在已译前缀后还带着待识别的尾词。尾词回改不应抹掉已译边界，
+        // 否则电影字幕会从上一页重播。已有译文和对应原文仍须逐字匹配，同传仍核对完整快照。
+        var confirmed = mode == SpeechMode.Standard && old.Target > 0 && old.Target == previous.Target.Length
+            ? old.Source : previous.Source.Length;
         if (cue.Source > old.Source && cue.Target > old.Target
-            && source.StartsWith(previous.Source, StringComparison.Ordinal)
+            && source.AsSpan().StartsWith(previous.Source.AsSpan(0, confirmed), StringComparison.Ordinal)
             && target.StartsWith(previous.Target, StringComparison.Ordinal))
             return [.. previous.Boundaries, cue];
         if (previous.Boundaries.Length < 2) return [cue];

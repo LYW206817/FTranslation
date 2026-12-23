@@ -211,7 +211,8 @@ public static class SpeechEndpoints
                     var relay = new DashScopeSpeechGateway(gateway.Speech, gateway.ApiKey,
                         ct => standardConnector.ConnectAsync(gateway.Speech, gateway.ApiKey, ct));
                     var standard = translation is null ? null
-                        : new StandardSpeechTranslation(translation, store, database, userId, deviceId, _source);
+                        : new StandardSpeechTranslation(translation, store, database, userId, deviceId, _source,
+                            context.RequestServices.GetRequiredService<ILogger<StandardSpeechTranslation>>());
                     await relay.RelayAsync(socket, userId, deviceId, store, database, _seconds,
                         _quotaId, _source, standard, Release, lifetime.Token).ConfigureAwait(false);
                 }

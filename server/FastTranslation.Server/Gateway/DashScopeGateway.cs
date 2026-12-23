@@ -27,8 +27,8 @@ public sealed class DashScopeGateway(GatewayOptions options, HttpMessageHandler?
         => await SendAsync(options.EffectiveBaseUrl + "/chat/completions", body, ct).ConfigureAwait(false);
 
     // 句级字幕超过尾句时限就保留原文；普通文本仍按原来的不丢回执结算策略。
-    internal Task<GatewayResponse> SendSpeechTranslationAsync(string body, CancellationToken ct)
-        => SendAsync(options.EffectiveBaseUrl + "/chat/completions", body, ct, boundedSpeech: true);
+    internal Task<GatewayResponse> SendSpeechTranslationAsync(StandardSpeechContent content, CancellationToken ct)
+        => SendAsync(options.EffectiveBaseUrl + "/chat/completions", content, boundedSpeech: true, ct);
 
     public async Task<GatewayResponse> SendImageAsync(string body, CancellationToken ct)
         => await SendAsync(options.ImageBaseUrl, body, ct).ConfigureAwait(false);
@@ -85,13 +85,13 @@ public sealed class DashScopeGateway(GatewayOptions options, HttpMessageHandler?
         }
     }
 
-    private async Task<GatewayResponse> SendAsync(string url, string body, CancellationToken ct, bool boundedSpeech = false)
+    private Task<GatewayResponse> SendAsync(string url, string body, CancellationToken ct)
+        => SendAsync(url, new StringContent(body, Encoding.UTF8, "application/json"), boundedSpeech: false, ct);
+
+    private async Task<GatewayResponse> SendAsync(string url, StringContent content, bool boundedSpeech, CancellationToken ct)
     {
+        using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
         ct.ThrowIfCancellationRequested();
-        using var request = new HttpRequestMessage(HttpMethod.Post, url)
-        {
-            Content = new StringContent(body, Encoding.UTF8, "application/json"),
-        };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
 
         int? status = null;
