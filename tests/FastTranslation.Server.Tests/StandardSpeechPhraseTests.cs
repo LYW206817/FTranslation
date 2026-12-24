@@ -2,12 +2,219 @@ using System.Net;
 using System.Net.WebSockets;
 using System.Text.Json;
 using FastTranslation.Server.Domain;
+using FastTranslation.Server.Gateway;
 using Xunit;
 
 namespace FastTranslation.Server.Tests;
 
 public sealed partial class LiveTranslationTests
 {
+    [Fact]
+    public void Standard_joined_draft_keeps_raw_text_and_releases_the_corrected_opening()
+    {
+        var line = new StandardSpeechSentence(1, "zh");
+        const string head = "We picked the hill, the or";
+        const string joined = head + "bit of a new planet";
+        line.Update(head, false, head.Length);
+        Assert.Equal(0, line.Update(joined, false, head.Length));
+        Assert.Equal(head, line.DraftText);
+        Assert.Equal(joined, line.Text);
+        Assert.Equal(0, line.Update(joined + " on our", false, head.Length));
+        Assert.Equal(0, line.FindStableTail(joined));
+        const string corrected = head + " A new planet in our sky";
+        Assert.Equal(head.Length, line.Update(corrected, false, head.Length));
+        Assert.Equal(corrected, line.DraftText);
+        line.Append(head.Length, "我们选了山丘，或者");
+        Assert.Equal(head.Length, line.TranslatedThrough);
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(1, false)]
+    public void Standard_joined_word_does_not_delay_the_previous_sentence_or_hide_a_final(int pause, bool final)
+    {
+        var line = new StandardSpeechSentence(1, "zh");
+        const string first = "We have arrived.";
+        const string old = first + " Come home";
+        const string next = old + "ward after lunch";
+        line.Update(old, false, 0);
+        var cut = line.Update(next, final, pause * old.Length);
+        if (!final) Assert.Equal(first.Length, cut);
+        Assert.Equal(final || pause == 0 ? next : old, line.DraftText);
+        if (final || pause == 0) return;
+        line.Update(next + " tomorrow", false, old.Length);
+        const string full = next + " tomorrow evening";
+        line.Update(full, false, old.Length);
+        Assert.Equal(full, line.DraftText);
+        line.Update(full, true, old.Length);
+        Assert.Equal(full, line.DraftText);
+    }
+
+    [Fact]
+    public void Standard_pause_ignores_leading_silence_and_unaligned_word_times()
+    {
+        const string source = "Hello, the new student";
+        var pause = new StandardSpeechPause();
+        var quiet = new byte[80 * 32];
+        var speech = Enumerable.Repeat((byte)24, quiet.Length).ToArray();
+        var aligned = JsonSerializer.SerializeToElement(new
+        {
+            words = new[] { new { text = "Hello", punctuation = ",", begin_time = 0, end_time = 250 } }
+        });
+        pause.Observe(quiet, 0);
+        pause.Observe(speech, quiet.Length);
+        Assert.Equal(0, pause.WordEnd(source, aligned));
+        pause.Observe(quiet, 2 * quiet.Length);
+        pause.Observe(speech, 3 * quiet.Length);
+        Assert.Equal(5, pause.WordEnd(source, aligned));
+        Assert.Equal(0, pause.WordEnd("Other, words", aligned));
+        Assert.Equal(0, pause.WordEnd(source, default));
+        var malformed = JsonSerializer.SerializeToElement(new
+        {
+            words = new[] { new { text = "Hello", begin_time = "unknown", end_time = 250 } }
+        });
+        Assert.Equal(0, pause.WordEnd(source, malformed));
+    }
+
+    [Theory]
+    [InlineData(80, 230, "and the", "a", true)]
+    [InlineData(80, 230, "and the", "A", true)]
+    [InlineData(80, 230, "the or", "A", true)]
+    [InlineData(80, 230, "the or", "train", false)]
+    [InlineData(80, 230, "and the", "train", false)]
+    [InlineData(80, 230, "from", "the", false)]
+    [InlineData(80, 1800, "and the", "a", false)]
+    [InlineData(0, 230, "and the", "a", false)]
+    public async Task Standard_keeps_an_interrupted_tail_out_of_the_next_phrase(
+        int quietMs, int wordBegin, string fragment, string nextWord, bool separate)
+    {
+        using var factory = new LiveFactory();
+        using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
+        using var model = factory.StandardSocket;
+        using var socket = await OpenStandardAsync(factory, http, model);
+        // 已有短译时，仅给确认的中断 1 秒音频，落在 700 和 1400 ms 两个窗口之间。
+        const string intro = "Take a seat.";
+        var prefix = separate ? intro + " " : "";
+        var translated = separate ? "translated" : "";
+        if (separate)
+        {
+            await DraftAsync(socket, model, intro);
+            await DraftAsync(socket, model, prefix + "We");
+            await CaptionAsync(socket, 1, prefix + "We", translated, false);
+        }
+        // 两侧有声音，静音跨 PCM 包。没有播放器事件，不能靠大写或词间空格猜切换。
+        var pcm = Enumerable.Repeat((byte)24, 32000).ToArray();
+        Array.Clear(pcm, 240 * 32, quietMs * 32);
+        foreach (var packet in pcm.Chunk(1280))
+        {
+            await socket.SendBinaryAsync(packet);
+            await model.ReceiveAsync(new ArraySegment<byte>(new byte[1280]), CancellationToken.None)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        var first = prefix + "We reached the station,";
+        var old = first + " " + fragment;
+        var opening = " " + nextWord + " new route";
+        var full = old + opening + " opened.";
+        await DraftAsync(socket, model, old + opening.ToLowerInvariant(), translated);
+        var words = new[]
+        {
+            new { text = first, begin_time = 10, end_time = 200 },
+            new { text = " " + fragment, begin_time = wordBegin, end_time = wordBegin + 180 },
+            new { text = full[old.Length..], begin_time = 425, end_time = 490 }
+        };
+        await model.SendTextAsync(JsonSerializer.Serialize(new
+        {
+            header = new { @event = "result-generated" },
+            payload = new { output = new { sentence = new { sentence_id = 1, text = full, words } } }
+        }));
+        await CaptionAsync(socket, 1, full, translated, false);
+        translated += "translated";
+        var caption = await CaptionAsync(socket, 1, full, translated, false);
+        var expected = separate ? old : first;
+        Assert.Equal(expected.Length, caption.GetProperty("sourceStart").GetInt32());
+        await model.SendTextAsync(RecognitionFrame(full, true));
+        await CaptionAsync(socket, 1, full, translated, false);
+        await CaptionAsync(socket, 1, full, translated + "translated", true);
+        await FinishPreviewSessionAsync(socket, model);
+        var calls = factory.Upstream.Calls.Select(x => ReadPhrase(x.Body));
+        Assert.Equal([expected[prefix.Length..], full[expected.Length..].Trim()], calls.Skip(separate ? 1 : 0));
+    }
+
+    [Theory]
+    [InlineData("the or", "bit", " A new season", true)]
+    [InlineData("the or", "bit", " a quiet train", false)]
+    [InlineData("the or", "bit", " Alice", false)]
+    [InlineData("we or", "bit", " A new season", false)]
+    [InlineData("the", "me", " A new season", false)]
+    public void Standard_requires_a_timed_interruption_when_recognition_splits_a_glued_word(
+        string fragment, string attached, string correction, bool interrupt)
+    {
+        const string head = "We chose a place,";
+        var old = head + " " + fragment;
+        var draft = old + attached + " appeared";
+        Assert.Equal(head.Length, StandardSpeechBreaks.Find(draft, old + correction, 0));
+        Assert.Equal(interrupt ? old.Length : head.Length,
+            StandardSpeechBreaks.Find(draft, old + correction, 0, old.Length));
+    }
+
+    [Theory]
+    [InlineData("The new lock", ", including its frame, has arrived.")]
+    [InlineData("If we arrive at", " the station early")]
+    [InlineData("When you reach the exit", ",")]
+    [InlineData("They built a small house with", " which materials?")]
+    [InlineData("They scheduled the meeting for 12", ".45 today")]
+    [InlineData("The local guide is Dr", ". Green")]
+    public void Standard_opening_does_not_commit_an_incomplete_phrase(string previous, string change)
+    {
+        Assert.Equal(0, StandardSpeechBreaks.Find(previous, previous + change, 0));
+    }
+
+    [Theory]
+    [InlineData("When we travel together", ", are we ready to leave?", "When we travel together")]
+    [InlineData("Do they practice their new skills", " without reading the notes?", "Do they practice their new skills")]
+    [InlineData("Do the staff still work at the station every single day", "? We are moving.", "Do the staff still work at the station every single day")]
+    public async Task Standard_translates_stable_opening_without_waiting_an_extra_frame(
+        string previous, string added, string phrase)
+    {
+        using var factory = new LiveFactory();
+        using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
+        using var model = factory.StandardSocket;
+        using var socket = await OpenStandardAsync(factory, http, model);
+        await DraftAsync(socket, model, previous);
+        var current = previous + added;
+        await DraftAsync(socket, model, current);
+        var first = await CaptionAsync(socket, 1, current, "translated", false);
+        Assert.Equal(phrase, ReadPhrase(Assert.Single(factory.Upstream.Calls).Body));
+        var tail = added.TrimStart(',', '?', ' ');
+        Assert.Equal(tail, current[first.GetProperty("sourceStart").GetInt32()..].Trim());
+        await model.SendTextAsync(RecognitionFrame(current, true));
+        await CaptionAsync(socket, 1, current, "translated", false);
+        await CaptionAsync(socket, 1, current, "translatedtranslated", true);
+        await FinishPreviewSessionAsync(socket, model);
+        Assert.Equal([phrase, tail], factory.Upstream.Calls.Select(c => ReadPhrase(c.Body)));
+    }
+
+    [Theory]
+    [InlineData("Do the new residents.", " Have access to parking?", "Do the new residents have access to parking?")]
+    [InlineData("Does a young child,", " need an adult?", "Does a young child need an adult?")]
+    [InlineData("Do you agree?", " Have a seat.", "Do you agree?")]
+    [InlineData("Do your best.", " Have a safe trip.", "Do your best.")]
+    [InlineData("Do not stop.", " Have a plan.", "Do not stop.")]
+    [InlineData("We reached the garden.", " Have a look.", "We reached the garden.")]
+    public async Task Standard_keeps_a_short_question_with_its_predicate(string first, string rest, string expected)
+    {
+        using var factory = new LiveFactory();
+        using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
+        using var model = factory.StandardSocket;
+        using var socket = await OpenStandardAsync(factory, http, model);
+        var sentence = first + rest;
+        await DraftAsync(socket, model, sentence);
+        await DraftAsync(socket, model, sentence + " Next");
+        await CaptionAsync(socket, 1, sentence + " Next", "translated", false);
+        Assert.Equal(expected, ReadPhrase(Assert.Single(factory.Upstream.Calls).Body));
+    }
+
     [Fact]
     public async Task Standard_translates_only_stable_additions_and_keeps_one_bill_for_the_audio()
     {
@@ -238,6 +445,8 @@ public sealed partial class LiveTranslationTests
     [InlineData("Travel Journal:", "Travel journal:")]
     [InlineData("Workshop Guide 87:", "Workshop guide 87.")]
     [InlineData("For example,", "For example")]
+    [InlineData("“Let us go!”", "“Let us go.”")]
+    [InlineData("Close the gate.", "Close the gate.”")]
     public async Task Standard_commits_an_early_heading_and_keeps_it_after_formatting_changes(string heading, string revised)
     {
         using var factory = new LiveFactory();
@@ -467,23 +676,84 @@ public sealed partial class LiveTranslationTests
     }
 
     [Fact]
-    public async Task Standard_previews_the_next_stable_clause_after_a_short_audio_window()
+    public async Task Standard_drains_the_latest_stable_tail_after_an_inflight_preview_without_an_extra_draft()
+    {
+        using var factory = new LiveFactory();
+        using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
+        using var model = factory.StandardSocket;
+        using var socket = await OpenStandardAsync(factory, http, model);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory.Upstream.BeforeReplyAsync = (_, ct) =>
+        {
+            entered.TrySetResult();
+            return release.Task.WaitAsync(ct);
+        };
+        const string first = "Lift the lid.";
+        const string second = "Check the seal.";
+        const string prefix = first + " " + second;
+        const string latest = prefix + " Now";
+        try
+        {
+            await DraftAsync(socket, model, first);
+            await DraftAsync(socket, model, first + " Check");
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(4));
+            await SendSpeechSampleAsync(socket, model, 25600);
+            await DraftAsync(socket, model, prefix);
+            await DraftAsync(socket, model, latest);
+            Assert.Single(factory.Upstream.Calls);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+        await CaptionAsync(socket, 1, latest, "translated", false);
+        await CaptionAsync(socket, 1, latest, "translatedtranslated", false);
+        Assert.Equal([first, second], factory.Upstream.Calls.Select(c => ReadPhrase(c.Body)));
+        await FinishPreviewSessionAsync(socket, model);
+    }
+
+    [Fact]
+    public async Task Standard_sends_a_stable_comma_clause_after_the_shorter_phrase_window()
+    {
+        using var factory = new LiveFactory();
+        using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
+        using var model = factory.StandardSocket;
+        using var socket = await OpenStandardAsync(factory, http, model);
+        const string first = "Listen closely.";
+        const string next = "When the bell rings,";
+        const string prefix = first + " " + next;
+        await DraftAsync(socket, model, first);
+        await DraftAsync(socket, model, prefix);
+        await CaptionAsync(socket, 1, prefix, "translated", false);
+        await SendSpeechSampleAsync(socket, model);
+        await SendSpeechSampleAsync(socket, model, 12800);
+        await DraftAsync(socket, model, prefix + " leave", "translated");
+        await CaptionAsync(socket, 1, prefix + " leave", "translatedtranslated", false);
+        Assert.Equal([first, next], factory.Upstream.Calls.Select(c => ReadPhrase(c.Body)));
+        await FinishPreviewSessionAsync(socket, model);
+    }
+
+    [Theory]
+    [InlineData("Open the map.")]
+    [InlineData("“Open the map.”")]
+    [InlineData("(Open the map!)")]
+    public async Task Standard_previews_the_next_stable_clause_after_a_short_audio_window(string second)
     {
         using var factory = new LiveFactory();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
         const string first = "Collect your badge.";
-        const string second = "Open the map.";
-        const string prefix = first + " " + second;
+        var prefix = first + " " + second;
         factory.Upstream.Responder = (_, body) => PhraseResponse(ReadPhrase(body) == first ? "领证。" : "展开地图。");
         await DraftAsync(socket, model, first);
         await DraftAsync(socket, model, prefix);
         await CaptionAsync(socket, 1, prefix, "领证。", false);
 
-        await SendSpeechSampleAsync(socket, model);
+        await SendSpeechSampleAsync(socket, model, 16000);
         await DraftAsync(socket, model, prefix + " We", "领证。");
-        // 一秒内仍合并；再送 200 ms 原始音频，不靠等待墙钟或等终稿放行。
+        // 500 ms 时仍合并；再送 200 ms 原始音频，不靠等待墙钟或等终稿放行。
         await SendSpeechSampleAsync(socket, model, 6400);
         var draft = prefix + " We are";
         await DraftAsync(socket, model, draft, "领证。");
@@ -536,6 +806,14 @@ public sealed partial class LiveTranslationTests
     }
 
     [Theory]
+    [InlineData("\"Listen.\"", " A new show,", " starting tonight.")]
+    [InlineData("“Are we ready?”", " Next week,", " we return.")]
+    [InlineData("(Keep it safe!)", " A new guide,", " for new arrivals.")]
+    [InlineData("「明白了。」", "下一站，", "请下车。")]
+    [InlineData("Go!", " Breaking news,", " from the harbor.")]
+    [InlineData("Wait?!", " Here are the rules,", " one at a time.")]
+    [InlineData("We met Dr. Brown.", " New arrivals,", " please wait.")]
+    [InlineData("The reading is 12.75.", " Next time,", " check again.")]
     [InlineData("The guide closed the museum.", " Across town,", " a parade began.")]
     [InlineData("The pilot left the terminal,", " \"Summer Rain\" starts tonight.", " Doors open soon.")]
     [InlineData("最后一班车已到站。", "今天下午，", "欢迎来参观。")]
@@ -572,13 +850,94 @@ public sealed partial class LiveTranslationTests
         await DraftAsync(socket, model, first);
         await DraftAsync(socket, model, first + " " + second);
         await CaptionAsync(socket, 1, first + " " + second, "锁好门。", false);
-        await SendSpeechSampleAsync(socket, model);
+        await SendSpeechSampleAsync(socket, model, 19200); // 600 ms，仍在完整句合并窗口内。
         var final = first + " " + second + " " + tail;
         await DraftAsync(socket, model, final, "锁好门。");
         await model.SendTextAsync(RecognitionFrame(final, true));
         await CaptionAsync(socket, 1, final, "锁好门。", false);
         await CaptionAsync(socket, 1, final, "锁好门。往北走。再左转。", true);
         Assert.Equal([first, second + " " + tail], factory.Upstream.Calls.Select(c => ReadPhrase(c.Body)));
+    }
+
+    [Fact]
+    public async Task Standard_revision_continues_before_final_without_retranslating_the_prefix()
+    {
+        using var factory = new LiveFactory();
+        using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
+        using var model = factory.StandardSocket;
+        using var socket = await OpenStandardAsync(factory, http, model);
+        const string head = "Open your map.";
+        const string wrong = "Take the ferry.";
+        const string revised = "Take the subway.";
+        const string next = "Get off downtown.";
+        factory.Upstream.Responder = (_, body) => PhraseResponse(ReadPhrase(body) switch
+        {
+            head => "打开地图。",
+            wrong => "坐船。",
+            revised => "坐地铁。",
+            next => "在市区下车。",
+            _ => "unexpected"
+        });
+        await DraftAsync(socket, model, head);
+        await DraftAsync(socket, model, head + " " + wrong);
+        await CaptionAsync(socket, 1, head + " " + wrong, "打开地图。", false);
+        await AdvanceAudioAsync(socket, model);
+        var stale = head + " " + wrong + " Get";
+        await DraftAsync(socket, model, stale, "打开地图。");
+        await CaptionAsync(socket, 1, stale, "打开地图。坐船。", false);
+        await AdvanceAudioAsync(socket, model);
+        var prefix = head + " " + revised;
+        await model.SendTextAsync(RecognitionFrame(prefix + " Get"));
+        var all = prefix + " " + next;
+        await DraftAsync(socket, model, all, "打开地图。");
+        var early = await CaptionAsync(socket, 1, all, "打开地图。坐地铁。", false);
+        Assert.Equal(prefix.Length, early.GetProperty("sourceStart").GetInt32());
+        await model.SendTextAsync(RecognitionFrame(all, true));
+        await CaptionAsync(socket, 1, all, "打开地图。坐地铁。", false);
+        await CaptionAsync(socket, 1, all, "打开地图。坐地铁。在市区下车。", true);
+        await FinishPreviewSessionAsync(socket, model);
+        Assert.Equal([head, wrong, revised, next], factory.Upstream.Calls.Select(c => ReadPhrase(c.Body)));
+    }
+
+    [Fact]
+    public async Task Standard_revision_ignores_a_single_unstable_change()
+    {
+        using var factory = new LiveFactory();
+        using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
+        using var model = factory.StandardSocket;
+        using var socket = await OpenStandardAsync(factory, http, model);
+        const string first = "Take the stairs.";
+        await DraftAsync(socket, model, first);
+        await DraftAsync(socket, model, first + " Go");
+        await CaptionAsync(socket, 1, first + " Go", "translated", false);
+        await model.SendTextAsync(RecognitionFrame("Take the lift. Go"));
+        await DraftAsync(socket, model, first + " Go left.", "translated");
+        await model.SendTextAsync(RecognitionFrame(first + " Go left.", true));
+        await CaptionAsync(socket, 1, first + " Go left.", "translated", false);
+        await CaptionAsync(socket, 1, first + " Go left.", "translatedtranslated", true);
+        await FinishPreviewSessionAsync(socket, model);
+        Assert.Equal([first, "Go left."], factory.Upstream.Calls.Select(c => ReadPhrase(c.Body)));
+    }
+
+    [Theory]
+    [InlineData("North winds carry snow across the frozen valley while early trains cross several bridges before sunrise and return later", "North winds carry snow across the frozen valley")]
+    [InlineData("清晨出发的列车穿过山谷缓慢前行着旅客透过车窗望见远方平静的湖面和树木", "清晨出发的列车穿过山谷缓慢前行着")]
+    public async Task Standard_revision_bounds_a_long_stable_run_without_punctuation(string source, string part)
+    {
+        using var factory = new LiveFactory();
+        using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
+        using var model = factory.StandardSocket;
+        using var socket = await OpenStandardAsync(factory, http, model);
+        await DraftAsync(socket, model, source);
+        var all = source + " today";
+        await DraftAsync(socket, model, all);
+        await CaptionAsync(socket, 1, all, "translated", false);
+        Assert.Equal(part, ReadPhrase(Assert.Single(factory.Upstream.Calls).Body));
+        await model.SendTextAsync(RecognitionFrame(all, true));
+        await CaptionAsync(socket, 1, all, "translated", false);
+        await CaptionAsync(socket, 1, all, "translatedtranslated", true);
+        await FinishPreviewSessionAsync(socket, model);
+        Assert.Equal(all[part.Length..].Trim(), ReadPhrase(factory.Upstream.Calls.Last().Body));
     }
 
     private static async Task FinishPreviewSessionAsync(WebSocket socket, WebSocket model)

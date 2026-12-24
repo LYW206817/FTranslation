@@ -259,6 +259,20 @@ public sealed partial class LiveTranslationTests
         Assert.Equal(before.RemainingMonthlyChars - seconds * 50, after.RemainingMonthlyChars);
     }
 
+    [Fact]
+    public async Task Standard_shortens_the_asr_silence_window_only_for_the_streaming_model()
+    {
+        using var factory = new LiveFactory();
+        using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
+        using var model = factory.StandardSocket;
+        using var socket = await ConnectAsync(factory, http, "/v1/asr/standard");
+        await socket.SendTextAsync("""{"type":"start","sampleRate":16000,"targetLanguage":"zh"}""");
+        using var request = JsonDocument.Parse(await model.ReceiveTextAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+        var payload = request.RootElement.GetProperty("payload");
+        Assert.Equal("qwen-audio-3.1-asr-flash-streaming", payload.GetProperty("model").GetString());
+        Assert.Equal(200, payload.GetProperty("parameters").GetProperty("max_sentence_silence").GetInt32());
+    }
+
     private static async Task<WebSocket> OpenStandardAsync(LiveFactory factory, HttpClient http, WebSocket model)
     {
         var socket = await ConnectAsync(factory, http, "/v1/asr/standard");

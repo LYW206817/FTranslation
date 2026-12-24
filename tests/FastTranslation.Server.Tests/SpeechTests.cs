@@ -405,6 +405,7 @@ public sealed class DashScopeSpeechRelayTests
         Assert.Contains(AsrModel, runTask);
         Assert.Contains("\"sample_rate\":16000", runTask);
         Assert.DoesNotContain("language_hints", runTask);
+        Assert.DoesNotContain("max_sentence_silence", runTask);
 
         // 上游回 task-started → relay 给客户端 ready。
         await session.Upstream.SendTextAsync("{\"header\":{\"event\":\"task-started\"},\"payload\":{}}");

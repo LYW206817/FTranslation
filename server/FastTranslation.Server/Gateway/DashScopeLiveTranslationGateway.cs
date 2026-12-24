@@ -115,7 +115,8 @@ internal sealed class DashScopeLiveTranslationGateway(SpeechOptions options, ILi
                     input = new
                     {
                         format = new { type = "pcm", sample_rate = 16000 },
-                        turn_detection = new { type = "server_vad" }
+                        // v274：短视频切换常只有几百毫秒的停顿。仅同传用百炼 server_vad 的最短有效静音时长，连续音频仍由模型判句。
+                        turn_detection = new { type = "server_vad", silence_duration_ms = 200 }
                     }
                 },
                 translation = new { language = _targetLanguage }

@@ -9,12 +9,20 @@ internal sealed class StandardSpeechSentence(int id, string language)
     private readonly record struct Segment(string Phrase, int Source, int Target);
     private readonly List<Segment> _ends = [];
     private int _matched;
+    private int _pausedWord;
+    private int _joinedDrafts;
     private string _failedPhrase = "";
     private string _target = "";
 
     internal string Text { get; private set; } = "";
+    internal string DraftText => _joinedDrafts > 0 && _pausedWord > TranslatedThrough ? Text[.._pausedWord] : Text;
     internal int TranslatedThrough => _ends.Count == 0 ? 0 : _ends[^1].Source;
+    internal int Revision { get; private set; }
     internal bool IsAligned => _matched == _ends.Count;
+
+    // 先由两份草稿选出可发的切点。停顿本身不能触发请求。
+    internal bool IsFastBoundary(int end) => TranslatedThrough == 0 || end == _pausedWord
+        || StandardSpeechBreaks.IsSentenceBoundary(Text.AsSpan(0, end), Text.AsSpan(end));
 
     // 识别器有时会收回草稿尾词，只补一个句号。不要为标点单独发请求或替它显示“未翻译”。
     internal bool HasPendingText
@@ -28,15 +36,59 @@ internal sealed class StandardSpeechSentence(int id, string language)
         }
     }
 
-    internal int Update(string text, bool final)
+    internal int Update(string text, bool final, int pausedWord)
     {
         // v264：停顿符回改会使前后两帧的原文起点不同。各自跳过已译部分，再直接比较未译尾段。
-        var previous = IsAligned ? Text.AsSpan(PreviewStart()) : default;
+        var matched = _matched;
+        var aligned = IsAligned;
+        var previousStart = aligned ? PreviewStart() : MatchedEnd;
+        var previous = Text.AsSpan(previousStart);
+        // 静音横跨上帧的最后一个词，新帧却紧贴它追加字母。只暂缓未确认的后缀，
+        // 最多两帧。回改对齐仍用完整原文，遇到正常词界或终稿立即恢复。
+        bool joined = !final && pausedWord > previousStart && pausedWord < text.Length
+            && (Text.Length == pausedWord || _joinedDrafts == 1 && _pausedWord == pausedWord)
+            && char.IsAsciiLetter(text[pausedWord - 1]) && char.IsAsciiLetterLower(text[pausedWord])
+            && Text.AsSpan().StartsWith(text.AsSpan(0, pausedWord), StringComparison.Ordinal);
+        _joinedDrafts = joined ? _joinedDrafts + 1 : 0;
         Text = text;
+        _pausedWord = pausedWord;
         AlignSegments();
-        if (final || !IsAligned) return TranslatedThrough;
+        if (final) return TranslatedThrough;
+        if (!IsAligned)
+        {
+            // 一帧的误改可能自行恢复。两帧都在同一片失配、修订内容已有稳定切点时，
+            // 只撤销从这片开始的译文。不能等整条发言结束才恢复短译。
+            if (aligned || matched != _matched) return TranslatedThrough;
+            var boundary = FindBoundary(previous, MatchedEnd);
+            if (boundary <= MatchedEnd) return TranslatedThrough;
+            TrimMismatchedSuffix();
+            return boundary;
+        }
+        if (!aligned) return TranslatedThrough;
         var start = PreviewStart();
-        var end = StandardSpeechBreaks.Find(previous, text, start);
+        var end = FindBoundary(previous, start);
+        return end > start ? end : TranslatedThrough;
+    }
+
+    private int FindBoundary(ReadOnlySpan<char> previous, int start)
+    {
+        var end = StandardSpeechBreaks.Find(previous, Text, start, _pausedWord);
+        if (_joinedDrafts == 0 || end <= start) return end;
+        // 不让逗号先把残词甩给下句。已完整的前一句仍可直接发出。
+        if (end > _pausedWord || (Text[end - 1] == ',' &&
+            StandardSpeechBreaks.IsArticleAndConjunction(Text.AsSpan(end, _pausedWord - end))))
+            return start;
+        return end;
+    }
+
+    internal int FindStableTail(string previous)
+    {
+        if (!IsAligned) return TranslatedThrough;
+        var start = PreviewStart();
+        // 仅在上一帧也含有这段已译前缀时再切分。回改和失败不触发原地重试。
+        if (!previous.AsSpan().StartsWith(Text.AsSpan(0, start), StringComparison.Ordinal))
+            return TranslatedThrough;
+        var end = FindBoundary(previous.AsSpan(start), start);
         return end > start ? end : TranslatedThrough;
     }
 
@@ -69,11 +121,15 @@ internal sealed class StandardSpeechSentence(int id, string language)
         _failedPhrase = phrase[..end];
     }
 
-    internal void ReconcileFinal()
+    private int MatchedEnd => _matched == 0 ? 0 : _ends[_matched - 1].Source;
+
+    internal void TrimMismatchedSuffix()
     {
         // v262：识别器可能把已经稳定的词改写。只退到首个不匹配片段之前，
         // 成功且仍匹配的译文不重译；不确定的草稿不能清掉正在读的中文。
         if (IsAligned) return;
+        Revision++;
+        _failedPhrase = "";
         _ends.RemoveRange(_matched, _ends.Count - _matched);
         _target = _matched == 0 ? "" : _target[.._ends[^1].Target];
     }
@@ -90,14 +146,17 @@ internal sealed class StandardSpeechSentence(int id, string language)
         _matched++;
     }
 
-    internal Task SendAsync(WebSocket client, bool final, CancellationToken ct)
+    internal Task SendAsync(WebSocket client, bool final, CancellationToken ct) =>
+        SendAsync(client, final, false, ct);
+
+    internal Task SendAsync(WebSocket client, bool final, bool recovered, CancellationToken ct)
     {
         // 复用完整快照和片段起点：全文能看到新草稿，字幕在下一片有译文前继续显示上一对。
         var index = _ends.Count - (HasPendingText ? 1 : 2);
         var cue = index < 0 ? default : _ends[index];
         var frame = JsonSerializer.Serialize(new
         {
-            type = "caption", id, text = Text, target = _target, final,
+            type = "caption", id, text = final ? Text : DraftText, target = _target, final, recovered,
             sourceStart = cue.Source, targetStart = cue.Target
         });
         return DashScopeSpeechGateway.SendTextAsync(client, frame, ct);

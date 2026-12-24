@@ -10,6 +10,7 @@
     <!-- 只链接纯规则源码，避免两端规则漂移，不引入客户端程序集依赖。 -->
     <Compile Include="..\..\src\FastTranslation.Core\LanguageCatalog.cs" Link="Gateway\LanguageCatalog.cs" />
     <Compile Include="..\..\src\FastTranslation.Core\Speech\LiveTargetCodes.cs" Link="Gateway\LiveTargetCodes.cs" />
+    <Compile Include="..\..\src\FastTranslation.Core\Speech\StandardSpeechBoundary.cs" Link="Gateway\StandardSpeechBoundary.cs" />
     <Compile Include="..\..\src\FastTranslation.Core\Speech\SpeechTermsProtocol.cs" Link="Gateway\SpeechTermsProtocol.cs" />
     <Compile Include="..\..\src\FastTranslation.Core\Account\EmailSyntax.cs" Link="Auth\EmailSyntax.cs" />
     <Compile Include="..\..\src\FastTranslation.Core\Notes\NoteClassifier.cs" Link="Domain\NoteClassifier.cs" />

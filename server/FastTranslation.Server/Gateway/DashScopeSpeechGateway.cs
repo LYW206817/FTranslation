@@ -134,6 +134,7 @@ public sealed class DashScopeSpeechGateway
                     var count = (int)Math.Min(received.Count, usage.AvailableBytes);
                     await _upstream.SendAsync(new ArraySegment<byte>(_buffer, 0, count),
                         WebSocketMessageType.Binary, received.EndOfMessage || count == usage.AvailableBytes, ct).ConfigureAwait(false);
+                    standard?.Pause.Observe(_buffer.AsSpan(0, count), usage.SentBytes);
                     usage.Sent(count);
                     if (usage.AvailableBytes == 0)
                     {
@@ -215,11 +216,14 @@ public sealed class DashScopeSpeechGateway
             var hints = string.Equals(language, "auto", StringComparison.Ordinal)
                 ? string.Empty
                 : ",\"language_hints\":[" + JsonSerializer.Serialize(language) + "]";
+            // 仅调整标准翻译的流式识别。保留旧识别端点及其他模型的默认参数。
+            var silence = standard is not null && gateway._options.Model == "qwen-audio-3.1-asr-flash-streaming"
+                ? ",\"max_sentence_silence\":200" : string.Empty;
             var frame = "{\"header\":{\"action\":\"run-task\",\"task_id\":\"" + _taskId
                 + "\",\"streaming\":\"duplex\"},\"payload\":{\"task_group\":\"audio\",\"task\":\"asr\","
                 + "\"function\":\"recognition\",\"model\":\"" + gateway._options.Model
                 + "\",\"parameters\":{\"format\":\"pcm\",\"sample_rate\":"
-                + sampleRate.ToString(CultureInfo.InvariantCulture) + hints + "},\"input\":{}}}";
+                + sampleRate.ToString(CultureInfo.InvariantCulture) + hints + silence + "},\"input\":{}}}";
             return SendTextAsync(upstream, frame, ct);
         }
 
@@ -235,7 +239,8 @@ public sealed class DashScopeSpeechGateway
         private bool _settled;
         private volatile bool _finishing;
         internal void StopProgress() => _finishing = true;
-        internal TimeSpan AudioSent => TimeSpan.FromSeconds((double)Interlocked.Read(ref _sentBytes) / BytesPerSecond);
+        internal long SentBytes => Interlocked.Read(ref _sentBytes);
+        internal TimeSpan AudioSent => TimeSpan.FromSeconds((double)SentBytes / BytesPerSecond);
         internal long AvailableBytes => isStandard ? (long)sessionSeconds * BytesPerSecond - _sentBytes : long.MaxValue;
         internal void Sent(int bytes) => Interlocked.Add(ref _sentBytes, bytes);
 
@@ -311,8 +316,9 @@ public sealed class DashScopeSpeechGateway
                 var reading = upstream.ReceiveAsync(new ArraySegment<byte>(buffer), ct);
                 // v262：短句 MT 不得卡住原文。完成通知和识别帧由同一处串行写客户端，
                 // 即使上游正停顿，也不必等下一帧语音才显示已返回的译文。
-                if (standard?.Pending is { } pending && await Task.WhenAny(pending, reading).ConfigureAwait(false) == pending)
-                    await standard.CompletePreviewAsync(client, ct).ConfigureAwait(false);
+                // v269：短译完成可能紧接着派发下一片，仍复用同一次读取，不等识别器再说一句。
+                while (standard?.Pending is { } pending && await Task.WhenAny(pending, reading).ConfigureAwait(false) == pending)
+                    await standard.CompleteReadyAsync(client, ct).ConfigureAwait(false);
                 var received = await reading.ConfigureAwait(false);
                 if (received.MessageType == WebSocketMessageType.Close) return false;
                 if (received.MessageType != WebSocketMessageType.Text) continue;
@@ -329,7 +335,11 @@ public sealed class DashScopeSpeechGateway
                 textBuffer.SetLength(0);
                 var root = json.RootElement;
                 if (root.Field("header").Field("event") is not { ValueKind: JsonValueKind.String } evt) continue;
-                if (evt.GetString() == "task-finished") return true;
+                if (evt.GetString() == "task-finished")
+                {
+                    if (standard is not null) await standard.FinishRecoveryAsync(client, ct).ConfigureAwait(false);
+                    return true;
+                }
                 if (!await ForwardEventAsync(client, root, evt.GetString(), usage, standard, rate, ct).ConfigureAwait(false))
                     return false;
             }
@@ -340,7 +350,7 @@ public sealed class DashScopeSpeechGateway
         }
         finally
         {
-            if (standard is not null) await standard.CancelPreviewAsync().ConfigureAwait(false);
+            if (standard is not null) await standard.CancelPendingAsync().ConfigureAwait(false);
         }
         return false;
     }
@@ -361,7 +371,10 @@ public sealed class DashScopeSpeechGateway
                     // 翻译或下行可能超时；先记录上游用量，进度回执发累计秒数而非增量。
                     var progress = TryReadUsage(root, out var observed) ? usage.Observe(observed) : null;
                     if (TryReadSentence(root, out var id, out var text, out var done))
-                        await standard.SendCaptionAsync(client, id, text, done, usage.AudioSent, ct).ConfigureAwait(false);
+                    {
+                        var pausedWord = done ? 0 : standard.Pause.WordEnd(text, root.Field("payload").Field("output").Field("sentence"));
+                        await standard.SendCaptionAsync(client, id, text, done, usage.AudioSent, pausedWord, ct).ConfigureAwait(false);
+                    }
                     if (progress is { } seconds)
                         await SendTextAsync(client, JsonSerializer.Serialize(new { type = "usage", seconds }), ct)
                             .ConfigureAwait(false);

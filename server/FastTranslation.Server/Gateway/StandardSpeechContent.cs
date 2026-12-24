@@ -17,15 +17,17 @@ internal sealed class StandardSpeechContent(string body) : StringContent(body, E
         return base.SerializeToStreamAsync(stream, context, cancellationToken);
     }
 
-    internal void LogTiming(ILogger logger, int status, bool isPreview, bool isCanceled, bool hasTranslation)
+    internal void LogTiming(ILogger logger, int status, string attempt, bool canceled, bool deadlineReached, bool hasTranslation)
     {
         var writing = Volatile.Read(ref _writing);
         var end = Stopwatch.GetTimestamp();
         var setup = Stopwatch.GetElapsedTime(_started, writing == 0 ? end : writing);
         // 请求没有进入正文写入阶段时，后半段没有样本，不能记成零耗时。
         long? transferMs = writing == 0 ? null : (long)Stopwatch.GetElapsedTime(writing, end).TotalMilliseconds;
-        logger.LogInformation(
-            "Standard MT preview={Preview} status={Status} canceled={Canceled} translated={Translated} setupMs={SetupMs} writeToResultMs={WriteToResultMs}",
-            isPreview, status, isCanceled, hasTranslation, (long)setup.TotalMilliseconds, transferMs);
+        var outcome = hasTranslation ? "ok" : canceled ? "canceled" : deadlineReached ? "timeout"
+            : status is >= 200 and < 300 ? "empty" : "upstream";
+        logger.Log(hasTranslation || canceled ? LogLevel.Information : LogLevel.Warning,
+            "Standard MT attempt={Attempt} status={Status} outcome={Outcome} setupMs={SetupMs} writeToResultMs={WriteToResultMs}",
+            attempt, status, outcome, (long)setup.TotalMilliseconds, transferMs);
     }
 }

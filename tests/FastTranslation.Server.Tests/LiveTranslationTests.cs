@@ -53,7 +53,10 @@ public sealed partial class LiveTranslationTests
         Assert.Equal("text", Assert.Single(session.GetProperty("output_modalities").EnumerateArray()).GetString());
         Assert.Equal("zh", session.GetProperty("translation").GetProperty("language").GetString());
         Assert.Equal(16000, session.GetProperty("audio").GetProperty("input").GetProperty("format").GetProperty("sample_rate").GetInt32());
-        Assert.Equal("server_vad", session.GetProperty("audio").GetProperty("input").GetProperty("turn_detection").GetProperty("type").GetString());
+        var detection = session.GetProperty("audio").GetProperty("input").GetProperty("turn_detection");
+        Assert.Equal("server_vad", detection.GetProperty("type").GetString());
+        Assert.Equal(200, detection.GetProperty("silence_duration_ms").GetInt32());
+        Assert.False(session.TryGetProperty("turn_detection", out _));
         Assert.False(session.GetProperty("audio").TryGetProperty("output", out _));
         await upstream.SendTextAsync("""{"type":"session.created","session":{"output_modalities":["text","audio"]}}""");
         await upstream.SendTextAsync(Updated);
