@@ -53,13 +53,16 @@ public sealed partial class SpeechWindow
         DpiChanged += (_, _) => ScheduleFit();
         SourceInitialized += (_, _) => SystemEvents.DisplaySettingsChanged += DisplaySettingsChanged;
         _pageTimer.Tick += PageTimer_Tick;
-        _draftTimer.Tick += DraftTimer_Tick;
+        _holdTimer.Tick += HoldTimer_Tick;
+        _readingTimer.Tick += ReadingTimer_Tick;
         Closed += (_, _) =>
         {
+            ResetLiveReading();
+            _readingTimer.Tick -= ReadingTimer_Tick;
+            ResetCaptionHold();
+            _holdTimer.Tick -= HoldTimer_Tick;
             ResetPages();
             _pageTimer.Tick -= PageTimer_Tick;
-            ResetDraft();
-            _draftTimer.Tick -= DraftTimer_Tick;
             SystemEvents.DisplaySettingsChanged -= DisplaySettingsChanged;
             _timer.Stop();
         };
@@ -70,16 +73,41 @@ public sealed partial class SpeechWindow
         // 最窄时优先保住拖动区和全部会话操作，完整状态仍可在拖动区悬停查看。
         UsageText.Visibility = ActualWidth < 596 ? Visibility.Collapsed : Visibility.Visible;
         ElapsedText.Visibility = ActualWidth < 461 ? Visibility.Collapsed : Visibility.Visible;
-        // v229：大字号不能再按默认行高预留两行，否则最矮窗口会截掉译文。单语时把空出的高度留给主行。
         var compact = ActualHeight < 152 || ActualWidth < CompactWidth;
         var scale = FontScaleSlider.Value / 100;
-        MovieSource.FontSize = (compact ? 14 : 16) * scale;
-        MovieTarget.FontSize = (compact ? 17 : 21) * scale;
-        var available = (ActualHeight - CaptionInsets) / scale;
-        MovieSource.MaxLines = Math.Max(1, (int)(available / (compact ? CompactPairHeight : PairHeight)));
-        MovieTarget.MaxLines = MovieSource.Visibility == Visibility.Visible
-            ? MovieSource.MaxLines
-            : Math.Max(1, (int)(available / (compact ? 24 : 29)));
+        var standard = Mode == SpeechMode.Standard;
+        var sourceSize = compact ? 14 : 16;
+        var targetSize = compact ? 17 : 21;
+        // 全文可以滚动，保留设定的比例。动态更新字号，不重建已划选的文本框。
+        if (!Equals(Resources["HistorySourceSize"], sourceSize * scale))
+            Resources["HistorySourceSize"] = sourceSize * scale;
+        if (!Equals(Resources["HistoryTargetSize"], targetSize * scale))
+            Resources["HistoryTargetSize"] = targetSize * scale;
+        // 手动拖到最矮时让三行都可读，不能挤掉预览或让下一行露出半截。
+        var room = Math.Max(1, ActualHeight - CaptionInsets);
+        if (standard && ActualHeight >= MovieMinHeight)
+            scale = Math.Min(scale, (room - 8) / ((2 * sourceSize + targetSize) * 1.4));
+        MovieSource.FontSize = MovieNext.FontSize = sourceSize * scale;
+        MovieTarget.FontSize = targetSize * scale;
+        MovieNext.Visibility = standard ? Visibility.Visible : Visibility.Collapsed;
+        if (standard)
+        {
+            var sourceHeight = Math.Ceiling(MovieSource.FontSize * 1.4);
+            var targetHeight = Math.Ceiling(MovieTarget.FontSize * 1.4);
+            var lines = Math.Max(1, (int)((room - sourceHeight - 6) / (sourceHeight + targetHeight)));
+            MovieSource.MaxLines = MovieTarget.MaxLines = lines;
+            MovieSourceSlot.Height = lines * sourceHeight;
+            MovieTargetSlot.Height = lines * targetHeight;
+        }
+        else
+        {
+            MovieSourceSlot.Height = MovieTargetSlot.Height = double.NaN;
+            var available = room / scale;
+            MovieSource.MaxLines = Math.Max(1, (int)(available / (compact ? CompactPairHeight : PairHeight)));
+            MovieTarget.MaxLines = MovieSource.Visibility == Visibility.Visible
+                ? MovieSource.MaxLines
+                : Math.Max(1, (int)(available / (compact ? 24 : 29)));
+        }
         FollowLiveCaption();
     }
 
@@ -95,7 +123,11 @@ public sealed partial class SpeechWindow
             _followQueued = false;
             if (!IsVisible || !IsMovie || SelectedCaption() is not null) return;
             // v266：等本帧绑定、排版完成才承认已显示；写入历史列表不等于电影字幕已上屏。
-            if (Mode == SpeechMode.Standard) _presentedStandard = MoviePanel.DataContext as SpeechLineRow;
+            if (Mode == SpeechMode.Standard)
+            {
+                RememberPresentation(MoviePanel.DataContext as SpeechLineRow);
+                Follow(MovieNext);
+            }
             if (FollowStandardPages()) return;
             Follow(MovieSource);
             Follow(MovieTarget);
@@ -112,11 +144,12 @@ public sealed partial class SpeechWindow
 
     private void UpdateControls()
     {
-        var show = !IsMovie || !_running || IsMouseOver || _keyboardNavigation || AppearancePopup.IsOpen || MoviePanel.DataContext is null;
+        var empty = IsMovie ? MoviePanel.DataContext is null : _lines.Count == 0;
+        var show = empty || !_running || IsMouseOver || _keyboardNavigation || AppearancePopup.IsOpen;
         ControlsBar.Visibility = show ? Visibility.Visible : Visibility.Hidden;
         // 隐藏操作栏后只衬文字所在的区域，同语种收成一行时衬底也一起收窄。
         var top = ControlsBar.ActualHeight + ControlsBar.Margin.Top + ControlsBar.Margin.Bottom;
-        var inset = Math.Max(0, (ActualHeight - top - MoviePanel.ActualHeight) / 2 - 16);
+        var inset = IsMovie ? Math.Max(0, (ActualHeight - top - MoviePanel.ActualHeight) / 2 - 16) : 0;
         Backdrop.Margin = show ? default : new Thickness(0, top + inset, 0, inset);
     }
 
@@ -131,17 +164,12 @@ public sealed partial class SpeechWindow
         MoviePanel.Visibility = movie ? Visibility.Visible : Visibility.Collapsed;
         LineScroll.Visibility = movie ? Visibility.Collapsed : Visibility.Visible;
         ModeButton.Content = movie ? "全文" : "字幕";
-        Backdrop.SetResourceReference(Border.BackgroundProperty, movie ? "CinemaBackdropBrush" : "SurfaceBrush");
-        Backdrop.BorderThickness = movie ? default : new Thickness(1);
-        Backdrop.SetResourceReference(Border.BorderBrushProperty, "HairBrush");
-        StateText.SetResourceReference(TextBlock.ForegroundProperty,
-            movie ? "CinemaSecondaryBrush" : "TextPrimaryBrush");
         // 以底边中点为锚切换，避免切到更高的全文视图后操作区落到任务栏外。
         Place(monitor, anchor, size);
         RefreshView();
         if (!movie)
         {
-            ResetDraft();
+            ResetLiveReading();
             ResetPages();
             LineScroll.ScrollToEnd();
         }

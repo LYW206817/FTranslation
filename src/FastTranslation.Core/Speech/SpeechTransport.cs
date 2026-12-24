@@ -43,7 +43,8 @@ public sealed record SpeechTransportEvent(
     string Target = "",
     CaptionStart Cue = default,
     string? TargetLanguage = null,
-    int? CharsPerSecond = null);
+    int? CharsPerSecond = null,
+    bool Recovered = false);
 
 /// <summary>
 /// 语音会话的传输抽象。接口签名不出现 WebSocket 类型,把「帧怎么说」留给实现;

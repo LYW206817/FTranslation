@@ -156,6 +156,18 @@ public sealed class WasapiLoopbackCapture : IDisposable
         }
     }
 
+    internal enum PacketAction { Read, Wait, Rebind }
+
+    internal static PacketAction PacketState(int hr, string api)
+    {
+        if (hr == 0) return PacketAction.Read;
+        // 原取包循环只把 DEVICE_INVALIDATED 报给上层，其他状态也会退出，却被当成正常停止。
+        if (hr == NativeMethodsAudio.AUDCLNT_S_BUFFER_EMPTY) return PacketAction.Wait;
+        if (hr is NativeMethodsAudio.AUDCLNT_E_DEVICE_INVALIDATED or NativeMethodsAudio.AUDCLNT_E_RESOURCES_INVALIDATED)
+            return PacketAction.Rebind;
+        throw new InvalidOperationException($"{api} failed: 0x{hr:X8}");
+    }
+
     /// <summary>取包循环，返回是否因设备失效退出（false = 正常停止）。</summary>
     private bool CaptureLoop(NativeMethodsAudio.IAudioCaptureClient capture, AutoResetEvent bufferReady, int blockAlign)
     {
@@ -173,23 +185,27 @@ public sealed class WasapiLoopbackCapture : IDisposable
 
             while (true)
             {
-                int hr = capture.GetNextPacketSize(out int frames);
-                if (hr != 0)
+                var next = PacketState(capture.GetNextPacketSize(out int frames), nameof(capture.GetNextPacketSize));
+                if (next == PacketAction.Rebind) return true;
+                if (next == PacketAction.Wait || frames == 0) break;
+                var read = PacketState(capture.GetBuffer(out var data, out frames, out var flags, out _, out _),
+                    nameof(capture.GetBuffer));
+                if (read == PacketAction.Rebind) return true;
+                if (read == PacketAction.Wait || frames == 0) break;
+                byte[] block;
+                int release;
+                try
                 {
-                    return hr == NativeMethodsAudio.AUDCLNT_E_DEVICE_INVALIDATED;
+                    block = new byte[checked(frames * blockAlign)];
+                    // SILENT 包只认长度，驱动可以不提供有效的样本地址。
+                    if ((flags & NativeMethodsAudio.AUDCLNT_BUFFERFLAGS_SILENT) == 0)
+                        Marshal.Copy(data, block, 0, block.Length);
                 }
-                if (frames == 0)
+                finally
                 {
-                    break;
+                    release = capture.ReleaseBuffer(frames);
                 }
-                hr = capture.GetBuffer(out IntPtr data, out frames, out _, out _, out _);
-                if (hr != 0)
-                {
-                    return hr == NativeMethodsAudio.AUDCLNT_E_DEVICE_INVALIDATED;
-                }
-                var block = new byte[frames * blockAlign];
-                Marshal.Copy(data, block, 0, block.Length);
-                _ = capture.ReleaseBuffer(frames);
+                if (PacketState(release, nameof(capture.ReleaseBuffer)) == PacketAction.Rebind) return true;
                 DataAvailable?.Invoke(block);
             }
         }
@@ -206,6 +222,9 @@ internal static class NativeMethodsAudio
     public const int AUDCLNT_STREAMFLAGS_LOOPBACK = 0x00020000;
     public const int AUDCLNT_STREAMFLAGS_EVENTCALLBACK = 0x00040000;
     public const int AUDCLNT_E_DEVICE_INVALIDATED = unchecked((int)0x88890004);
+    public const int AUDCLNT_E_RESOURCES_INVALIDATED = unchecked((int)0x88890026);
+    public const int AUDCLNT_S_BUFFER_EMPTY = 0x08890001;
+    public const int AUDCLNT_BUFFERFLAGS_SILENT = 0x2;
     public const short WAVE_FORMAT_IEEE_FLOAT = 3;
     public const short WAVE_FORMAT_EXTENSIBLE = unchecked((short)0xFFFE);
     public const int COINIT_MULTITHREADED = 0;

@@ -21,7 +21,8 @@
           <StackPanel>
             <WrapPanel Margin="0,0,0,10">
               <TextBlock Text="翻译模式" Style="{StaticResource FieldLabel}" Width="120" VerticalAlignment="Center"/>
-              <local:FtComboBox x:Name="ModeCombo" Width="200" SelectedValuePath="Tag"
+              <!-- 外扩焦点环需要占用行内空间，窄窗换行时也要保留完整圆角。 -->
+              <local:FtComboBox x:Name="ModeCombo" Width="200" Margin="4" SelectedValuePath="Tag"
                                 AutomationProperties.Name="语音翻译模式" SelectionChanged="ModeCombo_SelectionChanged"/>
             </WrapPanel>
             <TextBlock x:Name="ModeHint" Style="{StaticResource Hint}" Margin="0,0,0,10"/>

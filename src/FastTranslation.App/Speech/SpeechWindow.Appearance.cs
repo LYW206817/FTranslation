@@ -1,6 +1,11 @@
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Effects;
 using FastTranslation.Core;
+using FastTranslation.Core.Speech;
 using FastTranslation.Platform.Windows;
 
 namespace FastTranslation.App.Speech;
@@ -13,13 +18,58 @@ public sealed partial class SpeechWindow
     internal event Action? AppearanceCommitted;
     internal int BackgroundTransparency => (int)TransparencySlider.Value;
     internal int FontScale => (int)FontScaleSlider.Value;
+    internal CaptionColors Colors { get; private set; } = CaptionColors.Default;
 
     internal void SetAppearance(AppSettings settings)
     {
+        if (TextSwatches.Children.Count == 0)
+        {
+            AddSwatches(TextSwatches, CaptionColors.Texts, "文字");
+            AddSwatches(BackgroundSwatches, CaptionColors.Backgrounds, "背景");
+        }
+        ApplyColors(settings.SpeechColors);
         TransparencySlider.Value = settings.SpeechBackgroundTransparency;
         FontScaleSlider.Value = settings.SpeechFontScale;
         // 首次 Show 以 WPF 的 Height 建窗；只改尚未显示的 HWND 会被 XAML 初值覆盖。
         if (!IsLoaded) Height = HeightForFont(Width, Height, FontScale);
+    }
+
+    private void AddSwatches(StackPanel group, IReadOnlyDictionary<string, string> palette, string label)
+    {
+        foreach (var (hex, name) in palette)
+        {
+            var button = new RadioButton
+            {
+                Tag = hex, ToolTip = name, Style = (Style)FindResource("CaptionSwatch"),
+                Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex))
+            };
+            AutomationProperties.SetName(button, label + " · " + name);
+            button.Checked += Swatch_Checked;
+            group.Children.Add(button);
+        }
+    }
+
+    private void Swatch_Checked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton { Tag: string hex } button) return;
+        var chosen = button.Parent == TextSwatches ? Colors.WithText(hex) : Colors.WithBackground(hex);
+        if (chosen != Colors) ApplyColors(chosen);
+    }
+
+    private void ApplyColors(CaptionColors colors)
+    {
+        Colors = colors;
+        ThemeBridge.SetCaptionColors(Resources, colors);
+        // 全文只对滚动视口投影，长记录不逐段创建效果。
+        var shadow = new DropShadowEffect
+        {
+            Color = colors.UsesLightBackground() ? System.Windows.Media.Colors.White : System.Windows.Media.Colors.Black,
+            Opacity = 0.9, BlurRadius = 4, ShadowDepth = 1, Direction = 270
+        };
+        shadow.Freeze();
+        MoviePanel.Effect = LineScroll.Effect = shadow;
+        foreach (RadioButton choice in TextSwatches.Children) choice.IsChecked = Equals(choice.Tag, colors.Text);
+        foreach (RadioButton choice in BackgroundSwatches.Children) choice.IsChecked = Equals(choice.Tag, colors.Background);
     }
 
     private void Appearance_Click(object sender, RoutedEventArgs e)
@@ -68,10 +118,6 @@ public sealed partial class SpeechWindow
 
     private void FontScale_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        // 全文用动态资源更新已排版的文字，不重建承载选区的文本框。
-        var scale = e.NewValue / 100;
-        Resources["HistorySourceSize"] = 12 * scale;
-        Resources["HistoryTargetSize"] = 15 * scale;
         if (IsVisible && AppearancePopup.IsOpen)
         {
             var width = IsMovie ? ActualWidth : _otherSize.Width;

@@ -9,6 +9,10 @@ public sealed partial record SpeechTranscriptLine
     internal string? LiveLanguage { get; init; }
     internal CaptionStart[] Boundaries { get; init; } = [];
 
+    /// <summary>按已译原文判定句尾，排除同帧还在识别的尾词。</summary>
+    public bool EndsStandardSentence => IsStandard && StandardSpeechBoundary.EndsSentence(
+        Source.AsSpan(0, Cue.Target == Target.Length ? Cue.Source : Source.Length));
+
     /// <summary>当前的电影字幕；等待译文时可保留清空位置之后的上一对。</summary>
     public CaptionText MovieText(CaptionStart cut = default)
     {

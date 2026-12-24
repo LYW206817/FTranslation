@@ -8,6 +8,7 @@ public sealed partial class SpeechWindow
 {
     private const double LastPageStartBudgetMs = 800;
     private const double MinimumPageIntervalMs = 400;
+    private const double DensePageIntervalMs = 950;
     private readonly DispatcherTimer _pageTimer = new(DispatcherPriority.Background);
     private (int Id, int TargetEnd, string Target)? _pagedCaption;
     private int _pageIndex;
@@ -38,18 +39,20 @@ public sealed partial class SpeechWindow
         _pageIndex = Math.Min(_pageIndex, pages - 1);
         ShowPage(MovieSource, pages);
         ShowPage(MovieTarget, pages);
-        if (_pageIndex + 1 < pages && !_paused) SchedulePage(pages);
+        if (_pageIndex + 1 < pages && !_paused) SchedulePage(pages, row.MovieTargetText.Length);
         else _pageTimer.Stop();
         return true;
 
         static int PageCount(TextBox box) => box.IsVisible ? (box.LineCount - 1) / box.MaxLines + 1 : 0;
     }
 
-    private void SchedulePage(int pages)
+    private void SchedulePage(int pages, int targetLength)
     {
         // v265：按旧节奏，多行窗还没翻第二页就被下一次短译替换。两至三页时为末页
         // 留出一个阅读间隔；页数更多也不无限加速，不为播放旧页阻塞新译文。
-        var interval = TimeSpan.FromMilliseconds(Math.Max(MinimumPageIntervalMs, LastPageStartBudgetMs / (pages - 1)));
+        // 密集长译文每页接近整行，400 ms 只够扫到开头。只放慢这类长页，新译文仍优先。
+        var minimum = pages >= 3 && targetLength >= 20 * pages ? DensePageIntervalMs : MinimumPageIntervalMs;
+        var interval = TimeSpan.FromMilliseconds(Math.Max(minimum, LastPageStartBudgetMs / (pages - 1)));
         // 相同片段的草稿刷新不重置剩余时间；只在实际折行数改变时调整节奏。
         if (_pageTimer.Interval != interval) _pageTimer.Interval = interval;
         _pageTimer.Start();

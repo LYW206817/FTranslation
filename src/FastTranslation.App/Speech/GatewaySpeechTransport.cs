@@ -265,7 +265,8 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
             ? new CaptionStart(sourceStart, targetStart) : default;
         return new(SpeechTransportKind.Caption, id, source.GetString() ?? "",
             root.TryGetProperty("final", out var done) && done.ValueKind == JsonValueKind.True,
-            Target: target.GetString() ?? "", Cue: cue);
+            Target: target.GetString() ?? "", Cue: cue,
+            Recovered: root.TryGetProperty("recovered", out var recovered) && recovered.ValueKind == JsonValueKind.True);
     }
 
     private static int? ReadInt32(JsonElement root, string name) =>

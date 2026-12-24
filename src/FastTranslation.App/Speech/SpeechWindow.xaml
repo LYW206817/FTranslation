@@ -10,8 +10,8 @@
         TextOptions.TextFormattingMode="Display" UseLayoutRounding="True"
         FontFamily="Segoe UI, Microsoft YaHei UI">
   <Window.Resources>
-    <sys:Double x:Key="HistorySourceSize">12</sys:Double>
-    <sys:Double x:Key="HistoryTargetSize">15</sys:Double>
+    <sys:Double x:Key="HistorySourceSize">16</sys:Double>
+    <sys:Double x:Key="HistoryTargetSize">21</sys:Double>
     <!-- 字幕保留文本选区和复制命令，外观沿用无边框的正文。 -->
     <Style x:Key="CaptionText" TargetType="TextBox">
       <Setter Property="IsReadOnly" Value="True"/>
@@ -36,6 +36,7 @@
       <EventSetter Event="LostKeyboardFocus" Handler="Caption_LostKeyboardFocus"/>
     </Style>
     <Style x:Key="HistoryText" TargetType="TextBox" BasedOn="{StaticResource CaptionText}">
+      <Setter Property="Foreground" Value="{DynamicResource CinemaTextBrush}"/>
       <Setter Property="Tag" Value="{Binding DataContext, RelativeSource={RelativeSource AncestorType=ItemsControl}}"/>
       <Style.Triggers>
         <Trigger Property="Text" Value="">
@@ -48,8 +49,8 @@
       <Setter Property="Padding" Value="10,4"/>
       <Setter Property="Height" Value="28"/>
       <Setter Property="FontSize" Value="12"/>
-      <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-      <Setter Property="Background" Value="{DynamicResource HoverBrush}"/>
+      <Setter Property="Foreground" Value="{DynamicResource CinemaSecondaryBrush}"/>
+      <Setter Property="Background" Value="{DynamicResource CinemaHoverBrush}"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
@@ -73,12 +74,29 @@
           </ControlTemplate>
         </Setter.Value>
       </Setter>
-      <Style.Triggers>
-        <DataTrigger Binding="{Binding ElementName=MoviePanel, Path=Visibility}" Value="Visible">
-          <Setter Property="Foreground" Value="{DynamicResource CinemaSecondaryBrush}"/>
-          <Setter Property="Background" Value="{DynamicResource CinemaHoverBrush}"/>
-        </DataTrigger>
-      </Style.Triggers>
+    </Style>
+    <Style x:Key="CaptionSwatch" TargetType="RadioButton">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Width" Value="34"/>
+      <Setter Property="Height" Value="32"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Grid Background="Transparent">
+              <Ellipse x:Name="Ring" Width="29" Height="29" StrokeThickness="2"/>
+              <Ellipse Width="21" Height="21" Stroke="{DynamicResource HairStrongBrush}" Fill="{TemplateBinding Background}"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource HairStrongBrush}"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource BrandBrush}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
     </Style>
     <Style x:Key="SpeechRail" TargetType="RepeatButton">
       <Setter Property="Focusable" Value="False"/>
@@ -178,7 +196,7 @@
         </Grid>
         <StackPanel Grid.Column="1" Orientation="Horizontal">
           <Button x:Name="AppearanceButton" Style="{StaticResource SpeechAction}" Content="Aa" Width="36" Padding="0"
-                  FontSize="14" ToolTip="字幕外观 · 透明度和字号" AutomationProperties.Name="字幕外观" Click="Appearance_Click"/>
+                  FontSize="14" ToolTip="字幕外观 · 配色、透明度和字号" AutomationProperties.Name="字幕外观" Click="Appearance_Click"/>
           <Button x:Name="ModeButton" Style="{StaticResource SpeechAction}" Content="全文" Click="Mode_Click"/>
           <Button x:Name="ClearButton" Style="{StaticResource SpeechAction}" Content="清空" Click="Clear_Click"/>
           <Button x:Name="PauseButton" Style="{StaticResource SpeechAction}" Content="暂停" Click="Pause_Click"/>
@@ -191,33 +209,78 @@
       </Grid>
 
       <StackPanel x:Name="MoviePanel" Grid.Row="1" Margin="16,0,16,6" VerticalAlignment="Center">
-        <TextBox x:Name="MovieSource" Text="{Binding MovieSourceText, Mode=OneWay}" Style="{StaticResource CaptionText}"
-                 AutomationProperties.Name="字幕原文" TextAlignment="Center" FontSize="16" MaxLines="2"
-                 Foreground="{DynamicResource CinemaSecondaryBrush}" Visibility="{Binding MovieSourceVisibility, FallbackValue=Collapsed}"/>
-        <TextBox x:Name="MovieTarget" Text="{Binding MovieTargetText, Mode=OneWay}" Style="{StaticResource CaptionText}"
-                 AutomationProperties.Name="字幕译文" TextAlignment="Center" Margin="0,3,0,0"
-                 FontSize="21" MaxLines="2" Foreground="{DynamicResource CinemaTextBrush}"
-                 Visibility="{Binding MovieTargetVisibility, FallbackValue=Collapsed}"/>
-        <TextBlock Text="未翻译" TextAlignment="Center" FontSize="14" Margin="0,3,0,0"
-                   Foreground="{DynamicResource CinemaSecondaryBrush}" Visibility="{Binding UntranslatedVisibility, FallbackValue=Collapsed}"/>
+        <!-- 标准模式固定三个行位，预览增删不挪动中间的译文。实时同传仍按内容自动收放。 -->
+        <Grid x:Name="MovieSourceSlot">
+          <TextBox x:Name="MovieSource" Text="{Binding MovieSourceText, Mode=OneWay}" Style="{StaticResource CaptionText}"
+                   AutomationProperties.Name="字幕原文" TextAlignment="Center" FontSize="16" MaxLines="2" VerticalAlignment="Center"
+                   Foreground="{DynamicResource CinemaTextBrush}" Opacity="0.9" Visibility="{Binding MovieSourceVisibility, FallbackValue=Collapsed}"/>
+        </Grid>
+        <Grid x:Name="MovieTargetSlot" Margin="0,3,0,0">
+          <TextBox x:Name="MovieTarget" Text="{Binding MovieTargetText, Mode=OneWay}" Style="{StaticResource CaptionText}"
+                   AutomationProperties.Name="字幕译文" TextAlignment="Center" VerticalAlignment="Center"
+                   FontSize="21" MaxLines="2" Foreground="{DynamicResource CinemaTextBrush}"
+                   Visibility="{Binding MovieTargetVisibility, FallbackValue=Collapsed}"/>
+          <TextBlock Text="未翻译" TextAlignment="Center" FontSize="14" VerticalAlignment="Center"
+                     Foreground="{DynamicResource CinemaSecondaryBrush}" Visibility="{Binding UntranslatedVisibility, FallbackValue=Collapsed}"/>
+        </Grid>
+        <TextBox x:Name="MovieNext" Text="{Binding NextSource, Mode=OneWay}" Style="{StaticResource CaptionText}"
+                 AutomationProperties.Name="下一句原文" TextAlignment="Center" Margin="0,3,0,0" Visibility="Collapsed"
+                 FontSize="16" MaxLines="1" MinLines="1" Foreground="{DynamicResource CinemaTextBrush}" Opacity="0.72"/>
       </StackPanel>
 
       <!-- 字幕流：新行在底部，自动滚到最下 -->
       <ScrollViewer x:Name="LineScroll" Visibility="Collapsed" Grid.Row="1" Padding="18,0,14,10"
                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer.Resources>
+          <!-- 留出右侧缩放握柄。滑块只画 4 DIP，整条轨道都能拖动或点按翻页。 -->
+          <Style TargetType="ScrollBar">
+            <Setter Property="Width" Value="17"/>
+            <Setter Property="Margin" Value="0,6,7,14"/>
+            <Setter Property="Opacity" Value="0.45"/>
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="ScrollBar">
+                  <Track x:Name="PART_Track" Orientation="Vertical" IsDirectionReversed="True">
+                    <Track.DecreaseRepeatButton>
+                      <RepeatButton Focusable="False" Opacity="0" Command="ScrollBar.PageUpCommand"/>
+                    </Track.DecreaseRepeatButton>
+                    <Track.Thumb>
+                      <Thumb>
+                        <Thumb.Template>
+                          <ControlTemplate TargetType="Thumb">
+                            <Grid Background="Transparent">
+                              <Border Width="4" CornerRadius="2" Background="{DynamicResource CinemaSecondaryBrush}"/>
+                            </Grid>
+                          </ControlTemplate>
+                        </Thumb.Template>
+                      </Thumb>
+                    </Track.Thumb>
+                    <Track.IncreaseRepeatButton>
+                      <RepeatButton Focusable="False" Opacity="0" Command="ScrollBar.PageDownCommand"/>
+                    </Track.IncreaseRepeatButton>
+                  </Track>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Opacity" Value="0.9"/>
+              </Trigger>
+            </Style.Triggers>
+          </Style>
+        </ScrollViewer.Resources>
         <ItemsControl x:Name="LineList">
           <ItemsControl.ItemTemplate>
             <DataTemplate>
-              <StackPanel Margin="0,4,0,6">
+              <StackPanel Margin="0,5,0,9">
                 <ItemsControl ItemsSource="{Binding History}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate>
                       <StackPanel>
                         <TextBox Text="{Binding Secondary, Mode=OneWay}" Style="{StaticResource HistoryText}" FontSize="{DynamicResource HistorySourceSize}"
-                                 AutomationProperties.Name="字幕原文" Foreground="{DynamicResource TextMutedBrush}"/>
+                                 AutomationProperties.Name="字幕原文" Opacity="0.9"/>
                         <TextBox Text="{Binding Primary, Mode=OneWay}" Style="{StaticResource HistoryText}" FontSize="{DynamicResource HistoryTargetSize}"
-                                 AutomationProperties.Name="主字幕" Margin="0,2,0,0" Foreground="{DynamicResource TextPrimaryBrush}"
-                                 Opacity="{Binding Tag.FinalOpacity, RelativeSource={RelativeSource Self}}"/>
+                                 AutomationProperties.Name="主字幕" Margin="0,3,0,0"/>
                       </StackPanel>
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
@@ -225,7 +288,7 @@
                 <!-- v106: 翻译失败或队列丢弃的终稿行没有 Target。留空行会让用户以为字幕丢了；
                      显式标「未翻译」，原文仍在上面，用户知道是没译成而不是没听到。 -->
                 <TextBlock Text="未翻译" FontSize="12" Margin="0,2,0,0"
-                           Foreground="{DynamicResource TextMutedBrush}"
+                           Foreground="{DynamicResource CinemaSecondaryBrush}"
                            Visibility="{Binding UntranslatedVisibility}"/>
               </StackPanel>
             </DataTemplate>
@@ -249,6 +312,14 @@
             <Button x:Name="ResetAppearanceButton" Content="恢复默认" DockPanel.Dock="Right" Style="{StaticResource SpeechAction}"
                     Foreground="{DynamicResource BrandTextBrush}" Background="{DynamicResource HoverBrush}" Click="ResetAppearance_Click"/>
             <TextBlock Text="字幕外观" VerticalAlignment="Center" FontSize="14" FontWeight="Medium"/>
+          </DockPanel>
+          <DockPanel LastChildFill="False">
+            <TextBlock VerticalAlignment="Center" Text="文字颜色"/>
+            <StackPanel x:Name="TextSwatches" DockPanel.Dock="Right" Orientation="Horizontal"/>
+          </DockPanel>
+          <DockPanel LastChildFill="False" Margin="0,2,0,10">
+            <TextBlock VerticalAlignment="Center" Text="背景颜色"/>
+            <StackPanel x:Name="BackgroundSwatches" DockPanel.Dock="Right" Orientation="Horizontal"/>
           </DockPanel>
           <DockPanel>
             <TextBlock DockPanel.Dock="Right" Foreground="{DynamicResource BrandTextBrush}"

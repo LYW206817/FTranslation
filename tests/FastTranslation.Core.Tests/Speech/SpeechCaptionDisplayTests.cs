@@ -9,6 +9,54 @@ public sealed class SpeechCaptionDisplayTests
         new(new SpeechSessionOptions(16000, LiveTargetLanguage: language));
 
     [Theory]
+    [InlineData(SpeechMode.Standard, true, true, true)]
+    [InlineData(SpeechMode.Standard, true, false, false)]
+    [InlineData(SpeechMode.Standard, false, true, false)]
+    [InlineData(SpeechMode.Live, true, true, false)]
+    public void Only_a_late_standard_recovery_is_restricted_to_history(SpeechMode mode, bool recovered,
+        bool newer, bool historyOnly)
+    {
+        using var service = new SpeechTranscriptService(new SpeechSessionOptions(16000, Mode: mode));
+        service.SubmitCaption(1, "The gate.", "", false);
+        if (newer) service.SubmitCaption(2, "A new day", "", false);
+        service.SubmitCaption(1, "The gate.", "大门。", true, recovered: recovered);
+        service.SubmitCaption(1, "The gate.", "重放。", true, recovered: true);
+        var line = service.Snapshot()[0];
+        Assert.Equal(historyOnly, line.IsHistoryOnly);
+        Assert.Equal("大门。", Assert.Single(line.HistoryText()).Primary);
+    }
+
+    [Fact]
+    public void Standard_recovery_cannot_revive_an_evicted_caption()
+    {
+        using var service = new SpeechTranscriptService(new SpeechSessionOptions(16000, 1, Mode: SpeechMode.Standard));
+        service.SubmitCaption(1, "The gate.", "", false);
+        service.SubmitCaption(2, "Another day.", "另一天。", true);
+        service.SubmitCaption(1, "The gate.", "大门。", true, recovered: true);
+        Assert.Equal(2, Assert.Single(service.Snapshot()).SentenceId);
+    }
+
+    [Theory]
+    [InlineData("And that was all. ", true)]
+    [InlineData("“Go!”", true)]
+    [InlineData("「到了。」", true)]
+    [InlineData("Wait?!", true)]
+    [InlineData("In the garden,", false)]
+    [InlineData("We saw Dr.", false)]
+    [InlineData("From the U.S.", false)]
+    [InlineData("It cost 12.75", false)]
+    public void Standard_checks_the_translated_source_for_a_sentence_end(string source, bool complete)
+    {
+        using var service = new SpeechTranscriptService(new SpeechSessionOptions(16000, Mode: SpeechMode.Standard));
+        const string target = "已译。";
+        var end = new CaptionStart(source.Length, target.Length);
+        service.SubmitCaption(1, source + " More words.", target, false, end);
+        Assert.Equal(complete, Assert.Single(service.Snapshot()).EndsStandardSentence);
+        service.SubmitCaption(1, source, target, true, default);
+        Assert.Equal(complete, Assert.Single(service.Snapshot()).EndsStandardSentence);
+    }
+
+    [Theory]
     [InlineData("嗯")]
     [InlineData(" 对。")]
     public void Standard_does_not_replace_a_confirmed_pair_with_one_tentative_han_character(string noise)
@@ -56,10 +104,12 @@ public sealed class SpeechCaptionDisplayTests
         Assert.Equal(new CaptionText(next, ""), line.MovieText(line.Cue));
     }
 
-    [Fact]
-    public void Standard_shows_the_translated_pair_until_a_failed_tail_is_final()
+    [Theory]
+    [InlineData(SpeechMode.Standard)]
+    [InlineData(SpeechMode.Live)]
+    public void A_missing_final_unit_does_not_replay_the_previous_translation(SpeechMode mode)
     {
-        using var service = new SpeechTranscriptService(new SpeechSessionOptions(16000, Mode: SpeechMode.Standard));
+        using var service = new SpeechTranscriptService(new SpeechSessionOptions(16000, Mode: mode));
         const string first = "Clear the table.", translated = "清理桌面。", tail = " Stack the cups.";
         var boundary = new CaptionStart(first.Length, translated.Length);
         service.SubmitCaption(1, first + tail, translated, false, boundary);

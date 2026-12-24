@@ -12,8 +12,11 @@ public sealed partial record SpeechTranscriptLine(int SentenceId, string Source,
     /// <summary>当前片的译文，可能尚未到达。</summary>
     public string CurrentTarget => Target[Cue.Target..];
 
-    // v262：标准模式的前几片可能成功而尾段失败，不能因全文里已有译文就把尾句当成已译。
+    // 同一发言的前几片可能成功而尾段失败，不能因全文里已有译文就把尾句当成已译。
     internal bool HasUntranslatedTail { get; init; }
+
+    /// <summary>标准补译到达时已出现更新的发言，只回填全文，不能作为下一句的占位字幕。</summary>
+    public bool IsHistoryOnly { get; internal init; }
 
     /// <summary>终稿全部或最后一个片段缺少译文时提示未翻译。</summary>
     public bool IsUntranslated => IsFinal && (HasUntranslatedTail || string.IsNullOrWhiteSpace(Target));
@@ -97,7 +100,8 @@ public sealed class SpeechTranscriptService : IDisposable
     }
 
     /// <summary>直接显示同传快照。先收到译文时也不等待原文，不触发额外翻译。</summary>
-    public void SubmitCaption(int sentenceId, string text, string target, bool final, CaptionStart cue = default)
+    public void SubmitCaption(int sentenceId, string text, string target, bool final, CaptionStart cue = default,
+        bool recovered = false)
     {
         if (string.IsNullOrWhiteSpace(text) && string.IsNullOrWhiteSpace(target)) return;
         // v225：旧网关没有分段提示；跨版本起点不可用时保留两份完整文字，不在半个字符处裁切。
@@ -115,8 +119,11 @@ public sealed class SpeechTranscriptService : IDisposable
                 Cue = cue,
                 LiveLanguage = _options.LiveTargetLanguage,
                 IsStandard = _options.Mode == SpeechMode.Standard,
-                HasUntranslatedTail = _options.Mode == SpeechMode.Standard && final
-                    && cue.Target > 0 && cue.Target == target.Length && cue.Source < text.Length,
+                IsHistoryOnly = recovered && final && _options.Mode == SpeechMode.Standard
+                    && _lines.Keys.Any(id => id > sentenceId),
+                HasUntranslatedTail = final && cue.Target > 0 && cue.Source < text.Length
+                    && target.AsSpan(cue.Target).IsWhiteSpace()
+                    && (_options.Mode == SpeechMode.Standard || text[cue.Source..].Any(char.IsLetterOrDigit)),
                 // 界面可合并过时的增量，收到快照时就记录分段，不依赖每一帧都上屏。
                 Boundaries = SpeechTranscriptLine.TrackBoundaries(previous, text, target, cue, _options.Mode)
             };

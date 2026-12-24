@@ -237,7 +237,7 @@ public sealed class SpeechTranslationCoordinator : IAsyncDisposable
                 var offset = _sentenceIdOffset ??= Math.Max(0, _maxSentenceId + (e.SentenceId == 0 ? 1 : 0));
                 var id = e.SentenceId + offset;
                 _maxSentenceId = Math.Max(id, _maxSentenceId);
-                _subtitles.SubmitCaption(id, e.Text, e.Target, e.IsFinal, e.Cue);
+                _subtitles.SubmitCaption(id, e.Text, e.Target, e.IsFinal, e.Cue, e.Recovered);
                 break;
             case SpeechTransportKind.Usage:
                 // 服务端 usage 是单条连接的累计值;断线重连后从 0 重新计，所以要加基数。

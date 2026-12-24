@@ -120,14 +120,46 @@ public class SettingsServiceTests : IDisposable
     }
 
     [Fact]
-    public void Old_settings_keep_the_default_caption_size_and_light_background()
+    public void Missing_appearance_settings_use_translucent_black_with_white_text()
     {
         Directory.CreateDirectory(_dir);
         File.WriteAllText(Path.Combine(_dir, "settings.json"), """{"SpeechLiveTargetLanguage":"ja"}""");
         var settings = new SettingsService(_dir).Load();
         Assert.Equal("ja", settings.SpeechLiveTargetLanguage);
-        Assert.Equal(14, settings.SpeechBackgroundTransparency);
+        Assert.Equal(36, settings.SpeechBackgroundTransparency);
+        Assert.Equal("#000000", settings.SpeechColors.Background);
+        Assert.Equal("#FFFFFF", settings.SpeechColors.Text);
         Assert.Equal(100, settings.SpeechFontScale);
+    }
+
+    [Fact]
+    public void Changing_one_caption_color_keeps_contrast_and_saves_both_choices()
+    {
+        var service = new SettingsService(_dir);
+        var settings = service.Load();
+        var colors = settings.SpeechColors.WithBackground("#ECEEF1");
+        Assert.Equal("#172033", colors.Text);
+        Assert.Equal("#000000", colors.WithText("#FFE08A").Background);
+        settings.SpeechColors = colors.WithBackground("#142440").WithText("#FFE08A");
+        service.Save(settings);
+        var saved = service.Load();
+        Assert.Equal("#142440", saved.SpeechColors.Background);
+        Assert.Equal("#FFE08A", saved.SpeechColors.Text);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("""{"Background":"red","Text":null}""")]
+    [InlineData("""{"Background":"#000000","Text":"#172033"}""")]
+    public void Invalid_colors_do_not_reset_other_speech_preferences(string colors)
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "settings.json"),
+            $$"""{"SpeechColors":{{colors}},"SpeechFontScale":125,"SpeechBackgroundTransparency":59}""");
+        var settings = new SettingsService(_dir).Load();
+        Assert.Equal(AppSettings.Default().SpeechColors, settings.SpeechColors);
+        Assert.Equal(125, settings.SpeechFontScale);
+        Assert.Equal(59, settings.SpeechBackgroundTransparency);
     }
 
     [Theory]

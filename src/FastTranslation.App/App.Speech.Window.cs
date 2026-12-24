@@ -27,10 +27,11 @@ public partial class App
     private void SaveSpeechAppearance()
     {
         if (_speechWindow is not { } window || _settings.SpeechBackgroundTransparency == window.BackgroundTransparency
-            && _settings.SpeechFontScale == window.FontScale) return;
+            && _settings.SpeechFontScale == window.FontScale && _settings.SpeechColors == window.Colors) return;
         // 拖动只更新预览，收起面板或直接关窗时再落盘，不让连续写配置挡住字幕帧。
         _settings.SpeechBackgroundTransparency = window.BackgroundTransparency;
         _settings.SpeechFontScale = window.FontScale;
+        _settings.SpeechColors = window.Colors;
         _settingsService.Save(_settings);
     }
 

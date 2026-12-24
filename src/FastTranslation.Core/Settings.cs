@@ -62,7 +62,13 @@ public sealed class AppSettings
     {
         get;
         set => field = Math.Clamp(value, 0, 100);
-    } = 14;
+    } = 36;
+
+    public Speech.CaptionColors SpeechColors
+    {
+        get;
+        set => field = value?.IsValid() == true ? value : Speech.CaptionColors.Default;
+    } = Speech.CaptionColors.Default;
 
     /// <summary>字幕和全文共用的字号缩放百分比，100 表示各自的默认字号。</summary>
     public int SpeechFontScale

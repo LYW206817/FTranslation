@@ -73,6 +73,7 @@ public sealed partial class SpeechWindow : Window
     public void PrepareSession(SpeechMode mode, string liveTargetLanguage)
     {
         Mode = mode;
+        FitContent();
         LiveTargetLanguage = liveTargetLanguage;
         LiveDot.Fill = (Brush)FindResource("TextMutedBrush");
         StateText.Text = $"正在连接{ModeName}…";
@@ -138,8 +139,8 @@ public sealed partial class SpeechWindow : Window
         CommitCounters();
         _running = false;
         _paused = true;
+        ResetLiveReading();
         _pageTimer.Stop();
-        ResetDraft();
         _timer.Stop();
         LiveDot.Fill = (Brush)FindResource("TextMutedBrush");
         StateText.Text = $"已暂停，字幕保留；点「继续」重开一轮采集（每轮最少按 {SpeechQuotaGate.MinBilledSeconds} 秒计费）";
@@ -176,7 +177,6 @@ public sealed partial class SpeechWindow : Window
         CommitCounters();
         _running = false;
         _paused = false;
-        ResetDraft();
         _timer.Stop();
         LiveDot.Fill = (Brush)FindResource("TextMutedBrush");
         StateText.Text = string.IsNullOrEmpty(error) ? (awaitingTail ? AwaitingTailText : "已结束") : error;
@@ -296,12 +296,15 @@ public sealed partial class SpeechWindow : Window
             var display = current;
             if (Mode == SpeechMode.Standard && current is not null)
                 display = StandardDisplay(current, previous);
-            else if (current is { IsFinal: false, MovieTargetVisibility: Visibility.Hidden }
-                && previous is { MovieTargetVisibility: Visibility.Visible }
-                && previous.SentenceId < current.SentenceId)
-                display = previous;
-
-            if (!ReferenceEquals(previous, display))
+            else if (Mode == SpeechMode.Live)
+            {
+                if (current is { IsFinal: false, MovieTargetVisibility: Visibility.Hidden })
+                    display = LiveDisplayWhileWaiting(current, previous);
+                display = LimitCaptionHold(current, display, previous);
+                display = LiveDisplay(display, previous);
+            }
+            // 定位光标也会触发选区回调，内容未变时不能来回重绑。
+            if (display != previous)
             {
                 MoviePanel.DataContext = display;
                 FollowLiveCaption();
@@ -313,6 +316,20 @@ public sealed partial class SpeechWindow : Window
         EmptyHint.Text = _running ? "正在听取系统声音…" : StateText.Text;
         PauseButton.Visibility = RestartButton.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
         UpdateControls();
+    }
+
+    private SpeechLineRow LiveDisplayWhileWaiting(SpeechLineRow current, SpeechLineRow? previous)
+    {
+        // 下一句的原文可能早于上一句的译文到达。等待时仍接收迟到的成对更新，
+        // 但不能倒退到已读过的旧句，也不能跨过暂停或清空边界。
+        var minimum = Math.Max(_sentenceIdOffset, previous?.SentenceId ?? -1);
+        for (var i = _lines.Count - 2; i >= 0; i--)
+        {
+            var candidate = _lines[i];
+            if (candidate.SentenceId < minimum) break;
+            if (candidate.MovieTargetVisibility == Visibility.Visible) return candidate;
+        }
+        return previous is { MovieTargetVisibility: Visibility.Visible } ? previous : current;
     }
 
     private static SpeechLineRow? SelectedCaption()
@@ -416,7 +433,8 @@ public sealed partial class SpeechWindow : Window
         _afterClear = null;
         _pendingLine = null;
         _presentedStandard = null;
-        ResetDraft();
+        ResetLiveReading();
+        ResetCaptionHold();
         ResetPages();
         _lines.Clear();
         MoviePanel.DataContext = null;
@@ -449,7 +467,7 @@ public sealed partial class SpeechWindow : Window
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
-    /// <summary>字幕行的展示形状：非终稿半透明，终稿无译文时标「未翻译」。</summary>
+    /// <summary>字幕行的展示形状。终稿无译文时标「未翻译」。</summary>
     public sealed record SpeechLineRow(SpeechTranscriptLine Line, CaptionStart Cut)
     {
         internal CaptionText Movie { get; init; } = Line.MovieText(Cut);
@@ -459,6 +477,7 @@ public sealed partial class SpeechWindow : Window
         public bool IsFinal => Line.IsFinal;
         public bool IsUntranslated => Line.IsUntranslated && Movie.Primary.Length == 0;
         public IEnumerable<CaptionText> History => Line.HistoryText(Cut);
+        public string NextSource { get; init; } = "";
         public string MovieSourceText => Movie.Secondary;
         public string MovieTargetText => Movie.Primary;
         public Visibility MovieSourceVisibility =>
@@ -470,7 +489,5 @@ public sealed partial class SpeechWindow : Window
             : Visibility.Visible;
 
         public Visibility UntranslatedVisibility => IsUntranslated ? Visibility.Visible : Visibility.Collapsed;
-
-        public double FinalOpacity => IsFinal ? 1.0 : 0.55;
     }
 }

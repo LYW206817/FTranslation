@@ -1,78 +1,103 @@
-using System.Windows.Threading;
 using FastTranslation.Core.Speech;
 
 namespace FastTranslation.App.Speech;
 
 public sealed partial class SpeechWindow
 {
-    private static readonly TimeSpan StandardDraftGrace = TimeSpan.FromMilliseconds(1500);
-    private readonly DispatcherTimer _draftTimer = new(DispatcherPriority.Background) { Interval = StandardDraftGrace };
-    private (int SentenceId, int TargetEnd)? _waitingFor;
-    private bool _draftDue;
+    private const long MinimumReadingMs = 1250;
+    private const long ConnectorContextMs = 2500;
+    private long _presentedAt;
     private SpeechLineRow? _presentedStandard;
 
     private SpeechLineRow? StandardDisplay(SpeechLineRow current, SpeechLineRow? previous)
     {
         var line = current.Line;
-        if (line.IsFinal || line.Cue.Target < line.Target.Length)
-        {
-            ResetDraft();
-            return IncludeUnseen(current);
-        }
+        if (line.IsHistoryOnly || _paused && previous is not null) return previous;
+        // 继续采集前保留暂停画面。新一轮收到首个草稿后，不能拿暂停前的译文占位。
+        if (line.SentenceId < _sentenceIdOffset) return previous ?? current;
+        if (previous?.SentenceId < _sentenceIdOffset) previous = null;
+        if (line.IsFinal || !string.IsNullOrWhiteSpace(line.CurrentTarget))
+            return WithConnectorContext(IncludeUnseen(current), previous);
 
-        // v266：MovieText 可能正在展示上一个完整片段。用当前切点单独取待译尾段，
-        // 不能把已经到达的原文和上一片中文硬拼，也不能把新回来的中文藏在待译行后面。
+        // 当前片段可能仍在听写，MovieText(Cut) 却已经能返回上一对。只取切点后的原文做预览。
         var draft = line.MovieText(line.Cue);
-        if (!string.IsNullOrWhiteSpace(draft.Primary))
-        {
-            ResetDraft();
-            return current;
-        }
-
+        if (!string.IsNullOrWhiteSpace(draft.Primary)) return current;
         if (!_running && previous is not null) return previous;
-        var pending = IncludeUnseen(current);
-        var hasPair = !string.IsNullOrWhiteSpace(pending.MovieTargetText);
-        if (!draft.Secondary.Any(char.IsLetterOrDigit))
-            return hasPair ? pending : previous;
 
-        TrackDraft(line);
-        if (_draftDue)
-            return current.Movie == draft ? current : current with { Movie = draft };
-        if (hasPair) return pending;
+        // 新原文只更新底行。下一对到达才整体推进；切点后还有尾词时，同时预览剩余部分。
+        var pair = StandardPair(current, previous);
+        var hasDraft = draft.Secondary.Any(char.IsLetterOrDigit);
+        if (pair is null) return hasDraft ? current : previous;
+        var preview = hasDraft ? StandardCaptionReading.Preview(draft.Secondary) : "";
+        return pair.NextSource == preview ? pair : pair with { NextSource = preview };
+    }
 
-        // 下一句原文可能早于上一句的收尾译文。只在等待窗口内补上相邻的上一对，
-        // 不能覆盖新句已有的译文，也不回放更早的历史。
-        if (previous?.SentenceId == current.SentenceId && !string.IsNullOrWhiteSpace(previous.MovieTargetText))
+    // 极短的停顿有时把一个连接词单独定稿。只在两条相邻的双语终稿间保留一片
+    // 已读上下文。两个原文和两个译文同帧出现，不改全文、不计时等待下一句。
+    private SpeechLineRow WithConnectorContext(SpeechLineRow current, SpeechLineRow? previous)
+    {
+        if (!current.IsFinal || current.Cut != default || current.MovieTargetText.Length == 0
+            || !StandardCaptionReading.IsConnector(current.Source) || previous is null)
+            return current;
+        if (previous.Line == current.Line) return previous;
+        if (!previous.IsFinal || previous.Line.IsHistoryOnly || previous.SentenceId + 1 != current.SentenceId
+            || previous.MovieSourceText.Length == 0 || previous.MovieTargetText.Length == 0
+            || StandardCaptionReading.IsConnector(previous.Source) || _pagedCaption is not null
+            || _presentedStandard?.Line != previous.Line || Environment.TickCount64 - _presentedAt > ConnectorContextMs)
+            return current;
+
+        return current with
+        {
+            Movie = new(previous.MovieSourceText.TrimEnd() + "  " + current.MovieSourceText.TrimStart(),
+                previous.MovieTargetText.TrimEnd() + "  " + current.MovieTargetText.TrimStart())
+        };
+    }
+
+    private SpeechLineRow? StandardPair(SpeechLineRow current, SpeechLineRow? previous)
+    {
+        var line = current.Line;
+        // 修订先发仍可信的前缀。它已读过，不能把画面倒回更早的片段。
+        if (previous?.SentenceId == line.SentenceId && line.Target.Length < previous.Line.Target.Length
+            && previous.Line.Target.StartsWith(line.Target, StringComparison.Ordinal))
             return previous;
-        if (_lines.Count >= 2 && !string.IsNullOrWhiteSpace(_lines[^2].MovieTargetText))
-            return IncludeUnseen(_lines[^2]);
-        if (previous is not null && !string.IsNullOrWhiteSpace(previous.MovieTargetText)) return previous;
-        return current;
+        if (!string.IsNullOrWhiteSpace(current.MovieTargetText)) return IncludeUnseen(current);
+
+        // 同一句从单语改判为待译时，不能倒退到更早的句子。
+        if (previous?.SentenceId == line.SentenceId && previous.MovieTargetText.Length > 0)
+            return previous;
+        var prior = _lines.Count >= 2 ? _lines[^2] : null;
+        if (prior is not null && prior.SentenceId >= _sentenceIdOffset && !prior.Line.IsHistoryOnly
+            && !string.IsNullOrWhiteSpace(prior.MovieTargetText))
+        {
+            if (previous?.Line == prior.Line) return previous;
+            return _presentedStandard?.SentenceId == prior.SentenceId ? IncludeUnseen(prior) : prior;
+        }
+        return string.IsNullOrWhiteSpace(previous?.MovieTargetText) ? null : previous;
     }
 
-    private void TrackDraft(SpeechTranscriptLine line)
+    private void RememberPresentation(SpeechLineRow? row)
     {
-        // 同一段每次增字都重置定时器会让旧字幕无限滞留。只以句号和累计译文终点换代。
-        var key = (line.SentenceId, line.Target.Length);
-        if (_waitingFor == key || !_running) return;
-        ResetDraft();
-        _waitingFor = key;
-        _draftTimer.Start();
+        // 草稿增字不会刷新中文的阅读起点。相同译文再次出现时按累计位置区分。
+        if (_presentedStandard?.SentenceId != row?.SentenceId ||
+            _presentedStandard?.Line.Target.Length != row?.Line.Target.Length ||
+            _presentedStandard?.Movie.Primary != row?.Movie.Primary)
+            _presentedAt = Environment.TickCount64;
+        _presentedStandard = row;
     }
 
-    private void DraftTimer_Tick(object? sender, EventArgs e)
+    private CaptionStart RetainShortPair(SpeechLineRow painted, CaptionStart limit)
     {
-        _draftTimer.Stop();
-        if (!_running || !IsMovie || _waitingFor is null) return;
-        _draftDue = true;
-        RefreshView();
-    }
-
-    private void ResetDraft()
-    {
-        _draftTimer.Stop();
-        _waitingFor = null;
-        _draftDue = false;
+        // 只保留上一片，不让一串密集回包无限叠加。长段保留原有分页，不拖慢新译文。
+        if (painted.Line.Target.Length == 0 || painted.Movie.Primary.Length == 0 ||
+            painted.Movie.Secondary.Length == 0 || painted.Line.EndsStandardSentence ||
+            Environment.TickCount64 - _presentedAt >= MinimumReadingMs || _pagedCaption is not null)
+            return limit;
+        var old = painted.Line;
+        if (old.Cue.Target < old.Target.Length) return old.Cue;
+        var prior = old.MovieText(painted.Cut);
+        var source = limit.Source - prior.Secondary.Length;
+        var target = limit.Target - prior.Primary.Length;
+        return new(source, target);
     }
 
     private SpeechLineRow IncludeUnseen(SpeechLineRow row)
@@ -93,16 +118,18 @@ public sealed partial class SpeechWindow
             if (limit.Target == end.Target)
             {
                 // 相同的已译前缀可能不断收到新的尾词；保留合并后的范围，避免只剩最后半句。
-                if (painted.MovieTargetText.Length <= row.MovieTargetText.Length || old.Target != line.Target)
+                var shown = painted.Movie;
+                if (shown.Primary.Length <= row.MovieTargetText.Length || old.Target != line.Target)
                     return row;
-                limit = new(limit.Source - painted.MovieSourceText.Length, limit.Target - painted.MovieTargetText.Length);
+                limit = new(limit.Source - shown.Secondary.Length, limit.Target - shown.Primary.Length);
             }
             if (limit.Source < start.Source || limit.Target < start.Target
                 || limit.Source >= end.Source || limit.Target >= end.Target
                 || !line.Source.AsSpan().StartsWith(old.Source.AsSpan(0, limit.Source), StringComparison.Ordinal)
                 || !line.Target.AsSpan().StartsWith(old.Target.AsSpan(0, limit.Target), StringComparison.Ordinal))
                 return row;
-            start = limit;
+            start = old.Target.Length < end.Target ? RetainShortPair(painted, limit) : limit;
+            if (start.Source < row.Cut.Source || start.Target < row.Cut.Target) return row;
         }
         if (start.Target >= end.Target - row.MovieTargetText.Length) return row;
         return row with { Movie = new(line.Source[start.Source..end.Source], line.Target[start.Target..end.Target]) };
