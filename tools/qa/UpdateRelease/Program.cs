@@ -109,11 +109,12 @@ static UpdateManifest ReadSignedManifest(string path, string assembly, string pi
     var key = GetOfficialEmbeddedKey(assembly, pin);
     if (!manifest.VerifySignature(key))
         throw new InvalidDataException("The v2 manifest signature failed against the approved embedded key.");
-    // 旧签名清单的 URL 冻结，用于核对 1.5.9 及更早版本；新版只接受正式下载域名和精确包名。
-    var setupOrigin = manifest.Version.CompareTo(new ReleaseVersion(1, 5, 10, 0)) >= 0
-        ? "https://download.ftranslation.cn/"
-        : "https://ft-download.oss-cn-hangzhou.aliyuncs.com/";
-    if (manifest.DownloadUrl != setupOrigin + SetupFileName(manifest.Version))
+    // 旧签名清单的 URL 冻结，用于核对 1.5.9 及更早版本；v1.5.10 起只接受正式 R2 域名或官网国内静态入口加精确包名。
+    var fileName = SetupFileName(manifest.Version);
+    string[] setupOrigins = manifest.Version.CompareTo(new ReleaseVersion(1, 5, 10, 0)) >= 0
+        ? new[] { "https://download.ftransaction.cn/", "https://ftranslation.cn/dl/" }
+        : new[] { "https://ft-download.oss-cn-hangzhou.aliyuncs.com/" };
+    if (!System.Array.Exists(setupOrigins, origin => manifest.DownloadUrl == origin + fileName))
         throw new InvalidDataException("The signed URL must be the exact immutable Setup URL for this release's approved origin.");
     return manifest;
 }
