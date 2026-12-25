@@ -57,6 +57,7 @@ public class ServerFactory : WebApplicationFactory<Program>
             ["Server:AuthRequestsPerMinute"] = AuthRequestsPerMinute.ToString(),
             ["Server:AdminRequestsPerMinute"] = AdminRequestsPerMinute.ToString(),
             ["Server:AccessTokenMinutes"] = "30",
+            ["Server:RefreshTokenReuseIntervalSeconds"] = "0",
             ["Server:Payment:WeChatQrPath"] = _wechatQrPath,
             ["Server:Payment:AlipayQrPath"] = _alipayQrPath,
         }));

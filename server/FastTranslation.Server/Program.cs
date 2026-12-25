@@ -48,6 +48,7 @@ builder.Services.AddSingleton(sp => new DashScopeGateway(sp.GetRequiredService<G
     stopping: sp.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping));
 
 builder.Services.AddSingleton<AccountStore>();
+builder.Services.AddSingleton<RefreshTokenReplayCache>();
 builder.Services.AddSingleton<SessionPresence>();
 builder.Services.AddSingleton<AdminPresenceFeed>();
 builder.Services.AddSingleton<GatewaySettlementStore>();

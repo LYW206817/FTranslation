@@ -223,42 +223,50 @@ public static class AuthEndpoints
         AccountStore store,
         TokenService tokens,
         ServerOptions options,
-        ServerDatabase database)
+        ServerDatabase database,
+        RefreshTokenReplayCache replay)
     {
         if (string.IsNullOrWhiteSpace(request.RefreshToken))
         {
             return Results.BadRequest(new ErrorResponse("refresh_token_required"));
         }
 
-        var refreshToken = TokenService.CreateRefreshToken();
-        var expires = database.NowUnix + (options.RefreshTokenDays * 86_400L);
-        if (store.RotateRefreshToken(TokenService.HashRefreshToken(request.RefreshToken), TokenService.HashRefreshToken(refreshToken), expires)
-            is not { SessionId: { } sessionId } owner)
+        var oldHash = TokenService.HashRefreshToken(request.RefreshToken);
+        var result = replay.Run(oldHash, store, () =>
         {
-            return Results.Json(new ErrorResponse("refresh_token_invalid"), statusCode: StatusCodes.Status401Unauthorized);
-        }
+            var refreshToken = TokenService.CreateRefreshToken();
+            var expires = database.NowUnix + (options.RefreshTokenDays * 86_400L);
+            if (store.RotateRefreshToken(oldHash, TokenService.HashRefreshToken(refreshToken), expires)
+                is not { SessionId: { } sessionId } owner)
+            {
+                return null;
+            }
 
-        var user = store.FindUserById(owner.UserId);
-        if (user is null || user.Disabled)
-        {
-            return Results.Json(new ErrorResponse("account_disabled"), statusCode: StatusCodes.Status403Forbidden);
-        }
+            var user = store.FindUserById(owner.UserId);
+            if (user is null || user.Disabled) return null;
 
-        var accessToken = tokens.CreateAccessToken(user.Id, user.Email, Plans.ToWire(user.Plan), out var expiresAt, sessionId);
+            var accessToken = tokens.CreateAccessToken(user.Id, user.Email, Plans.ToWire(user.Plan), out var expiresAt, sessionId);
 
-        // v210: 刷新令牌里有设备 id 就按设备读日用量。原实现硬传 null，免费档
-        // 每次刷新后日用量都会被刷成 0/2000，客户端与服务端展示不一致。
-        return Results.Ok(new AuthResponse(
-            accessToken,
-            refreshToken,
-            SecondsUntil(expiresAt, database),
-            ToAccountDto(user, database),
-            ToUsageDto(store.ReadUsage(user.Id, owner.DeviceId), Entitlement.EffectiveTier(user.Plan, user.PlanExpiresAt, database.NowUnix))));
+            // v210: 刷新令牌里有设备 id 就按设备读日用量。原实现硬传 null，免费档
+            // 每次刷新后日用量都会被刷成 0/2000，客户端与服务端展示不一致。
+            var auth = new AuthResponse(
+                accessToken,
+                refreshToken,
+                SecondsUntil(expiresAt, database),
+                ToAccountDto(user, database),
+                ToUsageDto(store.ReadUsage(user.Id, owner.DeviceId), Entitlement.EffectiveTier(user.Plan, user.PlanExpiresAt, database.NowUnix)));
+            return (auth, user.Id, sessionId);
+        });
+
+        return result is { } value
+            ? Results.Ok(value)
+            : Results.Json(new ErrorResponse("refresh_token_invalid"), statusCode: StatusCodes.Status401Unauthorized);
     }
 
     private static IResult Logout(ClaimsPrincipal principal, AccountStore store)
     {
-        store.RevokeAllRefreshTokens(principal.GetUserId());
+        // 只结束当前登录链，避免一台设备退出把同账号其他设备一起踢下线。
+        store.RevokeSessionRefreshTokens(principal.GetUserId(), principal.GetSessionId());
         return Results.Ok(new MessageResponse("logged_out"));
     }
 

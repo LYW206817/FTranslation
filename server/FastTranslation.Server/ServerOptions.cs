@@ -15,6 +15,9 @@ public sealed class ServerOptions
 
     public int RefreshTokenDays { get; set; } = 90;
 
+    /// <summary>刷新令牌轮换后的幂等重放窗口秒数（默认 60 秒，防止更新退出或网络抖动丢失新令牌导致下次刷新误判 401）；0 或负数关闭。</summary>
+    public int RefreshTokenReuseIntervalSeconds { get; set; } = 60;
+
     /// <summary>为 false 时注册完全跳过邮箱验证码（本地开发用）。</summary>
     public bool RequireEmailVerification { get; set; }
 

@@ -83,6 +83,18 @@ public sealed partial class AccountStore
         return RevokeAllRefreshTokens(connection, null, userId);
     }
 
+    /// <summary>只吊销指定登录链的刷新令牌，不影响同账号其他设备的会话。</summary>
+    public int RevokeSessionRefreshTokens(Guid userId, Guid sessionId)
+    {
+        using var connection = database.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE refresh_tokens SET revoked_at = $now WHERE user_id = $user AND session_id = $session AND revoked_at IS NULL";
+        command.Parameters.AddWithValue("$now", database.NowUnix);
+        command.Parameters.AddWithValue("$user", userId.ToString("D"));
+        command.Parameters.AddWithValue("$session", sessionId.ToString("D"));
+        return command.ExecuteNonQuery();
+    }
+
     /// <summary>新验证码覆盖同一邮箱的旧验证码，同时归零尝试次数。</summary>
     public void SaveVerificationCode(string email, string codeHash, long expiresAt, long sentAt, string purpose)
     {
