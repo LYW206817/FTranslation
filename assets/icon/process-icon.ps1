@@ -1,52 +1,9 @@
-﻿# 处理流程：icon-master.jpg → 四角透明的母版 + 各尺寸 PNG + FastTranslation.ico
+﻿# 处理流程：当前 master-alpha.png（P5 定稿透明图）→ 各尺寸 PNG + FastTranslation.ico
+# 旧版从 icon-master.jpg 圆角蒙版生成的流程已停用，避免误运行脚本把旧图标写回正式资产。
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
-Add-Type -AssemblyName PresentationCore
 $dir = $PSScriptRoot
 
-# --- 第 1 步：读入 1280 的 jpg，用抗锯齿圆角矩形 alpha 蒙版（r=252）切出母版 ---
-Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
-using System;
-using System.Drawing;
-using System.Drawing.Imaging;
-using System.Runtime.InteropServices;
-public static class IconMask {
-    public static void Apply(string src, string dst, int radius) {
-        using (Image img = Image.FromFile(src))
-        using (Bitmap b = new Bitmap(img.Width, img.Height, PixelFormat.Format32bppArgb)) {
-            using (Graphics g = Graphics.FromImage(b)) g.DrawImage(img, 0, 0, img.Width, img.Height);
-            int w = b.Width, h = b.Height;
-            var rect = new Rectangle(0, 0, w, h);
-            var data = b.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
-            int stride = data.Stride;
-            byte[] px = new byte[stride * h];
-            Marshal.Copy(data.Scan0, px, 0, px.Length);
-            double cx = w / 2.0, cy = h / 2.0;
-            double hx = w / 2.0 - radius, hy = h / 2.0 - radius;
-            for (int y = 0; y < h; y++) {
-                for (int x = 0; x < w; x++) {
-                    double dx = Math.Abs(x + 0.5 - cx) - hx;
-                    double dy = Math.Abs(y + 0.5 - cy) - hy;
-                    double qx = Math.Max(dx, 0), qy = Math.Max(dy, 0);
-                    double dist = Math.Sqrt(qx * qx + qy * qy) + Math.Min(Math.Max(dx, dy), 0) - radius;
-                    // dist < 0 inside; 1px linear ramp for AA
-                    double cov = Math.Max(0.0, Math.Min(1.0, -dist + 0.5));
-                    byte a = (byte)(255 * cov);
-                    int off = y * stride + x * 4;
-                    px[off + 3] = a;
-                }
-            }
-            Marshal.Copy(px, 0, data.Scan0, px.Length);
-            b.UnlockBits(data);
-            b.Save(dst, ImageFormat.Png);
-        }
-    }
-}
-'@
-[IconMask]::Apply((Join-Path $dir 'icon-master.jpg'), (Join-Path $dir 'master-alpha.png'), 252)
-Write-Host 'master-alpha.png done'
-
-# --- 第 2 步：高质量缩放到目标尺寸（System.Drawing 双三次插值） ---
 function Save-Png([int]$size, [string]$out) {
     $src = [System.Drawing.Image]::FromFile((Join-Path $dir 'master-alpha.png'))
     $bmp = New-Object System.Drawing.Bitmap($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
@@ -60,9 +17,8 @@ function Save-Png([int]$size, [string]$out) {
     $bmp.Dispose()
 }
 foreach ($s in 256, 64, 48, 32, 24, 16) { Save-Png $s (Join-Path $dir "icon-$s.png") }
-Write-Host 'sized pngs done'
+Write-Host 'sized pngs done from master-alpha.png (P5)'
 
-# --- 第 3 步：组装 ICO（PNG-in-ICO） ---
 $sizes = @(16, 24, 32, 48, 64, 256)
 $blobs = @()
 foreach ($s in $sizes) { $blobs += ,[System.IO.File]::ReadAllBytes((Join-Path $dir "icon-$s.png")) }

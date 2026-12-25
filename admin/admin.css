@@ -135,7 +135,6 @@ input:focus, select:focus, button:focus-visible {
   flex: 0 0 auto;
   display: block;
   object-fit: contain;
-  border-radius: 11px;
 }
 
 .login-display {

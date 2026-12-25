@@ -48,11 +48,9 @@ def wizard_strip(w, h):
 
 
 def badge(size):
-    # 应用图标本身，外加一圈细描边，让奶白底盘在 #F7F9FC 页面上仍有边缘。
+    # P5 是透明底飘带标，直接超采样缩放，不再外框套圆角方框。
     s = size * 4
     art = Image.open(ICON).convert('RGBA').resize((s, s), Image.LANCZOS)
-    d = ImageDraw.Draw(art)
-    d.rounded_rectangle([0, 0, s - 1, s - 1], radius=int(s * 0.22), outline=HAIR + (255,), width=max(1, s // 116))
     return art.resize((size, size), Image.LANCZOS)
 
 

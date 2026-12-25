@@ -16,7 +16,7 @@
     border-right: 0;
   }
   .sidebar-brand { border: 0; padding: 4px 0 10px; margin: 0; }
-  .sidebar-brand .logo { width: 30px; height: 30px; border-radius: 8px; }
+  .sidebar-brand .logo { width: 30px; height: 30px; }
   .sidebar-brand-text span { display: none; }
   .nav { flex-direction: row; gap: 4px; flex-wrap: wrap; }
   .nav-item { width: auto; white-space: nowrap; padding: 8px 10px; min-height: 40px; }

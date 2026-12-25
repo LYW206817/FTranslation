@@ -179,7 +179,7 @@ kbd { font: inherit; font-size: 10px; padding: 2px 7px; border: 1px solid var(--
 .faq-list details[open] summary > span { transform: rotate(45deg); }
 .faq-list details > p { font-size: 13px; color: var(--secondary); line-height: 1.9; padding: 0 28px 22px 0; }
 .download-section { display: grid; grid-template-columns: 1fr 1.1fr; align-items: center; gap: 84px; background: linear-gradient(120deg, var(--dream-panel-blue), var(--dream-panel-violet)); padding: 56px 64px; border: 1px solid var(--dream-rule); border-radius: 26px; }
-.download-intro > img { border-radius: 13px; margin-bottom: 23px; }
+.download-intro > img { margin-bottom: 23px; }
 .download-intro h2 { font-size: clamp(29px, 3.3vw, 46px); }
 .download-intro > p { font-size: 12px; color: var(--secondary); margin-top: 16px; }
 .download-option { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 28px 24px; border: 1px solid var(--stage-line); border-radius: 17px; background: var(--page); box-shadow: var(--shadow); transition: border-color .18s, box-shadow .18s; }
@@ -208,7 +208,6 @@ body:has(.contact-dialog[open]) .page-scroll { overflow-y: hidden; }
 .contact-close { position: absolute; top: 9px; right: 9px; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--dream-rule); background: var(--dream-glass); }
 .contact-close:hover { background: var(--white); color: var(--brand-ink); }
 .contact-brand { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; }
-.contact-brand img { border-radius: 10px; }
 .contact-card h2 { margin: 10px 0 4px; font-size: clamp(24px, 5vw, 31px); }
 #contact-intro { color: var(--secondary); font-size: 13px; }
 .contact-qr { position: relative; width: min(100%, 244px); margin: 16px auto 12px; border: 1px solid var(--stage-line); border-radius: 18px; background: var(--white); box-shadow: var(--card-shadow); }

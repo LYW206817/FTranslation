@@ -8,7 +8,7 @@
   <StackPanel Margin="24,20,24,18">
 
     <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-      <Image Source="/icon-master.png" Width="20" Height="20" VerticalAlignment="Center"
+      <Image Source="/logo.png" Width="20" Height="20" VerticalAlignment="Center"
              RenderOptions.BitmapScalingMode="HighQuality"/>
       <TextBlock x:Name="Headline" FontSize="15" FontWeight="SemiBold" Margin="10,0,0,0"
                  VerticalAlignment="Center"
