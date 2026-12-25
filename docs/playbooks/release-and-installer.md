@@ -4,7 +4,7 @@
 
 ## 前置事实
 
-- 主仓库 `LYW206817/FTranslation` 与更新仓库 `LYW206817/FTranslation-Updates` 都有人工下载 Release。客户端的固定人工入口是更新仓的 `releases/latest`，自 1.5.10 起 v2 安装包使用绑定 Cloudflare R2 的 `https://download.ftranslation.cn/`；1.5.9 及以前的历史签名清单保留原 OSS URL。禁止把 `r2.dev` 开发地址写入正式清单。
+- 主仓库 `LYW206817/FTranslation` 与更新仓库 `LYW206817/FTranslation-Updates` 都有人工下载 Release。客户端的固定人工入口是更新仓的 `releases/latest`，自 1.5.10 起 v2 安装包原约定使用绑定 Cloudflare R2 的 `https://download.ftranslation.cn/`；1.5.9 及以前的历史签名清单保留原 OSS URL。**1.5.13 补充**：因 `download.ftranslation.cn`（含新 R2 域名 `dl.ftransaction.cn`）在国内部分网络被 SNI 拦截/重置，1.5.13 清单 `url` 与官网下载按钮已切到官网国内同源静态入口 `https://ftranslation.cn/dl/FastTranslation-1.5.13-Setup.exe`（ECS `/var/www/fasttranslation-download/`，Caddy `handle_path /dl/*` 直接发文件；`admin off` 下改 Caddyfile 须先 `caddy validate` 再 `systemctl restart caddy`）。`tools/qa/UpdateRelease` 白名单已纳入 `https://ftranslation.cn/dl/`，仍只接受该入口或 R2 域名加精确包名；`publish-r2.ps1` 仍按 R2 原始地址核验，清单 URL 为 `/dl/` 时用 `UpdateRelease precheck` 直接核验清单与包。旧签名 R2 清单已备份在本地 `publish/release-1513/domain-switch/manifest-r2-url-backup.json` 与服务器 `/root/ft-dl-stage/`。禁止把 `r2.dev` 开发地址写入正式清单。
 - `publish/` 整个目录被 gitignore:里面被引用的脚本(`poll-manifest.sh`、`poll-manifest.ps1`、`chmread.py`)与 `publish/chm6` 都只存在于本机,换机器要重新准备。
 
 ## 打包流水线
