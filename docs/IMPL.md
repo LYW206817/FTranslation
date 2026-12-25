@@ -21,7 +21,7 @@
 | [impl/IMPL-v221-240.md](impl/IMPL-v221-240.md) | v221–v240 | 145 |
 | [impl/IMPL-v241-260.md](impl/IMPL-v241-260.md) | v241–v260 | 135 |
 | [impl/IMPL-v261-280.md](impl/IMPL-v261-280.md) | v261–v280 | 141 |
-| [impl/IMPL-v281-300.md](impl/IMPL-v281-300.md) | v281–v300（当前最新一册，已记至 v288） | 53 |
+| [impl/IMPL-v281-300.md](impl/IMPL-v281-300.md) | v281–v300（当前最新一册，已记至 v289） | 62 |
 
 ## 怎么找东西
 
