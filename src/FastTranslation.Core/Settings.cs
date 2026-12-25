@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace FastTranslation.Core;
 
@@ -27,13 +28,17 @@ public sealed class AppSettings
     public string AccountBaseUrl { get; set; } = "";
     public string Theme { get; set; } = "system";
 
+    /// <summary>本机主窗口只显示导航图标。默认展开，用户主动切换后记住选择。</summary>
+    [JsonPropertyName("SidebarCollapsed")]
+    public bool IsSidebarCollapsed { get; set; }
+
     // v115：低内存模式（软件渲染）默认关闭。v113 曾为了压内存默认开启，但软件渲染下
     // 整窗重绘明显卡顿（用户反馈）。现在的折中：默认交给 WPF 走 GPU，保留这个开关给
     // 愿意用流畅度换内存的人。本机实测硬件渲染空闲约 150MB、走完 10 页约 270MB；
     // 软件渲染约 61MB / 65MB。缺字段的旧配置走默认值 false，无需迁移。
     public bool SoftwareRendering { get; set; }
 
-    // 强调色(electro|lake|violet)。与主题正交，和 Theme 一样只在启动时应用一次；
+    // 强调色(electro|lake|violet)。与主题正交，由顶栏或设置页即时刷新；
     // 缺字段的旧配置走默认值电光蓝，无需迁移。
     public string Accent { get; set; } = "electro";
 
@@ -42,7 +47,12 @@ public sealed class AppSettings
     public string DocumentTargetLanguage { get; set; } = "en";
     public string DocumentLastFolder { get; set; } = "";
     // 同传目标与取词翻译独立；旧配置缺少同传目标或值不可用时保持默认译为中文。
-    public string SpeechHotkey { get; set; } = "Ctrl+Alt+V";
+    private const string DefaultSpeechHotkey = "Ctrl+Alt+V";
+    public string SpeechHotkey
+    {
+        get;
+        set => field = string.IsNullOrWhiteSpace(value) ? DefaultSpeechHotkey : value;
+    } = DefaultSpeechHotkey;
     public Speech.SpeechMode SpeechMode { get; set; }
     public string SpeechStandardTargetLanguage
     {
@@ -56,6 +66,10 @@ public sealed class AppSettings
         set => field = Speech.LiveTargetCodes.IsSupported(value) ? value : Speech.LiveTargetCodes.Default;
     } = Speech.LiveTargetCodes.Default;
     public int SpeechMaxSentences { get; set; } = 200;
+
+    /// <summary>本机语音记录开关。只保存已结束会话的双语文本，不保存声音。</summary>
+    [JsonPropertyName("SaveSpeechHistory")]
+    public bool IsSpeechHistoryEnabled { get; set; } = true;
 
     /// <summary>语音浮窗的背景透明度百分比，0 表示不透明，100 表示透明。</summary>
     public int SpeechBackgroundTransparency
@@ -91,6 +105,12 @@ public sealed class SettingsService
     private readonly string _directory;
     private readonly string _filePath;
 
+    /// <summary>当前本机配置目录。与配置绑定的数据应使用同一目录，避免隔离运行时写入默认用户目录。</summary>
+    public string DirectoryPath => _directory;
+
+    /// <summary>已有配置读失败时，不能在退出或修改其他选项时把整份默认值写回去。</summary>
+    public bool HasLoadError { get; private set; }
+
     public SettingsService(string? directory = null)
     {
         _directory = directory ?? Path.Combine(
@@ -100,21 +120,33 @@ public sealed class SettingsService
 
     public AppSettings Load()
     {
+        HasLoadError = false;
         try
         {
-            if (!File.Exists(_filePath)) return AppSettings.Default();
             var json = File.ReadAllText(_filePath);
-            var settings = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions);
-            return settings ?? AppSettings.Default();
+            return JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? throw new JsonException();
         }
-        catch
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             return AppSettings.Default();
         }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            // 暂时被占用和损坏的配置都可能保存着用户的禁存选择，不能当作首次运行。
+            HasLoadError = true;
+            return new AppSettings { IsSpeechHistoryEnabled = false };
+        }
+    }
+
+    public bool TrySave(AppSettings settings)
+    {
+        try { Save(settings); return true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
     public void Save(AppSettings settings)
     {
+        if (HasLoadError) throw new IOException("Cannot replace unreadable settings with fallback values.");
         Directory.CreateDirectory(_directory);
         var json = JsonSerializer.Serialize(settings, JsonOptions);
         // v127: 先写临时文件再原子替换。直接覆写时进程被杀或断电会留下半截 JSON，

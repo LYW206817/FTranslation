@@ -101,6 +101,26 @@ public class SettingsServiceTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "ft-tests-" + Guid.NewGuid().ToString("N"));
 
+    [Theory]
+    [InlineData("null")]
+    [InlineData("\"\"")]
+    [InlineData("\"   \"")]
+    public void Invalid_speech_shortcut_preserves_existing_sidebar_and_opt_out(string value)
+    {
+        Directory.CreateDirectory(_dir);
+        var path = Path.Combine(_dir, "settings.json");
+        File.WriteAllText(path, $$"""{"SpeechHotkey":{{value}},"SidebarCollapsed":true,"SaveSpeechHistory":false}""");
+        var service = new SettingsService(_dir);
+        var loaded = service.Load();
+        Assert.Equal(AppSettings.Default().SpeechHotkey, loaded.SpeechHotkey);
+        Assert.True(loaded.IsSidebarCollapsed);
+        Assert.False(loaded.IsSpeechHistoryEnabled);
+        service.Save(loaded);
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+        Assert.False(json.RootElement.GetProperty("SaveSpeechHistory").GetBoolean());
+        Assert.True(json.RootElement.GetProperty("SidebarCollapsed").GetBoolean());
+    }
+
     [Fact]
     public void Speech_mode_and_targets_round_trip_separately_with_live_as_the_upgrade_default()
     {
@@ -247,8 +267,13 @@ public class SettingsServiceTests : IDisposable
     {
         Directory.CreateDirectory(_dir);
         File.WriteAllText(Path.Combine(_dir, "settings.json"), "{ not valid json !!");
-        var loaded = new SettingsService(_dir).Load();
+        var service = new SettingsService(_dir);
+        var loaded = service.Load();
         Assert.Equal("qwen-mt-flash", loaded.Model);
+        Assert.False(loaded.IsSpeechHistoryEnabled);
+        Assert.True(service.HasLoadError);
+        Assert.False(service.TrySave(loaded));
+        Assert.Equal("{ not valid json !!", File.ReadAllText(Path.Combine(_dir, "settings.json")));
     }
 
     public void Dispose()

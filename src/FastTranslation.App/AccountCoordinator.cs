@@ -30,7 +30,7 @@ public sealed class AccountCoordinator
     {
         _client = client;
         _notes = notes;
-        _store = new AccountSessionStore(secrets);
+        _store = new AccountSessionStore(secrets, client.BaseUrl);
         _deviceFingerprint = string.IsNullOrWhiteSpace(deviceFingerprint)
             ? DeviceIdentity.LoadOrCreate(secrets)
             : deviceFingerprint;
@@ -43,6 +43,9 @@ public sealed class AccountCoordinator
     public bool IsSignedIn => _session is not null;
 
     public string BaseUrl => _client.BaseUrl;
+
+    /// <summary>设置中的地址重启后生效，网关和登录凭据始终来自同一个账号服务。</summary>
+    public string GatewayBaseUrl => BaseUrl + "/v1";
 
     internal AccountUsageRefresh UsageRefresh { get; }
     internal long SessionGeneration => Interlocked.Read(ref _sessionGeneration);

@@ -27,6 +27,9 @@ public sealed class SpeechQuotaGateTests
         var usage = Usage(10000, null) with { StandardSpeechCharsPerSecond = 37, LiveSpeechCharsPerSecond = value };
         Assert.Equal(37, SpeechQuotaGate.QuotedRate(usage, SpeechMode.Standard));
         Assert.Null(SpeechQuotaGate.QuotedRate(usage, SpeechMode.Live));
+        Assert.Null(SpeechQuotaGate.QuotedRates(usage));
+        Assert.Null(SpeechQuotaGate.QuotedRates(usage with { StandardSpeechCharsPerSecond = value, LiveSpeechCharsPerSecond = 150 }));
+        Assert.Null(SpeechQuotaGate.QuotedRates(null));
         Assert.Equal(SpeechQuotaGate.CharsPerSecond, SpeechQuotaGate.Rate(usage, SpeechMode.Live));
     }
 
@@ -38,6 +41,7 @@ public sealed class SpeechQuotaGateTests
     public void Each_mode_uses_thirty_seconds_of_its_own_quote(SpeechMode mode, int balance, bool allowed)
     {
         var usage = Usage(balance, null) with { StandardSpeechCharsPerSecond = 50, LiveSpeechCharsPerSecond = 150 };
+        Assert.Equal((50, 150), SpeechQuotaGate.QuotedRates(usage));
         Assert.Equal(allowed, SpeechQuotaGate.Refusal(usage, mode) is null);
         Assert.Equal("30 秒", SpeechQuotaGate.DescribeDuration(4500, SpeechQuotaGate.Rate(usage, SpeechMode.Live)));
         Assert.Equal("1 分钟", SpeechQuotaGate.DescribeDuration(4500, SpeechQuotaGate.Rate(usage, SpeechMode.Standard)));

@@ -24,7 +24,8 @@ public sealed record CapturedSelection(
     string SourceProcessName,
     long SourceWindowHandle,
     int[]? SourceElementRuntimeId,
-    bool IsWritable)
+    bool IsWritable,
+    bool AnchorAtCursor = false)
 {
     public static CapturedSelection Empty(ScreenPoint anchor) => new(
         string.Empty, Array.Empty<ScreenRect>(), anchor, CaptureMethod.UiAutomation,

@@ -9,6 +9,30 @@ public class AccountSessionStoreTests
         "access", "refresh", expires, new AccountProfile(Guid.NewGuid(), "a@b.test", "light", 50000, null));
 
     [Fact]
+    public void Legacy_login_without_a_verified_service_is_not_sent_to_a_different_server()
+    {
+        var secrets = new InMemorySecretStore();
+        var legacy = new StoredSession("example", "test-only", 0, Guid.NewGuid(), "a@example.invalid", "free");
+        var json = System.Text.Json.JsonSerializer.Serialize(legacy);
+        secrets.SaveSecret(AccountSessionStore.SecretName, json);
+        Assert.Null(new AccountSessionStore(secrets).Load());
+        Assert.Equal(json, secrets.LoadSecret(AccountSessionStore.SecretName));
+    }
+
+    [Fact]
+    public void Login_is_bound_to_the_service_including_port_and_path()
+    {
+        var secrets = new InMemorySecretStore();
+        var session = Sample(DateTimeOffset.UtcNow.AddMinutes(20));
+        new AccountSessionStore(secrets, "https://a.invalid/tenant/").Save(session);
+
+        Assert.Null(new AccountSessionStore(secrets, "https://b.invalid/tenant").Load());
+        Assert.Null(new AccountSessionStore(secrets, "https://a.invalid:8443/tenant").Load());
+        Assert.Null(new AccountSessionStore(secrets, "https://a.invalid/Tenant").Load());
+        Assert.Equal(session.Profile.Id, new AccountSessionStore(secrets, "https://a.invalid/tenant").Load()?.UserId);
+    }
+
+    [Fact]
     public void Round_trips_through_the_secret_store()
     {
         var secrets = new InMemorySecretStore();

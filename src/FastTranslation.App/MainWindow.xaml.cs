@@ -15,8 +15,7 @@ using FastTranslation.Platform.Windows;
 namespace FastTranslation.App;
 
 /// <summary>
-/// 唯一的窗口（v48，设计 D13）：一个永不变化的侧边栏，加一个负责换内容的页面宿主。
-/// 所有翻译工作都在 <see cref="MainPage"/> 里；这个类只是外壳。
+/// 主窗口负责导航、页面缓存和外观。收起侧栏不离开当前页。
 /// </summary>
 public partial class MainWindow : Window
 {
@@ -65,12 +64,9 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         WindowChrome.Apply(this);
-        // v143：XAML 里的 1320x860 是按 1440x960 调的。1366x768 或 1920x1080@150%
-        // 的笔记本工作区只有约 1280x672 DIP，窗口底部（侧栏开关、设置保存条）会直接落在屏幕外。
-        // 启动时只缩不放：小屏适配到工作区，大屏保持设计尺寸。
-        var work = SystemParameters.WorkArea;
-        Width = Math.Min(Width, Math.Max(MinWidth, work.Width - 24));
-        Height = Math.Min(Height, Math.Max(MinHeight, work.Height - 24));
+        // WPF 首次居中可能把主屏的物理尺寸带到副屏。等句柄落屏后再按目标屏的 DPI 计算一次。
+        var preferredSize = new Size(Width, Height);
+        var minimumSize = new Size(MinWidth, MinHeight);
         _translation = translation;
         _readAloud = readAloud;
         _account = account;
@@ -86,6 +82,13 @@ public partial class MainWindow : Window
         // InitializeComponent 应用 IsChecked="True" 时就会触发 Checked，那时回调还不存在。
         // 所有会碰这些回调的代码都等这个标志。
         _ready = true;
+        ApplyRail();
+        RefreshTitlePalette();
+        Sidebar.SizeChanged += (_, e) =>
+        {
+            if (e.WidthChanged) SyncRailDetails(e.NewSize.Width);
+            if (e.HeightChanged) FitRail(e.NewSize.Height);
+        };
         ApplyCaptureState();
         var profile = _account.Session?.Profile;
         RefreshAccountStatus(profile?.Email, profile?.PlanDisplay);
@@ -98,13 +101,18 @@ public partial class MainWindow : Window
             SyncWindowChromeState();
             SchedulePrebuild();
         };
-        SourceInitialized += (_, _) => SyncWindowChromeState();
+        SourceInitialized += (_, _) =>
+        {
+            if (WindowStartupLocation == WindowStartupLocation.CenterScreen && WindowState == WindowState.Normal)
+                MonitorWorkArea.CenterOnWorkArea(this, preferredSize, margin: 12);
+            SyncWindowChromeState();
+        };
         StateChanged += (_, _) => SyncWindowChromeState();
         SizeChanged += (_, _) =>
         {
             if (WindowState == WindowState.Maximized) SyncWindowChromeState();
         };
-        DpiChanged += (_, _) => SyncWindowChromeState();
+        DpiChanged += (_, _) => Dispatcher.InvokeAsync(() => FitNewMonitor(minimumSize));
         IsVisibleChanged += (_, e) =>
         {
             if (e.NewValue is true)
@@ -113,6 +121,24 @@ public partial class MainWindow : Window
                 SchedulePrebuild();
             }
         };
+    }
+
+    private void FitNewMonitor(Size minimum)
+    {
+        if (!IsVisible) return;
+        var work = MonitorWorkArea.ForWindow(this);
+        MinWidth = Math.Min(minimum.Width, work.Width);
+        MinHeight = Math.Min(minimum.Height, work.Height);
+        if (WindowState == WindowState.Normal && (ActualWidth > work.Width || ActualHeight > work.Height))
+            MonitorWorkArea.CenterOnWorkArea(this, new(Math.Max(ActualWidth, MinWidth), Math.Max(ActualHeight, MinHeight)), 0);
+        SyncWindowChromeState();
+    }
+
+    private void PageViewport_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        // 小于常规最小窗口的工作区仍需容纳整个页面，标题栏保持系统尺寸与命中区域。
+        var scale = Math.Min(e.NewSize.Width / 762, e.NewSize.Height / 562);
+        PageHost.LayoutTransform = scale is > 0 and < 1 ? new ScaleTransform(scale, scale) : Transform.Identity;
     }
 
     private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -128,7 +154,7 @@ public partial class MainWindow : Window
             ToggleMaximize();
             return;
         }
-        // 品牌区下半截超出 48 DIP CaptionHeight 时仍允许普通状态下按住拖拽窗口
+        // 品牌区下半截超出 46 DIP CaptionHeight 时仍允许普通状态下按住拖拽窗口
         if (e.LeftButton == MouseButtonState.Pressed && WindowState != WindowState.Maximized)
         {
             try { DragMove(); }
@@ -153,15 +179,6 @@ public partial class MainWindow : Window
         if (!WindowChromeRoot.Margin.Equals(padding)) WindowChromeRoot.Margin = padding;
     }
 
-    /// <summary>显示在侧边栏底部，这样不打开任何界面也能看到登录状态。</summary>
-    public void RefreshAccountStatus(string? email, string? planDisplay)
-    {
-        // v143：这里只放邮箱。套餐名已经显示在「套餐」那一行的 PlanLabel 上，重复一遍
-        // 会把 200px 宽的侧栏挤到截断（全角括号比半角更宽，长邮箱直接变成「（Lit…」）。
-        AccountStatus.Text = email is null ? "账号：未登录" : "账号：" + email;
-        PlanLabel.Text = email is null || string.IsNullOrEmpty(planDisplay) ? string.Empty : planDisplay;
-    }
-
     /// <summary>
     /// v185：登录墙。未登录时侧栏只留「账号」可点、取词开关禁用，并强制停在账号页；
     /// 登录成功后解锁并回到首页，登出后再次锁回账号页。重复调用是幂等的。
@@ -176,7 +193,7 @@ public partial class MainWindow : Window
                 && id == MainPageId.Account;
             button.IsEnabled = !locked || isAccount;
         }
-        CaptureToggle.IsEnabled = !locked;
+        AccountSettings.IsEnabled = CaptureToggle.IsEnabled = !locked;
         if (locked) ShowPage(MainPageId.Account);
         else if (_current == MainPageId.Account) ShowPage(MainPageId.Home);
     }
@@ -219,7 +236,11 @@ public partial class MainWindow : Window
             ? (settings.PreviewThemeSetting, settings.PreviewAccentSetting)
             : (saved.Theme, saved.Accent);
 
-    internal void RefreshSettingsAppearance() => CachedSettings?.RefreshAccentChips();
+    internal void RefreshSettingsAppearance()
+    {
+        RefreshTitlePalette();
+        CachedSettings?.RefreshAccentChips();
+    }
 
     /// <summary>
     /// 用当前窗体视觉树截一张同 DPI 快照覆盖在顶层做 220ms 交叉淡出，同时在底层立即换色，
@@ -333,11 +354,14 @@ public partial class MainWindow : Window
         }
     }
 
-    private void Nav_Click(object sender, RoutedEventArgs e)
+    private async void Nav_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string tag }) return;
         if (!Enum.TryParse<MainPageId>(tag, ignoreCase: true, out var page)) return;
+        var repeatSpeech = _current == page && page is MainPageId.Speech or MainPageId.SpeechHistory;
         ShowPage(page);
+        // 首次进入由整页可见性事件请求，重复点击侧栏才在这里补一次。
+        if (repeatSpeech && !_speechTargetLocked && !_loginLocked) await _account.UsageRefresh.RefreshAsync();
     }
 
     private void CaptureToggle_Changed(object sender, RoutedEventArgs e)
@@ -345,7 +369,7 @@ public partial class MainWindow : Window
         if (!_ready || _suppressCaptureToggle) return;
         if (CaptureToggle.IsChecked is { } enabled)
         {
-            CaptureToggle.Content = enabled ? "取词已开启" : "取词已暂停";
+            SetCaptureLabel(enabled);
             _setCaptureEnabled(enabled);
         }
     }
@@ -364,7 +388,7 @@ public partial class MainWindow : Window
         try
         {
             CaptureToggle.IsChecked = enabled;
-            CaptureToggle.Content = enabled ? "取词已开启" : "取词已暂停";
+            SetCaptureLabel(enabled);
         }
         finally
         {

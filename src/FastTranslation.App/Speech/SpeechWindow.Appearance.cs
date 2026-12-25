@@ -1,11 +1,6 @@
 using System.Windows;
-using System.Windows.Automation;
-using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Effects;
 using FastTranslation.Core;
-using FastTranslation.Core.Speech;
 using FastTranslation.Platform.Windows;
 
 namespace FastTranslation.App.Speech;
@@ -14,62 +9,46 @@ public sealed partial class SpeechWindow
 {
     private const double MinControlsBackdropOpacity = 0.80;
     private double _previewHeight;
+    private CaptionAppearance? _lastLook;
 
     internal event Action? AppearanceCommitted;
-    internal int BackgroundTransparency => (int)TransparencySlider.Value;
-    internal int FontScale => (int)FontScaleSlider.Value;
-    internal CaptionColors Colors { get; private set; } = CaptionColors.Default;
+    internal CaptionAppearance Appearance => AppearanceEditor.Value;
+    internal int FontScale => Appearance.Scale;
 
     internal void SetAppearance(AppSettings settings)
     {
-        if (TextSwatches.Children.Count == 0)
+        var value = CaptionAppearance.From(settings);
+        AppearanceEditor.LoadAppearance(value);
+        PreviewAppearance(value);
+    }
+
+    private void PreviewAppearance(CaptionAppearance value)
+    {
+        if (_lastLook?.Colors != value.Colors)
         {
-            AddSwatches(TextSwatches, CaptionColors.Texts, "文字");
-            AddSwatches(BackgroundSwatches, CaptionColors.Backgrounds, "背景");
+            ThemeBridge.SetCaptionColors(Resources, value.Colors);
+            MoviePanel.Effect = LineScroll.Effect = value.Shadow();
         }
-        ApplyColors(settings.SpeechColors);
-        TransparencySlider.Value = settings.SpeechBackgroundTransparency;
-        FontScaleSlider.Value = settings.SpeechFontScale;
-        // 首次 Show 以 WPF 的 Height 建窗；只改尚未显示的 HWND 会被 XAML 初值覆盖。
-        if (!IsLoaded) Height = HeightForFont(Width, Height, FontScale);
-    }
 
-    private void AddSwatches(StackPanel group, IReadOnlyDictionary<string, string> palette, string label)
-    {
-        foreach (var (hex, name) in palette)
+        // 完全透明时保留一档命中区，操作条只补足自身可读性需要的底色。
+        var opacity = Math.Max(1d / byte.MaxValue, 1 - value.Transparency / 100d);
+        Backdrop.Opacity = opacity;
+        ControlsShade.Opacity = opacity < MinControlsBackdropOpacity
+            ? (MinControlsBackdropOpacity - opacity) / (1 - opacity)
+            : 0;
+
+        var resize = _lastLook?.Scale != value.Scale;
+        _lastLook = value;
+        if (!IsLoaded) Height = HeightForFont(Width, Height, value.Scale);
+        else if (IsVisible && resize)
         {
-            var button = new RadioButton
-            {
-                Tag = hex, ToolTip = name, Style = (Style)FindResource("CaptionSwatch"),
-                Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex))
-            };
-            AutomationProperties.SetName(button, label + " · " + name);
-            button.Checked += Swatch_Checked;
-            group.Children.Add(button);
+            var width = IsMovie ? ActualWidth : _otherSize.Width;
+            var baseline = AppearancePopup.IsOpen ? _previewHeight : IsMovie ? ActualHeight : _otherSize.Height;
+            var size = new Size(width, HeightForFont(width, baseline, value.Scale));
+            if (!IsMovie) _otherSize = size;
+            else Place(MonitorWorkArea.ForWindow(this), PointToScreen(new Point(width / 2, ActualHeight)), size);
         }
-    }
-
-    private void Swatch_Checked(object sender, RoutedEventArgs e)
-    {
-        if (sender is not RadioButton { Tag: string hex } button) return;
-        var chosen = button.Parent == TextSwatches ? Colors.WithText(hex) : Colors.WithBackground(hex);
-        if (chosen != Colors) ApplyColors(chosen);
-    }
-
-    private void ApplyColors(CaptionColors colors)
-    {
-        Colors = colors;
-        ThemeBridge.SetCaptionColors(Resources, colors);
-        // 全文只对滚动视口投影，长记录不逐段创建效果。
-        var shadow = new DropShadowEffect
-        {
-            Color = colors.UsesLightBackground() ? System.Windows.Media.Colors.White : System.Windows.Media.Colors.Black,
-            Opacity = 0.9, BlurRadius = 4, ShadowDepth = 1, Direction = 270
-        };
-        shadow.Freeze();
-        MoviePanel.Effect = LineScroll.Effect = shadow;
-        foreach (RadioButton choice in TextSwatches.Children) choice.IsChecked = Equals(choice.Tag, colors.Text);
-        foreach (RadioButton choice in BackgroundSwatches.Children) choice.IsChecked = Equals(choice.Tag, colors.Background);
+        if (resize) FitContent();
     }
 
     private void Appearance_Click(object sender, RoutedEventArgs e)
@@ -86,7 +65,7 @@ public sealed partial class SpeechWindow
     {
         _previewHeight = IsMovie ? ActualHeight : _otherSize.Height;
         UpdateControls();
-        TransparencySlider.Focus();
+        AppearanceEditor.FocusSlider();
     }
 
     private void AppearancePopup_Closed(object? sender, EventArgs e)
@@ -101,31 +80,6 @@ public sealed partial class SpeechWindow
         e.Handled = true;
         AppearancePopup.IsOpen = false;
         AppearanceButton.Focus();
-    }
-
-    private void ResetAppearance_Click(object sender, RoutedEventArgs e) => SetAppearance(AppSettings.Default());
-
-    private void Transparency_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        // 分层窗口像素的透明度为零时鼠标会穿透。留一档最小 alpha，才能悬停唤回操作条。
-        var opacity = Math.Max(1d / byte.MaxValue, 1 - e.NewValue / 100);
-        Backdrop.Opacity = opacity;
-        // 只补足叠加后的对比度，避免背景已经够深时仍叠出一条色带。
-        ControlsShade.Opacity = opacity < MinControlsBackdropOpacity
-            ? (MinControlsBackdropOpacity - opacity) / (1 - opacity)
-            : 0;
-    }
-
-    private void FontScale_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (IsVisible && AppearancePopup.IsOpen)
-        {
-            var width = IsMovie ? ActualWidth : _otherSize.Width;
-            var size = new Size(width, HeightForFont(width, _previewHeight, FontScale));
-            if (!IsMovie) _otherSize = size;
-            else Place(MonitorWorkArea.ForWindow(this), PointToScreen(new Point(width / 2, ActualHeight)), size);
-        }
-        FitContent();
     }
 
     private static double HeightForFont(double width, double height, int scale)

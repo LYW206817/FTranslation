@@ -1,0 +1,74 @@
+<UserControl x:Class="FastTranslation.App.Speech.CaptionPreview"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="Segoe UI, Microsoft YaHei UI" UseLayoutRounding="True">
+  <UserControl.Resources>
+    <PathGeometry x:Key="ShrinkIcon" Figures="M9 3v6H3m18 0h-6V3M3 15h6v6m6 0v-6h6"/>
+    <Style x:Key="PreviewAction" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource CinemaTextBrush}"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Padding" Value="9,5"/>
+      <Setter Property="MinWidth" Value="32"/>
+      <Setter Property="MinHeight" Value="30"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bed" CornerRadius="8" Background="Transparent" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bed" Property="Background" Value="{DynamicResource CinemaHoverBrush}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Bed" Property="Background" Value="{DynamicResource CinemaHoverBrush}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </UserControl.Resources>
+  <Grid MinHeight="220">
+    <Border CornerRadius="12" RenderOptions.BitmapScalingMode="HighQuality">
+      <Border.Background>
+        <ImageBrush x:Name="Lake" ImageSource="/FastTranslation;component/Speech/LakeDawn.png" Stretch="UniformToFill"/>
+      </Border.Background>
+    </Border>
+    <Grid Margin="14,14,14,0" VerticalAlignment="Top">
+      <Grid HorizontalAlignment="Left">
+        <Border Background="{DynamicResource CinemaBackdropBrush}" Opacity="0.58" CornerRadius="9"/>
+        <StackPanel Orientation="Horizontal" Margin="11,0" Height="32" TextElement.Foreground="{DynamicResource CinemaTextBrush}">
+          <TextBlock Text="&#xE7F0;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" VerticalAlignment="Center"/>
+          <TextBlock x:Name="ModeText" Text="字幕预览" Margin="6,0,0,0" VerticalAlignment="Center" FontSize="12.5"/>
+        </StackPanel>
+      </Grid>
+      <Grid HorizontalAlignment="Right">
+        <Border Background="{DynamicResource CinemaBackdropBrush}" Opacity="0.58" CornerRadius="9"/>
+        <StackPanel Orientation="Horizontal" Margin="1">
+          <Button x:Name="FullButton" Content="全文" Style="{StaticResource PreviewAction}" Click="ViewMode_Click"/>
+          <Button x:Name="LiveView" Visibility="Collapsed" Style="{StaticResource PreviewAction}" Click="ViewMode_Click"
+                  Content="{Binding Content}" ToolTip="切换悬浮窗视图"/>
+          <Button x:Name="Lighting" Style="{StaticResource PreviewAction}" AutomationProperties.Name="切换预览明暗"
+                  ToolTip="切换明暗场景" Click="Lighting_Click">
+            <Path Style="{StaticResource OutlineIcon}" Width="15" Height="15" Data="M4 3.5h16a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 19V5A1.5 1.5 0 0 1 4 3.5ZM2.5 17l5-4 3 2 5-6 6 6M9.5 8.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z"/>
+          </Button>
+          <Button x:Name="ExpandButton" Style="{StaticResource PreviewAction}" AutomationProperties.Name="展开或收起预览"
+                  ToolTip="展开或收起预览" Click="ExpandButton_Click">
+            <Path x:Name="ExpandIcon" Style="{StaticResource OutlineIcon}" Width="15" Height="15" Data="{StaticResource Outline.expand}"/>
+          </Button>
+        </StackPanel>
+      </Grid>
+    </Grid>
+    <Rectangle x:Name="Mirror" Margin="18,60,18,18" IsHitTestVisible="False"/>
+    <Grid x:Name="Captions" Margin="18,64,18,18" VerticalAlignment="Bottom">
+      <Border x:Name="Plate" CornerRadius="12" Background="{DynamicResource CinemaBackdropBrush}"/>
+      <StackPanel x:Name="PreviewText" Margin="14,11" TextElement.Foreground="{DynamicResource CinemaTextBrush}">
+        <TextBlock x:Name="Original" TextWrapping="Wrap" TextAlignment="Center"/>
+        <TextBlock x:Name="Translation" TextWrapping="Wrap" Margin="0,3,0,0" TextAlignment="Center"/>
+        <TextBlock x:Name="Next" TextWrapping="Wrap" Margin="0,5,0,0" TextAlignment="Center"/>
+        <TextBlock x:Name="NextTranslation" TextWrapping="Wrap" Margin="0,3,0,0" Visibility="Collapsed"/>
+      </StackPanel>
+    </Grid>
+  </Grid>
+</UserControl>

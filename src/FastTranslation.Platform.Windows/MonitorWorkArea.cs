@@ -24,6 +24,28 @@ public static class MonitorWorkArea
         public double Right => (WorkPhysical.X + WorkPhysical.Width) / ScaleX;
 
         public double Bottom => (WorkPhysical.Y + WorkPhysical.Height) / ScaleY;
+
+        public ScreenRect CenteredBounds(Size preferred, Size minimum, double margin)
+        {
+            var width = Math.Min(WorkPhysical.Width, (int)Math.Round(Math.Clamp(Width - 2 * margin, minimum.Width, preferred.Width) * ScaleX));
+            var height = Math.Min(WorkPhysical.Height, (int)Math.Round(Math.Clamp(Height - 2 * margin, minimum.Height, preferred.Height) * ScaleY));
+            return new(WorkPhysical.X + Math.Max(0, (WorkPhysical.Width - width) / 2),
+                WorkPhysical.Y + Math.Max(0, (WorkPhysical.Height - height) / 2), width, height);
+        }
+    }
+
+    /// <summary>主窗初次居中。保留普通窗口的层级，不使用浮窗的置顶逻辑。</summary>
+    public static void CenterOnWorkArea(Window window, Size preferred, double margin)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero) return;
+        var placement = ForWindow(window);
+        var bounds = placement.CenteredBounds(preferred, new(window.MinWidth, window.MinHeight), margin);
+        // 高缩放下工作区可能小于常规最小尺寸，WPF 也要同步放开下限，否则会将窗口撑出屏幕。
+        window.MinWidth = Math.Min(window.MinWidth, placement.Width);
+        window.MinHeight = Math.Min(window.MinHeight, placement.Height);
+        NativeMethods.SetWindowPos(hwnd, IntPtr.Zero, bounds.X, bounds.Y, bounds.Width, bounds.Height,
+            NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER);
     }
 
     public static Placement ForPoint(ScreenPoint point)

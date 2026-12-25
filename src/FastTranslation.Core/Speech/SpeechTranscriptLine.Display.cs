@@ -42,6 +42,13 @@ public sealed partial record SpeechTranscriptLine
     /// <summary>全文只在单语、双语发生切换时分组，保留整段划选。cut 为清空后可见的首对起点。</summary>
     public IEnumerable<CaptionText> HistoryText(CaptionStart cut = default)
     {
+        foreach (var (source, target, single) in HistoryPairs(cut))
+            yield return Pair(source, target, single);
+    }
+
+    // 记录仍需能分别复制两路原文。只复用全文的分组与同语种判定，不把合并后的显示行当作原始数据。
+    internal IEnumerable<(string Source, string Target, bool Single)> HistoryPairs(CaptionStart cut = default)
+    {
         // v227：同一发言里能先说中文再说日语。只判断整句会把前半段显示两遍，或丢掉后半段的原文。
         var group = cut;
         var start = cut;
@@ -64,11 +71,11 @@ public sealed partial record SpeechTranscriptLine
         }
         if (single.HasValue) yield return Block(group, start, single.Value);
 
-        CaptionText Block(CaptionStart from, CaptionStart to, bool merged) =>
-            Pair(Source[from.Source..to.Source], Target[from.Target..to.Target], merged);
+        (string, string, bool) Block(CaptionStart from, CaptionStart to, bool merged) =>
+            (Source[from.Source..to.Source], Target[from.Target..to.Target], merged);
     }
 
-    private static CaptionText Pair(string source, string target, bool merged)
+    internal static CaptionText Pair(string source, string target, bool merged)
     {
         // 模型可能把同语种译文改写为另一种说法。始终保留原话，避免迟来的译文替换正在读的字。
         if (merged) return new("", source);

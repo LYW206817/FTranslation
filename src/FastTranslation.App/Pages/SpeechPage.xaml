@@ -2,84 +2,83 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:FastTranslation.App"
-             Background="Transparent"
-             FontFamily="Segoe UI, Microsoft YaHei UI" UseLayoutRounding="True">
-  <!-- 页面只负责「开始前」的设置与会话入口；会话中的字幕在 SpeechWindow 浮窗，主窗口不重复承担 -->
-<!-- v144：页面根滚动视口拿到键盘焦点时会画一圈黑框（最小尺寸截图发现）；
-     与账号页 v111 同款处理，子控件的焦点环不受影响。 -->
-  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                HorizontalContentAlignment="Stretch" Focusable="False" FocusVisualStyle="{x:Null}">
-    <!-- 标题整宽在页顶；语音页在效果图里是整宽单列，所以 Columns=1 -->
-    <StackPanel MaxWidth="1440" Margin="{StaticResource PagePadding}" HorizontalAlignment="Center">
-      <StackPanel Margin="0,0,0,14">
-        <TextBlock Text="语音翻译" Style="{StaticResource PageTitle}"/>
-        <TextBlock Style="{StaticResource PageSub}" Text="选择标准翻译或实时同传，只显示原文和译文，不播放译音。"/>
-      </StackPanel>
-      <local:CardBoard Columns="1">
-
-        <Border Style="{StaticResource Card}">
-          <StackPanel>
-            <WrapPanel Margin="0,0,0,10">
-              <TextBlock Text="翻译模式" Style="{StaticResource FieldLabel}" Width="120" VerticalAlignment="Center"/>
-              <!-- 外扩焦点环需要占用行内空间，窄窗换行时也要保留完整圆角。 -->
-              <local:FtComboBox x:Name="ModeCombo" Width="200" Margin="4" SelectedValuePath="Tag"
-                                AutomationProperties.Name="语音翻译模式" SelectionChanged="ModeCombo_SelectionChanged"/>
-            </WrapPanel>
-            <TextBlock x:Name="ModeHint" Style="{StaticResource Hint}" Margin="0,0,0,10"/>
-            <WrapPanel>
-              <Button x:Name="StartButton" Content="开始实时同传" Style="{StaticResource PrimaryButton}"
-                      Padding="20,6" Click="Start_Click"/>
-              <TextBlock x:Name="StateText" Text="未开始" Margin="12,0,0,0" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12"
-                         Foreground="{DynamicResource TextMutedBrush}"/>
-            </WrapPanel>
-            <TextBlock x:Name="QuotaText" Style="{StaticResource Hint}"/>
-            <TextBlock Style="{StaticResource Hint}"
-                       Text="只采集电脑正在播放的声音，不使用麦克风。音频经服务端转发给模型，服务端不保存音频，只记录用量。"/>
+             xmlns:pages="clr-namespace:FastTranslation.App.Pages"
+             xmlns:speech="clr-namespace:FastTranslation.App.Speech"
+             FontFamily="Segoe UI, Microsoft YaHei UI" UseLayoutRounding="True" KeyDown="SpeechPage_KeyDown">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" x:Name="Scroller">
+    <ScrollViewer.Resources>
+      <Style TargetType="ScrollBar" BasedOn="{StaticResource SpeechScrollBar}"/>
+    </ScrollViewer.Resources>
+    <StackPanel Margin="14,0,14,0" TextElement.Foreground="{DynamicResource TextPrimaryBrush}">
+      <DockPanel Margin="0,0,0,18" Height="36">
+        <Button x:Name="PreferenceButton" DockPanel.Dock="Right" Margin="8,0,0,0" Padding="9,6" Click="PreferenceButton_Click"
+                Width="36"
+                AutomationProperties.Name="语音设置" ToolTip="语音设置">
+          <Path Style="{StaticResource OutlineIcon}" Data="{StaticResource Outline.settings}"/>
+        </Button>
+        <Button x:Name="AppearanceButton" DockPanel.Dock="Right" Padding="13,6" Margin="0"
+                AutomationProperties.Name="字幕外观" Click="AppearanceButton_Click">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="Aa" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"
+                       Margin="0,0,7,0"/>
+            <TextBlock Text="字幕外观" VerticalAlignment="Center"/>
           </StackPanel>
-        </Border>
-
-        <Border Style="{StaticResource Card}">
-          <StackPanel>
-            <TextBlock Style="{StaticResource CardTitle}" Text="设置"/>
-            <WrapPanel Margin="0,4,0,8">
-              <TextBlock Text="翻译方向" Style="{StaticResource FieldLabel}" Width="120" VerticalAlignment="Center"/>
-              <TextBlock Text="自动识别" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
-              <TextBlock Text="→" Margin="14,0" Foreground="{DynamicResource BrandTextBrush}" VerticalAlignment="Center"/>
-              <local:FtComboBox x:Name="LiveTargetCombo" Width="200" SelectedValuePath="Tag"
-                                AutomationProperties.Name="语音翻译目标语言" TextSearch.TextPath="Content"
-                                SelectionChanged="LiveTargetCombo_SelectionChanged"/>
-            </WrapPanel>
-            <Grid Height="40">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="120"/>
-                <ColumnDefinition Width="*"/>
-              </Grid.ColumnDefinitions>
-              <TextBlock Text="字幕条数" Style="{StaticResource FieldLabel}"
-                         VerticalAlignment="Center"/>
-              <local:FtComboBox x:Name="MaxSentencesCombo" Grid.Column="1" Width="120"
-                                AutomationProperties.Name="字幕条数"
-                                HorizontalAlignment="Left"
-                                SelectionChanged="MaxSentences_SelectionChanged"/>
-            </Grid>
-            <TextBlock Style="{StaticResource Hint}"
-                       Text="字幕条数是浮窗里最多保留的字幕行，超出的最旧行会被移走，只影响显示，不影响翻译。"/>
-          </StackPanel>
-        </Border>
-
-        <Border Style="{StaticResource Card}">
-          <StackPanel>
-            <TextBlock Style="{StaticResource CardTitle}" Text="快捷键"/>
-            <StackPanel Orientation="Horizontal">
-              <TextBox x:Name="HotkeyBox" Width="200" Padding="8,5"
-                       LostFocus="HotkeyBox_LostFocus"/>
-              <TextBlock x:Name="HotkeyHint" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="11"
-                         Foreground="{DynamicResource TextMutedBrush}"/>
+        </Button>
+        <TextBlock Text="语音翻译" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center"/>
+      </DockPanel>
+      <Border Style="{StaticResource CardSurface}" Padding="10" CornerRadius="16">
+        <Grid x:Name="Hero">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="1.55*"/>
+            <ColumnDefinition Width="*" MinWidth="315" MaxWidth="450"/>
+          </Grid.ColumnDefinitions>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+          <speech:CaptionPreview x:Name="Sample" MinHeight="315"/>
+          <Grid Grid.Column="1" x:Name="SidePanel" Margin="36,12,24,12" VerticalAlignment="Center">
+            <pages:SpeechLauncher x:Name="Launcher"/>
+            <speech:CaptionAppearanceEditor x:Name="Editor" Visibility="Collapsed" MaxWidth="436"/>
+            <StackPanel x:Name="Preferences" Visibility="Collapsed" MaxWidth="436">
+              <DockPanel Margin="0,0,0,12">
+                <Button x:Name="ClosePreferences" Style="{StaticResource FlatLinkButton}" DockPanel.Dock="Right" Click="ClosePreferences_Click"
+                        Margin="0" Content="&#xE711;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                        AutomationProperties.Name="关闭语音设置" ToolTip="关闭语音设置"/>
+                <TextBlock Text="语音设置" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              </DockPanel>
+              <CheckBox x:Name="KeepHistory" Style="{StaticResource ToggleSwitch}" Content="自动保存语音记录"
+                        Checked="KeepHistory_Checked" Unchecked="KeepHistory_Unchecked" HorizontalAlignment="Left"/>
+              <TextBlock Text="仅在本机保存原文和译文，不保存音频。关闭后保留已有记录，本轮不保存。"
+                         TextWrapping="Wrap" FontSize="12" Margin="0,6,0,12" Foreground="{DynamicResource TextSecondaryBrush}"/>
+              <DockPanel x:Name="HistorySaveWarning" Visibility="Collapsed" Margin="0,0,0,12">
+                <Button x:Name="RetryHistorySave" DockPanel.Dock="Right" Content="重试保存"
+                        Style="{StaticResource FlatLinkButton}" Click="RetryHistorySave_Click"/>
+                <TextBlock x:Name="HistorySaveMessage" Text="记录设置未保存。当前选择已生效，重启后可能恢复原设置。"
+                           TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource DangerBrush}"
+                           AutomationProperties.LiveSetting="Assertive"/>
+              </DockPanel>
+              <DockPanel LastChildFill="False">
+                <TextBlock Text="全文浮窗保留条数" VerticalAlignment="Center"/>
+                <local:FtComboBox x:Name="MaxSentencesCombo" Width="102" DockPanel.Dock="Right"
+                                  AutomationProperties.Name="全文浮窗保留条数" SelectionChanged="MaxSentencesCombo_SelectionChanged"/>
+              </DockPanel>
+              <TextBlock Text="只限制浮窗显示，完整记录不受影响。" Foreground="{DynamicResource TextSecondaryBrush}"
+                         FontSize="12" Margin="0,4,0,12" TextWrapping="Wrap"/>
+              <DockPanel LastChildFill="False">
+                <TextBlock Text="语音快捷键" VerticalAlignment="Center"/>
+                <TextBox x:Name="HotkeyBox" Width="148" Padding="7,4" DockPanel.Dock="Right"
+                         LostFocus="HotkeyBox_LostFocus" AutomationProperties.Name="语音快捷键"/>
+              </DockPanel>
+              <TextBlock x:Name="HotkeyHint" Margin="0,5,0,0" FontSize="12" TextWrapping="Wrap"
+                         Foreground="{DynamicResource TextSecondaryBrush}"/>
             </StackPanel>
-            <TextBlock Style="{StaticResource Hint}"
-                       Text="点击输入框后按下想要的组合键即可；语音翻译进行中按它会结束本轮。"/>
-          </StackPanel>
-        </Border>
-      </local:CardBoard>
+          </Grid>
+        </Grid>
+      </Border>
+      <pages:RecentSpeechRecords x:Name="Recent" Margin="0,23,0,0"/>
+      <TextBlock Text="仅采集电脑播放的声音，不使用麦克风。音频经服务端转发给模型，服务端只记录用量。"
+                 Margin="2,9,2,0" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}"/>
     </StackPanel>
   </ScrollViewer>
 </UserControl>

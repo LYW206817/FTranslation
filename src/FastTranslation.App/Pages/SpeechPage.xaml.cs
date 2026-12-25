@@ -1,142 +1,186 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Threading;
+using FastTranslation.App.Speech;
 using FastTranslation.Core;
-using FastTranslation.Core.Speech;
 using FastTranslation.Platform.Windows;
 
 namespace FastTranslation.App.Pages;
 
-/// <summary>
-/// 语音翻译的设置页。只负责「开始前」的配置与会话入口；字幕浮窗由 App 在组装会话时拉起。
-/// 设置走 Func&lt;AppSettings&gt;（与 DocumentPage 同因）：设置页随时会改，页面不缓存快照。
-/// </summary>
+/// <summary>共用实际语音入口和浮窗的外观偏好，场景预览本身不启动采集。</summary>
 public sealed partial class SpeechPage : UserControl
 {
     private readonly Func<AppSettings> _settings;
     private readonly SettingsService _settingsService;
-    private readonly AccountUsageRefresh _usage;
-    private bool _loading;
+    private readonly string _startupHotkey;
+    private readonly DispatcherTimer _saveDelay = new() { Interval = TimeSpan.FromMilliseconds(300) };
+    private bool _loading = true;
 
-    /// <summary>「开始」被点；会话的组装、额度预检与采集都在 App 层做。</summary>
+    /// <summary>会话、额度预检和采集由 App 管理。</summary>
     public event Action? SpeechStartRequested;
+    internal event Action? AppearanceChanged;
+    internal event Action? HistoryPreferenceChanged;
 
     public SpeechPage(Func<AppSettings> settings, SettingsService settingsService, AccountCoordinator account)
     {
         InitializeComponent();
         _settings = settings;
         _settingsService = settingsService;
-        _usage = account.UsageRefresh;
-        _loading = true;
-        ModeCombo.Items.Add(new ComboBoxItem { Content = "实时同传", Tag = SpeechMode.Live });
-        ModeCombo.Items.Add(new ComboBoxItem { Content = "标准翻译", Tag = SpeechMode.Standard });
-        ModeCombo.SelectedValue = _settings().SpeechMode == SpeechMode.Standard ? SpeechMode.Standard : SpeechMode.Live;
-        ApplyMode();
-        MaxSentencesCombo.ItemsSource = new[] { 100, 200, 500 };
-        MaxSentencesCombo.SelectedItem = _settings().SpeechMaxSentences is 100 or 200 or 500
-            ? _settings().SpeechMaxSentences
-            : 200;
-        HotkeyBox.Text = _settings().SpeechHotkey;
-        _loading = false;
-
-        AccountPageEvents.Bind(this, account, Reload, RenderQuota, () =>
+        _startupHotkey = settings().SpeechHotkey;
+        Launcher.Bind(this, settings, settingsService, account, horizontal: false);
+        Launcher.StartRequested += () => SpeechStartRequested?.Invoke();
+        Launcher.PreferencesRequested += () => TogglePanel(Preferences);
+        Launcher.SelectionChanged += () => Sample.ShowSample(_settings());
+        Editor.Edited += AppearanceEdited;
+        Editor.CloseRequested += ClosePanel;
+        Sample.ExpandedChanged += Expand;
+        SizeChanged += (_, e) => FitPreview(e.NewSize);
+        _saveDelay.Tick += (_, _) => FlushAppearance();
+        IsVisibleChanged += (_, e) =>
         {
-            // 续签也会发出账号变化通知；这里只补空缺，避免续签引起新的查询循环。
-            _usage.EnsureLoaded();
-            RenderQuota();
-        });
+            if (e.NewValue is false) FlushAppearance();
+            else FitPreview(RenderSize);
+        };
+        MaxSentencesCombo.ItemsSource = new[] { 100, 200, 500 };
+        ReadPreferences();
+        RefreshAppearance();
     }
 
     internal void Reload()
     {
-        // v262：网关切换不会改变登录会话，复用旧快照会一直显示旧报价。
-        // 重新进入或选择模式时读最新用量，进行中的查询由共享刷新器合并；采集时不开新报价。
-        if (IsVisible && ModeCombo.IsEnabled) _ = _usage.RefreshAsync();
-        RenderQuota();
+        Launcher.Reload();
+        ReadPreferences();
+        RefreshAppearance();
     }
 
-    internal void SetTargetLocked(bool locked)
-    {
-        // 暂停后会重新连接，但仍属于同一轮；不可悄悄把后半段改成另一种语言。
-        LiveTargetCombo.IsEnabled = !locked;
-        ModeCombo.IsEnabled = !locked;
-    }
+    internal void SetTargetLocked(bool locked) => Launcher.SetTargetLocked(locked);
 
-    /// <summary>
-    /// App 回报页面状态（空闲/进行中/暂停/失败原因），加载完成后调用。
-    /// <paramref name="isError"/> 只影响颜色：失败原因用危险色，进行中/已结束用弱化色。
-    /// </summary>
+    /// <summary>由会话协调器更新状态，包含启动失败和尾句异常。</summary>
     public void SetState(string text, bool isError = false)
     {
-        Dispatcher.BeginInvoke(() =>
-        {
-            StateText.Text = text;
-            StateText.Foreground = (System.Windows.Media.Brush)FindResource(
-                isError ? "DangerBrush" : "TextMutedBrush");
-        });
+        if (Dispatcher.CheckAccess()) Launcher.SetState(text, isError);
+        else Dispatcher.BeginInvoke(() => Launcher.SetState(text, isError));
     }
 
-    private void RenderQuota()
+    private void ReadPreferences()
     {
-        if (_usage.Result?.Value is not { } usage)
-        {
-            QuotaText.Text = _usage.IsLoading ? "正在读取额度…" : _usage.Result?.Error is not null
-                ? "暂时读不到额度，开始前会重新检查。" : "";
-            return;
-        }
-        var monthly = usage.RemainingMonthlyChars;
-        var text = $"本月共享余额 {monthly:N0} 字符";
-        if (usage.RemainingDailyChars is { } daily) text += $"，今日剩余 {daily:N0} 字符";
-        if (SpeechQuotaGate.QuotedRate(usage, SpeechMode.Standard) is not { } standard
-            || SpeechQuotaGate.QuotedRate(usage, SpeechMode.Live) is not { } live)
-        {
-            QuotaText.Text = $"{text}\n暂未取得完整费率，开始前会重新检查。";
-            return;
-        }
-        var available = Math.Min(monthly, usage.RemainingDailyChars ?? monthly);
-        string Estimate(int rate) => $"{rate} 字符/秒（约 {SpeechQuotaGate.DescribeDuration(available, rate)}）";
-        QuotaText.Text = $"{text}\n标准 {Estimate(standard)} · 实时 {Estimate(live)}";
-    }
-
-    private void ModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_loading || ModeCombo.SelectedValue is not SpeechMode mode) return;
-        _settings().SpeechMode = mode;
         _loading = true;
-        ApplyMode();
+        var settings = _settings();
+        KeepHistory.IsChecked = settings.IsSpeechHistoryEnabled;
+        if (_settingsService.HasLoadError)
+        {
+            KeepHistory.IsEnabled = false;
+            HistorySaveWarning.Visibility = Visibility.Visible;
+            RetryHistorySave.Visibility = Visibility.Collapsed;
+            HistorySaveMessage.Text = "未能读取本机设置，已暂停自动保存。请检查设置文件后重启。";
+        }
+        MaxSentencesCombo.SelectedItem = settings.SpeechMaxSentences is 100 or 200 or 500 ? settings.SpeechMaxSentences : 200;
+        HotkeyBox.Text = settings.SpeechHotkey;
+        HotkeyHint.Text = HotkeyHelp(settings.SpeechHotkey);
         _loading = false;
-        _settingsService.Save(_settings());
-        Reload();
     }
 
-    private void ApplyMode()
+    internal void RefreshAppearance()
     {
-        var standard = _settings().SpeechMode == SpeechMode.Standard;
-        StartButton.Content = standard ? "开始标准翻译" : "开始实时同传";
-        ModeHint.Text = standard
-            ? "先识别原文，句子说完后翻译；与实时同传共用月额度。"
-            : "原文和译文流式显示；与标准翻译共用月额度。";
-        LiveTargetCombo.Items.Clear();
-        foreach (var (code, name) in standard ? LanguageCatalog.StandardSpeechTargets : LanguageCatalog.LiveTranslationTargets)
-            LiveTargetCombo.Items.Add(new ComboBoxItem { Content = name, Tag = code });
-        LiveTargetCombo.SelectedValue = standard ? _settings().SpeechStandardTargetLanguage : _settings().SpeechLiveTargetLanguage;
+        Editor.LoadAppearance(CaptionAppearance.From(_settings()));
+        Sample.ShowSample(_settings());
     }
 
-    private void Start_Click(object sender, RoutedEventArgs e) => SpeechStartRequested?.Invoke();
-
-    private void LiveTargetCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void AppearanceEdited(CaptionAppearance value)
     {
-        if (_loading || LiveTargetCombo.SelectedValue is not string code) return;
-        if (_settings().SpeechMode == SpeechMode.Standard) _settings().SpeechStandardTargetLanguage = code;
-        else _settings().SpeechLiveTargetLanguage = code;
-        _settingsService.Save(_settings());
+        value.CopyTo(_settings());
+        Sample.ApplyAppearance(value);
+        AppearanceChanged?.Invoke();
+        _saveDelay.Stop();
+        _saveDelay.Start();
     }
 
-    private void MaxSentences_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void FlushAppearance()
+    {
+        if (!_saveDelay.IsEnabled) return;
+        _saveDelay.Stop();
+        Launcher.SavePreferences();
+    }
+
+    private void TogglePanel(FrameworkElement panel)
+    {
+        var open = panel.Visibility != Visibility.Visible;
+        ClosePanel();
+        if (!open) return;
+        Launcher.Visibility = Visibility.Collapsed;
+        panel.Visibility = Visibility.Visible;
+        if (panel == Preferences) KeepHistory.Focus();
+        else Editor.FocusSlider();
+    }
+
+    private void ClosePanel()
+    {
+        FlushAppearance();
+        Editor.Visibility = Preferences.Visibility = Visibility.Collapsed;
+        Launcher.Visibility = Visibility.Visible;
+    }
+
+    private void Expand(bool expanded)
+    {
+        Grid.SetColumnSpan(Sample, expanded ? 2 : 1);
+        Grid.SetColumn(SidePanel, expanded ? 0 : 1);
+        Grid.SetColumnSpan(SidePanel, expanded ? 2 : 1);
+        Grid.SetRow(SidePanel, expanded ? 1 : 0);
+        Launcher.LayoutPanel(expanded);
+        FitPreview(RenderSize);
+    }
+
+    private void FitPreview(Size size)
+    {
+        var height = size.Height;
+        if (height <= 0) return;
+        var compact = height < 650;
+        Sample.MinHeight = Sample.IsExpanded ? 414 : Math.Clamp(height - (compact ? 336 : 419), 230, 340);
+        Recent.Margin = new Thickness(0, compact ? 9 : 22, 0, 0);
+        var inset = compact ? 3 : 12;
+        SidePanel.Margin = Sample.IsExpanded ? new Thickness(14, 16, 14, 6) : size.Width < 904
+            ? new Thickness(17, inset, 8, inset) : new Thickness(36, inset, 24, inset);
+    }
+
+    private void KeepHistory_Checked(object sender, RoutedEventArgs e) => ApplyHistoryPreference();
+    private void KeepHistory_Unchecked(object sender, RoutedEventArgs e) => ApplyHistoryPreference();
+
+    private void ApplyHistoryPreference()
+    {
+        if (_loading) return;
+        _settings().IsSpeechHistoryEnabled = KeepHistory.IsChecked == true;
+        HistoryPreferenceChanged?.Invoke();
+        SaveHistoryPreference();
+    }
+
+    private void RetryHistorySave_Click(object sender, RoutedEventArgs e) => SaveHistoryPreference();
+
+    private void SaveHistoryPreference() =>
+        HistorySaveWarning.Visibility = Launcher.SavePreferences() ? Visibility.Collapsed : Visibility.Visible;
+
+    private void SpeechPage_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || Launcher.Visibility == Visibility.Visible) return;
+        var target = Editor.IsVisible ? AppearanceButton : PreferenceButton;
+        ClosePanel();
+        target.Focus();
+        e.Handled = true;
+    }
+
+    private void PreferenceButton_Click(object sender, RoutedEventArgs e) => TogglePanel(Preferences);
+    private void AppearanceButton_Click(object sender, RoutedEventArgs e) => TogglePanel(Editor);
+    private void ClosePreferences_Click(object sender, RoutedEventArgs e) => ClosePanel();
+
+    private void MaxSentencesCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_loading || MaxSentencesCombo.SelectedItem is not int count) return;
         _settings().SpeechMaxSentences = count;
-        _settingsService.Save(_settings());
+        Launcher.SavePreferences();
     }
+
+    private string HotkeyHelp(string key) => string.Equals(key, _startupHotkey, StringComparison.OrdinalIgnoreCase)
+        ? "输入组合键，翻译中再按一次即可结束。" : $"重启后生效，当前仍用 {_startupHotkey}。";
 
     // 失焦才校验，避免输入一半就弹冲突提示；校验用 HotkeyService.TryParse，
     // 注册（连同占用检测）在 App 的热键重注册里做，与 SettingsPage 的分工一致。
@@ -152,11 +196,10 @@ public sealed partial class SpeechPage : UserControl
         }
         if (string.Equals(text, _settings().SpeechHotkey, StringComparison.OrdinalIgnoreCase))
         {
-            HotkeyHint.Text = "";
+            HotkeyHint.Text = HotkeyHelp(text);
             return;
         }
         _settings().SpeechHotkey = text;
-        _settingsService.Save(_settings());
-        HotkeyHint.Text = "已保存，重启程序后生效";
+        HotkeyHint.Text = Launcher.SavePreferences() ? HotkeyHelp(text) : "保存失败，当前快捷键未更改。";
     }
 }

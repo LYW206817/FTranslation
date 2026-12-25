@@ -292,7 +292,7 @@ public partial class App
         MainPageId[] order =
         [
             MainPageId.Home, MainPageId.Word, MainPageId.Phrase, MainPageId.Sentence, MainPageId.Review,
-            MainPageId.Document, MainPageId.Speech, MainPageId.Plan, MainPageId.Account, MainPageId.Settings,
+            MainPageId.Document, MainPageId.Speech, MainPageId.SpeechHistory, MainPageId.Plan, MainPageId.Account, MainPageId.Settings,
         ];
         for (var pass = 0; pass < 2; pass++)
         {

@@ -36,6 +36,11 @@ public static class SpeechQuotaGate
         return rate is > 0 and <= (int.MaxValue / MinStartSeconds) ? rate : null;
     }
 
+    /// <summary>模式选择页只展示同一份额度快照中的完整报价，不影响开场预检。</summary>
+    public static (int Standard, int Live)? QuotedRates(AccountUsage? usage) =>
+        usage is not null && QuotedRate(usage, SpeechMode.Standard) is { } standard &&
+        QuotedRate(usage, SpeechMode.Live) is { } live ? (standard, live) : null;
+
     /// <summary>连接旧网关仍使用原来的预检口径；兼容值不是已经确认的报价。</summary>
     public static int Rate(AccountUsage usage, SpeechMode mode) => QuotedRate(usage, mode) ?? CharsPerSecond;
 

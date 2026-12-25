@@ -165,7 +165,8 @@ public static class ClipboardService
         ClipboardCopy? lastCopy = null;
         while (Environment.TickCount64 < deadline)
         {
-            Thread.Sleep(120);
+            // 复制通常几十毫秒内完成；短间隔轮询让点击「复制」尽可能接近直接 Ctrl+C 的手感。
+            Thread.Sleep(15);
             var sequence = GetSequence();
             if (sequence == beforeSeq) continue;
             if (sourceWindowHandle is { } source && !ClipboardBelongsTo(source)) return null;
@@ -226,12 +227,50 @@ public static class ClipboardService
         return null;
     }
 
+    /// <summary>
+    /// 用 Win32 剪贴板 API 直接写入 Unicode 文本。WPF 的 Clipboard.SetText 在剪贴板
+    /// 被占用时会按 OLE 默认节奏阻塞重试(可长达数秒)，界面表现为转圈/复制失灵；
+    /// 这里改为最多 6 次、每次 12ms 的短重试，失败抛出 COMException 由调用方提示。
+    /// </summary>
     public static void SetText(string text)
     {
-        for (var attempt = 0; attempt < 3; attempt++)
+        for (var attempt = 0; attempt < 6; attempt++)
         {
-            try { Wpf.Clipboard.SetText(text); return; }
-            catch (COMException) when (attempt < 2) { Thread.Sleep(40); }
+            if (TrySetTextOnce(text)) return;
+            if (attempt < 5) Thread.Sleep(12);
+        }
+        throw new COMException("剪贴板被占用");
+    }
+
+    private static bool TrySetTextOnce(string text)
+    {
+        var bytes = (nuint)((text.Length + 1) * 2);
+        var handle = NativeMethods.GlobalAlloc(0x0002 /* GMEM_MOVEABLE */, bytes);
+        if (handle == IntPtr.Zero) return false;
+        try
+        {
+            var ptr = NativeMethods.GlobalLock(handle);
+            if (ptr == IntPtr.Zero) return false;
+            try
+            {
+                Marshal.Copy(text.ToCharArray(), 0, ptr, text.Length);
+                Marshal.WriteInt16(ptr, text.Length * 2, 0);
+            }
+            finally { NativeMethods.GlobalUnlock(handle); }
+
+            if (!NativeMethods.OpenClipboard(IntPtr.Zero)) return false;
+            try
+            {
+                if (!NativeMethods.EmptyClipboard()) return false;
+                if (NativeMethods.SetClipboardData(13 /* CF_UNICODETEXT */, handle) == IntPtr.Zero) return false;
+                handle = IntPtr.Zero; // 所有权已交给系统
+                return true;
+            }
+            finally { NativeMethods.CloseClipboard(); }
+        }
+        finally
+        {
+            if (handle != IntPtr.Zero) NativeMethods.GlobalFree(handle);
         }
     }
 }

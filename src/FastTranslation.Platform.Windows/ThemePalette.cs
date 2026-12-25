@@ -8,7 +8,7 @@ public enum AppTheme
     Dark,
 }
 
-/// <summary>界面强调色。与浅色/深色正交：它只替换品牌色一族，页底、文字、发丝线
+/// <summary>界面强调色决定品牌色与主窗角落的光晕，阅读区底色、文字和发丝线
 /// 仍由 AppTheme 决定。旧版只有一种蓝，因此默认值就是最接近旧观感的那一支。</summary>
 public enum AccentTheme
 {
@@ -63,7 +63,7 @@ public sealed record ThemeColors(
     string GradeForgot,
     string GradeForgotFill,
     string GradeForgotBorder,
-    // 页面底色：左上「珠光白」到右下「雾蓝」。两个端点分别给出，渐变由 ThemeBridge 组装。
+    // 主窗底色三站。深浅主题提供底色，右上与右下两个角落随强调色变化。
     string PageFrom,
     string PageTo,
     string SidebarFrom,
@@ -74,21 +74,16 @@ public sealed record ThemeColors(
     string BoltTo,
     // 悬停抬起时那层很淡的投影（#AARRGGBB）
     string Shadow,
-    // ===== v85 雾光布局新增的四支令牌 =====
-    // 页底渐变的第三站：155° 的三段渐变收在一点暖色上，避免整片冷蓝显得像办公软件。
     string PageEnd = "#FFFFFF",
-    // 侧栏浮卡的半透明白（#AARRGGBB）。卡是浮在渐变底上的，必须透出底下的雾色，
-    // 否则和页面底色之间只剩一圈阴影在分区。
-    string Glass = "#BDFFFFFF",
-    // 浮卡 1px 描边：浅色下是纯白（模拟玻璃的边缘反光），深色下换成一点白。
+    string Glass = "#F9FBFF",
     string GlassEdge = "#FFFFFF",
-    // 右上角蓝光晕、左下角暖光晕的径向渐变起点色（#AARRGGBB）。
-    string GlowBrand = "#382F62FF",
-    string GlowWarm = "#26FF7A59",
+    // 角落径向渐变的中心色（#AARRGGBB）。
+    string GlowBrand = "#ADBDDBFF",
+    string GlowWarm = "#99FFE6D9",
     // 光晕那支暖色的实色版本：模型药丸上的小圆点用它，直接拿 GlowWarm 太淡看不见。
     string Warm = "#FF7A59");
 
-/// <summary>一支强调色替换掉的那一族品牌色。九项之外的颜色都沿用它所属的主题。</summary>
+/// <summary>强调色的品牌色和角落光晕。未指定的暖色沿用基础主题。</summary>
 internal readonly record struct AccentColors(
     string Brand,
     string BrandHover,
@@ -98,7 +93,9 @@ internal readonly record struct AccentColors(
     string BrandText,
     string OnBrandText,
     string BoltFrom,
-    string BoltTo);
+    string BoltTo,
+    string GlowBrand,
+    string? GlowWarm = null);
 
 /// <summary>成功提示条的底色、描边与勾号配色。</summary>
 public readonly record struct ToastSuccessColors(string Fill, string Border, string Glyph);
@@ -156,18 +153,18 @@ public static class ThemePalette
         GradeForgot: "#A9453B",
         GradeForgotFill: "#FAEAE7",
         GradeForgotBorder: "#EDCBC4",
-        PageFrom: "#E5EDFE",
-        PageTo: "#F8FBFF",
+        PageFrom: "#F2F6FC",
+        PageTo: "#F7FAFE",
         SidebarFrom: "#FAFCFF",
         SidebarTo: "#F0F5FC",
         BoltFrom: "#4B7BFF",
         BoltTo: "#2450E8",
         Shadow: "#1F1B2536",
-        PageEnd: "#FFF4EF",
-        Glass: "#BDFFFFFF",
+        PageEnd: "#FAFCFF",
+        Glass: "#F9FBFF",
         GlassEdge: "#FFFFFF",
-        GlowBrand: "#382F62FF",
-        GlowWarm: "#26FF7A59");
+        GlowBrand: "#ADBDDBFF",
+        GlowWarm: "#99FFE6D9");
 
     public static ThemeColors Dark { get; } = new(
         Brand: "#4A82FF",
@@ -202,18 +199,18 @@ public static class ThemePalette
         GradeForgot: "#E38F84",
         GradeForgotFill: "#2F1F1D",
         GradeForgotBorder: "#54332E",
-        PageFrom: "#1B2233",
-        PageTo: "#16191F",
+        PageFrom: "#121923",
+        PageTo: "#161F2B",
         SidebarFrom: "#171C25",
         SidebarTo: "#1B212B",
         BoltFrom: "#4A82FF",
         BoltTo: "#5BB4FF",
         Shadow: "#99000000",
-        PageEnd: "#1D1712",
-        Glass: "#B31B2029",
+        PageEnd: "#182330",
+        Glass: "#182332",
         GlassEdge: "#1FFFFFFF",
-        GlowBrand: "#3A4A82FF",
-        GlowWarm: "#1FFF7A59",
+        GlowBrand: "#4D435B87",
+        GlowWarm: "#5E57373E",
         Warm: "#FF8F73");
 
     // 强调色表。电光蓝不在这里：基底 Light/Dark 本身就是电光蓝——少一次 with 复制，
@@ -227,7 +224,8 @@ public static class ThemePalette
         BrandText: "#0B6F94",
         OnBrandText: "#FFFFFF",
         BoltFrom: "#3FA9DB",
-        BoltTo: "#0E7EA8");
+        BoltTo: "#0E7EA8",
+        GlowBrand: "#BFC6EDF2");
 
     private static readonly AccentColors LakeDarkColors = new(
         Brand: "#4FC3F0",
@@ -238,7 +236,8 @@ public static class ThemePalette
         BrandText: "#8FDDF7",
         OnBrandText: "#0A1A20",
         BoltFrom: "#3FB6E0",
-        BoltTo: "#7FE0F5");
+        BoltTo: "#7FE0F5",
+        GlowBrand: "#4D276674");
 
     private static readonly AccentColors VioletLightColors = new(
         Brand: "#5B36F0",
@@ -249,7 +248,9 @@ public static class ThemePalette
         BrandText: "#5B36F0",
         OnBrandText: "#FFFFFF",
         BoltFrom: "#8B6CFF",
-        BoltTo: "#5B36F0");
+        BoltTo: "#5B36F0",
+        GlowBrand: "#CCE5D6FF",
+        GlowWarm: "#99FFE1EE");
 
     private static readonly AccentColors VioletDarkColors = new(
         Brand: "#9B7DFF",
@@ -260,7 +261,9 @@ public static class ThemePalette
         BrandText: "#BFA9FF",
         OnBrandText: "#150E24",
         BoltFrom: "#8B6CFF",
-        BoltTo: "#B79BFF");
+        BoltTo: "#B79BFF",
+        GlowBrand: "#50654083",
+        GlowWarm: "#5E5C3653");
 
     /// <summary>从此刻起创建的界面所使用的主题。</summary>
     public static AppTheme Current { get; private set; } = AppTheme.Light;
@@ -334,6 +337,8 @@ public static class ThemePalette
         OnBrandText = accent.OnBrandText,
         BoltFrom = accent.BoltFrom,
         BoltTo = accent.BoltTo,
+        GlowBrand = accent.GlowBrand,
+        GlowWarm = accent.GlowWarm ?? palette.GlowWarm,
     };
 
     /// <summary>把存储的设置值映射为具体主题。未知值回退到跟随系统。</summary>

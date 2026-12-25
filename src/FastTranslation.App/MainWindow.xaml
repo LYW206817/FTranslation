@@ -9,9 +9,9 @@
         TextOptions.TextRenderingMode="ClearType">
   <!-- v189：保留 SingleBorderWindow + GlassFrameThickness=-1，在不破坏 Win11 原生圆角、阴影、
        靠边贴靠与 UIA 窗口名的前提下把雾色渐变和右上角光晕整片铺到窗顶；CaptionHeight 仅覆
-       盖 PageHost 上方的 48 DIP 顶区，不拦页面顶栏药丸点击。 -->
+       盖 PageHost 上方的 46 DIP 顶区，不拦页面顶栏药丸点击。 -->
   <WindowChrome.WindowChrome>
-    <WindowChrome CaptionHeight="48"
+    <WindowChrome CaptionHeight="46"
                   ResizeBorderThickness="6"
                   GlassFrameThickness="-1"
                   CornerRadius="0"
@@ -83,248 +83,227 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <sys:Double xmlns:sys="clr-namespace:System;assembly=mscorlib" x:Key="RecentLineHeight">78</sys:Double>
+    <Style x:Key="ChromeTool" TargetType="Button" BasedOn="{StaticResource CaptionButton}">
+      <Setter Property="Focusable" Value="True"/>
+      <Setter Property="IsTabStop" Value="True"/>
+      <Setter Property="Height" Value="32"/>
+      <Setter Property="Width" Value="32"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource SidebarFocus}"/>
+    </Style>
+    <Style x:Key="QuickAccent" TargetType="Button" BasedOn="{StaticResource ChromeTool}">
+      <Setter Property="Width" Value="27"/>
+      <Setter Property="Height" Value="28"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid Background="Transparent">
+              <Ellipse x:Name="edge" Width="22" Height="22" Stroke="{TemplateBinding Background}" Visibility="Hidden"/>
+              <Ellipse Width="16" Height="16" Fill="{TemplateBinding Background}"/>
+              <Path x:Name="tick" Visibility="Hidden" Data="M 1,5 L 4,8 10,1" Stroke="{DynamicResource OnBrandTextBrush}"
+                    StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                    VerticalAlignment="Center" HorizontalAlignment="Center"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="edge" Property="Visibility" Value="Visible"/>
+                <Setter TargetName="edge" Property="Opacity" Value="0.45"/>
+              </Trigger>
+              <Trigger Property="local:SidebarState.IsActive" Value="True">
+                <Setter TargetName="edge" Property="Visibility" Value="Visible"/>
+                <Setter TargetName="edge" Property="Opacity" Value="1"/>
+                <Setter TargetName="tick" Property="Visibility" Value="Visible"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
   </Window.Resources>
 
   <Grid x:Name="TransitionHost">
-    <!-- v148：把整窗内容（含 PageGradientBrush 底色）包进 ThemeContent，切主题/强调色时先截成
-         RenderTargetBitmap 叠在 ThemeTransitionOverlay 上做 220ms 淡出，避免整屏瞬间硬闪。 -->
     <Grid x:Name="ThemeContent" Background="{DynamicResource PageGradientBrush}">
-      <!-- v85 雾光：两团光画在整扇窗的最底层。它们只是底色的一层雾，必须
-           IsHitTestVisible=False，否则会挡住底下所有按钮。 -->
-      <Ellipse Width="380" Height="380" HorizontalAlignment="Right" VerticalAlignment="Top"
-               Margin="0,-120,-90,0" Fill="{DynamicResource GlowBrandBrush}"
-               IsHitTestVisible="False"/>
-      <Ellipse Width="320" Height="320" HorizontalAlignment="Left" VerticalAlignment="Bottom"
-               Margin="120,0,0,-160" Fill="{DynamicResource GlowWarmBrush}"
-               IsHitTestVisible="False"/>
-
+      <Border Background="{DynamicResource GlowWarmBrush}" IsHitTestVisible="False"/>
+      <Border Background="{DynamicResource GlowBrandBrush}" IsHitTestVisible="False"/>
       <Grid x:Name="WindowChromeRoot">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="214"/>
-        <ColumnDefinition Width="*"/>
-      </Grid.ColumnDefinitions>
-      <Grid.RowDefinitions>
-        <RowDefinition Height="50"/>
-        <RowDefinition Height="*"/>
-      </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="46"/>
+          <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
 
-      <!-- 侧栏是一张浮在雾上的半透明卡：底色带 alpha，透出底下渐变的冷暖，
-           1px 白描边模拟玻璃边缘的反光。v189 起从窗顶 14px 处起算，与右上控制胶囊顶部对齐。 -->
-      <Border Grid.Column="0" Grid.Row="0" Grid.RowSpan="2" Margin="14,14,0,14"
-              Background="{DynamicResource GlassBrush}" BorderBrush="{DynamicResource GlassEdgeBrush}"
-              BorderThickness="1" CornerRadius="14">
-        <DockPanel Margin="10,16,10,12">
-          <!-- 品牌区：应用自己的图标（v86 换掉原来的渐变方块 + 「译」字，那个方块只是
-               没有 logo 时的占位）。图标是 256 那一档，26px 在 200% 缩放下仍然是满分辨率。 -->
-          <StackPanel x:Name="BrandHeader" DockPanel.Dock="Top" Orientation="Horizontal"
-                      Background="Transparent" Margin="6,2,0,18"
-                      MouseLeftButtonDown="BrandHeader_MouseLeftButtonDown">
-            <Image Width="26" Height="26" Source="/logo.png"
-                   RenderOptions.BitmapScalingMode="HighQuality"/>
-            <TextBlock Text="Fast Translation" FontSize="13" FontWeight="Bold" Margin="9,0,0,0"
-                       VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"/>
-          </StackPanel>
+        <!-- 导航贴合窗体。收起时只改一列宽度和文字可见性，页面实例及当前操作不变。 -->
+        <Border x:Name="Sidebar" Grid.RowSpan="2" Width="198" ClipToBounds="True" Background="{DynamicResource GlassBrush}"
+                BorderBrush="{DynamicResource HairBrush}" BorderThickness="0,0,1,0">
+          <DockPanel Margin="12,0,12,12">
+            <Grid x:Name="BrandHeader" DockPanel.Dock="Top" Height="80">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="30"/>
+              </Grid.ColumnDefinitions>
+              <DockPanel x:Name="Wordmark" Background="Transparent" Margin="2,0,0,0"
+                         MouseLeftButtonDown="BrandHeader_MouseLeftButtonDown">
+                <Image Width="29" Height="29" Source="/logo.png" RenderOptions.BitmapScalingMode="HighQuality"/>
+                <Viewbox Margin="7,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" StretchDirection="DownOnly">
+                  <TextBlock x:Name="BrandName" Text="Fast Translation" FontSize="13.5" FontWeight="Bold"
+                             Foreground="{DynamicResource TextPrimaryBrush}"/>
+                </Viewbox>
+              </DockPanel>
+              <Button x:Name="SidebarToggle" Grid.Column="1" Style="{StaticResource ChromeTool}" Width="30"
+                      WindowChrome.IsHitTestVisibleInChrome="True" Click="SidebarToggle_Click">
+                <Button.RenderTransform>
+                  <TranslateTransform x:Name="ToggleOffset"/>
+                </Button.RenderTransform>
+                <Grid Width="16" Height="16">
+                  <Path Style="{StaticResource OutlineIcon}" Data="M3,2 H17 Q19,2 19,4 V16 Q19,18 17,18 H3 Q1,18 1,16 V4 Q1,2 3,2 Z"/>
+                  <Path Style="{StaticResource OutlineIcon}" Stretch="None" Data="M5.5,1.6 V14.4 M11,5 L8,8 11,11"
+                        RenderTransformOrigin="0.5,0.5">
+                    <Path.RenderTransform>
+                      <ScaleTransform x:Name="ToggleDirection"/>
+                    </Path.RenderTransform>
+                  </Path>
+                </Grid>
+              </Button>
+            </Grid>
 
-          <!-- 底部区块：取词开关 + 账号 -->
-          <StackPanel DockPanel.Dock="Bottom">
-            <Border Height="1" Background="{DynamicResource HairBrush}" Margin="6,8,6,10"/>
-            <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource HairBrush}"
-                    BorderThickness="1" CornerRadius="11" Padding="10,6">
-              <CheckBox x:Name="CaptureToggle" Style="{StaticResource ToggleSwitch}" Content="取词已开启"
-                        IsChecked="True" Checked="CaptureToggle_Changed" Unchecked="CaptureToggle_Changed"/>
-            </Border>
-            <TextBlock x:Name="AccountStatus" Text="账号：未登录" Margin="6,9,6,2"
-                       TextTrimming="CharacterEllipsis"
-                       Foreground="{DynamicResource TextMutedBrush}" FontSize="10.5"/>
-          </StackPanel>
+            <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+              <CheckBox x:Name="CaptureToggle" Style="{StaticResource ToggleSwitch}" Margin="5,0,0,0"
+                        IsChecked="True" FontSize="12.5" AutomationProperties.Name="划词取词"
+                        Checked="CaptureToggle_Changed" Unchecked="CaptureToggle_Changed">
+                <TextBlock x:Name="CaptureDescription" Foreground="{DynamicResource TextSecondaryBrush}"/>
+              </CheckBox>
+              <Border Height="1" Background="{DynamicResource HairBrush}" Margin="6,13,6,12"/>
+              <DockPanel LastChildFill="True" Margin="5,0">
+                <Button x:Name="AccountSettings" Style="{StaticResource ChromeTool}" DockPanel.Dock="Right"
+                        AutomationProperties.Name="打开设置" ToolTip="打开设置" Tag="Settings" Click="Nav_Click">
+                  <Path Style="{StaticResource OutlineIcon}" Data="{StaticResource Outline.gear}"/>
+                </Button>
+                <Button x:Name="AccountSummary" Tag="Account" Click="Nav_Click" AutomationProperties.Name="查看账号"
+                        HorizontalContentAlignment="Left" Padding="0" Margin="0" Background="Transparent"
+                        BorderThickness="0" Style="{StaticResource FlatLinkButton}">
+                  <StackPanel Orientation="Horizontal">
+                    <Border Background="{DynamicResource BrandFillBrush}" Width="36" Height="36" CornerRadius="18"
+                            BorderBrush="{DynamicResource HairBrush}" BorderThickness="1">
+                      <TextBlock x:Name="AvatarLetter" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                 Foreground="{DynamicResource BrandTextBrush}" FontSize="15" FontWeight="SemiBold"/>
+                    </Border>
+                    <StackPanel x:Name="ProfileText" Margin="10,0,0,0" Width="82" VerticalAlignment="Center">
+                      <TextBlock x:Name="AccountStatus" Text="未登录" FontSize="13" FontWeight="SemiBold"
+                                 TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                      <TextBlock x:Name="PlanLabel" TextTrimming="CharacterEllipsis" FontSize="12"
+                                 Foreground="{DynamicResource BrandTextBrush}" Margin="0,2,0,0"/>
+                    </StackPanel>
+                  </StackPanel>
+                </Button>
+              </DockPanel>
+            </StackPanel>
 
-          <!-- 十个页面。SyncSidebar 只认这里的直接 Button 子项，分隔条不是 Button，
-               所以可以放在同一个 StackPanel 里。 -->
-          <StackPanel x:Name="SidebarItems">
-            <Button x:Name="HomeButton" AutomationProperties.Name="首页" Style="{StaticResource SidebarItem}"
-                    local:SidebarState.IsActive="True" Tag="Home" Click="Nav_Click">
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="26"/>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Style="{StaticResource NavIcon}" Text="&#xE80F;"/>
-                <TextBlock Grid.Column="1" Text="首页" VerticalAlignment="Center"/>
-              </Grid>
-            </Button>
-            <Button x:Name="WordButton" AutomationProperties.Name="单词" Style="{StaticResource SidebarItem}" Tag="Word" Click="Nav_Click" Margin="0,1,0,0">
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="26"/>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Style="{StaticResource NavIcon}" Text="&#xE8F1;"/>
-                <TextBlock Grid.Column="1" Text="单词" VerticalAlignment="Center"/>
-              </Grid>
-            </Button>
-            <Button x:Name="PhraseButton" AutomationProperties.Name="短语" Style="{StaticResource SidebarItem}" Tag="Phrase" Click="Nav_Click" Margin="0,1,0,0">
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="26"/>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Style="{StaticResource NavIcon}" Text="&#xE8FD;"/>
-                <TextBlock Grid.Column="1" Text="短语" VerticalAlignment="Center"/>
-              </Grid>
-            </Button>
-            <Button x:Name="SentenceButton" AutomationProperties.Name="语句" Style="{StaticResource SidebarItem}" Tag="Sentence" Click="Nav_Click" Margin="0,1,0,0">
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="26"/>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Style="{StaticResource NavIcon}" Text="&#xE7C3;"/>
-                <TextBlock Grid.Column="1" Text="语句" VerticalAlignment="Center"/>
-              </Grid>
-            </Button>
-            <Button x:Name="ReviewButton" AutomationProperties.Name="复习" Style="{StaticResource SidebarItem}" Tag="Review" Click="Nav_Click" Margin="0,1,0,0">
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="26"/>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Style="{StaticResource NavIcon}" Text="&#xE72C;"/>
-                <TextBlock Grid.Column="1" Text="复习" VerticalAlignment="Center"/>
-                <Border x:Name="ReviewBadge" Grid.Column="2" Style="{StaticResource SidebarBadge}"
-                        Visibility="Collapsed">
-                  <TextBlock x:Name="ReviewBadgeText" FontSize="10.5" HorizontalAlignment="Center"
-                             VerticalAlignment="Center" Foreground="{DynamicResource BrandTextBrush}"/>
-                </Border>
-              </Grid>
-            </Button>
-            <Button x:Name="DocumentButton" AutomationProperties.Name="文档" Style="{StaticResource SidebarItem}" Tag="Document" Click="Nav_Click" Margin="0,1,0,0">
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="26"/>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Style="{StaticResource NavIcon}" Text="&#xE8A5;"/>
-                <TextBlock Grid.Column="1" Text="文档" VerticalAlignment="Center"/>
-              </Grid>
-            </Button>
-            <Button x:Name="SpeechButton" AutomationProperties.Name="语音" Style="{StaticResource SidebarItem}" Tag="Speech" Click="Nav_Click" Margin="0,1,0,0">
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="26"/>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Style="{StaticResource NavIcon}" Text="&#xE720;"/>
-                <TextBlock Grid.Column="1" Text="语音" VerticalAlignment="Center"/>
-              </Grid>
-            </Button>
-
-            <Border Height="1" Background="{DynamicResource HairBrush}" Margin="10,10,10,10"/>
-
-            <Button x:Name="PlanButton" AutomationProperties.Name="套餐" Style="{StaticResource SidebarItem}" Tag="Plan" Click="Nav_Click">
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="26"/>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Style="{StaticResource NavIcon}" Text="&#xE8C7;"/>
-                <TextBlock Grid.Column="1" Text="套餐" VerticalAlignment="Center"/>
-                <TextBlock x:Name="PlanLabel" Grid.Column="2" VerticalAlignment="Center" FontSize="10.5">
-                  <!-- v143：活动项的底色是品牌渐变，PlanLabel 若继续用 TextMutedBrush 会在蓝底上
-                       变成深灰字（浅色和深色主题都几乎读不出）。跟着 SidebarItem 的 Foreground 走。 -->
-                  <TextBlock.Style>
-                    <Style TargetType="TextBlock">
-                      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
-                      <Style.Triggers>
-                        <DataTrigger Binding="{Binding (local:SidebarState.IsActive), RelativeSource={RelativeSource AncestorType=Button}}"
-                                     Value="True">
-                          <Setter Property="Foreground" Value="{DynamicResource OnBrandTextBrush}"/>
-                        </DataTrigger>
-                      </Style.Triggers>
-                    </Style>
-                  </TextBlock.Style>
-                </TextBlock>
-              </Grid>
-            </Button>
-            <Button x:Name="AccountButton" AutomationProperties.Name="账号" Style="{StaticResource SidebarItem}" Tag="Account" Click="Nav_Click" Margin="0,1,0,0">
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="26"/>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Style="{StaticResource NavIcon}" Text="&#xE77B;"/>
-                <TextBlock Grid.Column="1" Text="账号" VerticalAlignment="Center"/>
-              </Grid>
-            </Button>
-            <Button x:Name="SettingsButton" AutomationProperties.Name="设置" Style="{StaticResource SidebarItem}" Tag="Settings" Click="Nav_Click" Margin="0,1,0,0">
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="26"/>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="0" Style="{StaticResource NavIcon}" Text="&#xE713;"/>
-                <TextBlock Grid.Column="1" Text="设置" VerticalAlignment="Center"/>
-              </Grid>
-            </Button>
-          </StackPanel>
-        </DockPanel>
-      </Border>
-
-        <!-- 右上角磨砂控制胶囊：呼应左侧玻璃浮卡，与页内 TopPill 留出 22 DIP 垂直呼吸位 -->
-        <Border x:Name="CaptionControls" Grid.Column="1" Grid.Row="0"
-                HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,14,14,0"
-                Padding="3" CornerRadius="10"
-                Background="{DynamicResource TitleBarGlassBrush}"
-                BorderBrush="{DynamicResource GlassEdgeBrush}" BorderThickness="1"
-                WindowChrome.IsHitTestVisibleInChrome="True">
-          <StackPanel Orientation="Horizontal">
-            <Button x:Name="MinimizeButton" Style="{StaticResource CaptionButton}"
-                    AutomationProperties.Name="最小化" ToolTip="最小化"
-                    Click="Minimize_Click">
-              <Path Width="10" Height="10" Data="M 1,5 L 9,5"
-                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                    StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                    SnapsToDevicePixels="False"/>
-            </Button>
-            <Button x:Name="MaximizeButton" Style="{StaticResource CaptionButton}"
-                    AutomationProperties.Name="最大化" ToolTip="最大化"
-                    Margin="2,0,0,0" Click="Maximize_Click">
-              <Grid Width="10" Height="10">
-                <Path x:Name="MaximizeGlyph"
-                      Data="M 1,2.6 A 1.6,1.6 0 0 1 2.6,1 L 7.4,1 A 1.6,1.6 0 0 1 9,2.6 L 9,7.4 A 1.6,1.6 0 0 1 7.4,9 L 2.6,9 A 1.6,1.6 0 0 1 1,7.4 Z"
-                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                      StrokeThickness="1.35" StrokeLineJoin="Round" SnapsToDevicePixels="False"/>
-                <Path x:Name="RestoreGlyph" Visibility="Collapsed"
-                      Data="M 0.8,4.3 A 1.3,1.3 0 0 1 2.1,3.0 L 5.7,3.0 A 1.3,1.3 0 0 1 7.0,4.3 L 7.0,7.9 A 1.3,1.3 0 0 1 5.7,9.2 L 2.1,9.2 A 1.3,1.3 0 0 1 0.8,7.9 Z M 3.0,3.0 L 3.0,2.1 A 1.3,1.3 0 0 1 4.3,0.8 L 7.9,0.8 A 1.3,1.3 0 0 1 9.2,2.1 L 9.2,5.7 A 1.3,1.3 0 0 1 7.9,7.0 L 7.0,7.0"
-                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                      StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                      SnapsToDevicePixels="False"/>
-              </Grid>
-            </Button>
-            <Button x:Name="CloseButton" Style="{StaticResource CloseCaptionButton}"
-                    AutomationProperties.Name="关闭" ToolTip="关闭"
-                    Margin="2,0,0,0" Click="Close_Click">
-              <Path Width="10" Height="10" Data="M 1.4,1.4 L 8.6,8.6 M 8.6,1.4 L 1.4,8.6"
-                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                    StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                    SnapsToDevicePixels="False"/>
-            </Button>
-          </StackPanel>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+              <!-- 短窗口把滚动条放到右侧留白里，折叠时优先保留图标的命中宽度。 -->
+              <ScrollViewer.Style>
+                <Style TargetType="ScrollViewer">
+                  <Style.Triggers>
+                    <Trigger Property="ComputedVerticalScrollBarVisibility" Value="Visible">
+                      <Setter Property="Margin" Value="0,0,-12,0"/>
+                    </Trigger>
+                  </Style.Triggers>
+                </Style>
+              </ScrollViewer.Style>
+              <ScrollViewer.Resources>
+                <Style TargetType="ScrollBar" BasedOn="{StaticResource SpeechScrollBar}"/>
+              </ScrollViewer.Resources>
+              <StackPanel x:Name="SidebarItems">
+                <StackPanel.Resources>
+                  <Style TargetType="Button" BasedOn="{StaticResource SidebarItem}"/>
+                </StackPanel.Resources>
+                <Button x:Name="HomeButton" AutomationProperties.Name="首页" Tag="Home" Click="Nav_Click"
+                        local:SidebarState.Icon="M3 10.5 12 3l9 7.5v9a1.5 1.5 0 0 1-1.5 1.5H15v-7H9v7H4.5A1.5 1.5 0 0 1 3 19.5Z"/>
+                <Button x:Name="SpeechButton" AutomationProperties.Name="语音翻译" Tag="Speech" Click="Nav_Click"
+                        local:SidebarState.Icon="{StaticResource Outline.wave}"/>
+                <Button x:Name="SpeechHistoryButton" AutomationProperties.Name="语音记录" Tag="SpeechHistory" Click="Nav_Click"
+                        local:SidebarState.Icon="{StaticResource Outline.history}"/>
+                <Button x:Name="DocumentButton" AutomationProperties.Name="文档翻译" Tag="Document" Click="Nav_Click"
+                        local:SidebarState.Icon="M6 2.5h8L19.5 8v11.5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2ZM14 2.5V8h5.5M8 12h7m-7 4h7"/>
+                <Border Height="1" Background="{DynamicResource HairBrush}" Margin="11,12"/>
+                <Button x:Name="WordButton" AutomationProperties.Name="单词" Tag="Word" Click="Nav_Click"
+                        local:SidebarState.Icon="M3 4h4v16H3ZM10 4v16M13 5l4-1 4 15-4 1Z"/>
+                <Button x:Name="PhraseButton" AutomationProperties.Name="短语" Tag="Phrase" Click="Nav_Click"
+                        local:SidebarState.Icon="M8 6h12M8 12h12M8 18h12M3 6h.6M3 12h.6M3 18h.6"/>
+                <Button x:Name="SentenceButton" AutomationProperties.Name="语句" Tag="Sentence" Click="Nav_Click"
+                        local:SidebarState.Icon="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10l-5 3v-3H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM7 9h10M7 13h6"/>
+                <Button x:Name="ReviewButton" AutomationProperties.Name="复习" Tag="Review" Click="Nav_Click"
+                        local:SidebarState.Icon="M20.5 9a9 9 0 1 0 .2 5M20.5 3v6h-6">
+                  <Border x:Name="ReviewBadge" Style="{StaticResource SidebarBadge}" Visibility="Collapsed">
+                    <TextBlock x:Name="ReviewBadgeText" FontSize="11" HorizontalAlignment="Center"
+                               VerticalAlignment="Center" Foreground="{DynamicResource BrandTextBrush}"/>
+                  </Border>
+                </Button>
+                <Border Height="1" Background="{DynamicResource HairBrush}" Margin="11,12"/>
+                <Button x:Name="PlanButton" AutomationProperties.Name="套餐" Tag="Plan" Click="Nav_Click"
+                        local:SidebarState.Icon="M2 5h20v14H2ZM2 10h20M6 15h3"/>
+                <Button x:Name="AccountButton" AutomationProperties.Name="账号" Tag="Account" Click="Nav_Click"
+                        local:SidebarState.Icon="M16 7A4 4 0 1 1 8 7a4 4 0 1 1 8 0ZM4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/>
+                <Button x:Name="SettingsButton" AutomationProperties.Name="设置" Tag="Settings" Click="Nav_Click"
+                        local:SidebarState.Icon="{StaticResource Outline.gear}"/>
+              </StackPanel>
+            </ScrollViewer>
+          </DockPanel>
         </Border>
+
+        <StackPanel x:Name="CaptionControls" Grid.Column="1" Orientation="Horizontal"
+                    HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0"
+                    WindowChrome.IsHitTestVisibleInChrome="True">
+          <Button x:Name="LakeAccent" Style="{StaticResource QuickAccent}" Click="QuickAccent_Click" Tag="lake"
+                  AutomationProperties.Name="湖青" ToolTip="湖青"/>
+          <Button x:Name="BlueAccent" Style="{StaticResource QuickAccent}" Click="QuickAccent_Click" Tag="electro"
+                  AutomationProperties.Name="电光蓝" ToolTip="电光蓝"/>
+          <Button x:Name="VioletAccent" Style="{StaticResource QuickAccent}" Click="QuickAccent_Click" Tag="violet"
+                  AutomationProperties.Name="雾光紫" ToolTip="雾光紫"/>
+          <Button x:Name="SchemeButton" Style="{StaticResource ChromeTool}" Margin="7,0,0,0" Click="SchemeButton_Click">
+            <Path x:Name="SchemeIcon" Style="{StaticResource OutlineIcon}" Width="15" Height="15"/>
+          </Button>
+          <Border Background="{DynamicResource HairBrush}" Width="1" Height="18" Margin="10,0"/>
+          <Button x:Name="MinimizeButton" Style="{StaticResource CaptionButton}"
+                  AutomationProperties.Name="最小化" ToolTip="最小化"
+                  Click="Minimize_Click">
+            <Path Width="10" Height="10" Data="M 1,5 L 9,5"
+                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                  StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                  SnapsToDevicePixels="False"/>
+          </Button>
+          <Button x:Name="MaximizeButton" Style="{StaticResource CaptionButton}"
+                  AutomationProperties.Name="最大化" ToolTip="最大化"
+                  Margin="2,0,0,0" Click="Maximize_Click">
+            <Grid Width="10" Height="10">
+              <Path x:Name="MaximizeGlyph"
+                    Data="M 1,2.6 A 1.6,1.6 0 0 1 2.6,1 L 7.4,1 A 1.6,1.6 0 0 1 9,2.6 L 9,7.4 A 1.6,1.6 0 0 1 7.4,9 L 2.6,9 A 1.6,1.6 0 0 1 1,7.4 Z"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    StrokeThickness="1.35" StrokeLineJoin="Round" SnapsToDevicePixels="False"/>
+              <Path x:Name="RestoreGlyph" Visibility="Collapsed"
+                    Data="M 0.8,4.3 A 1.3,1.3 0 0 1 2.1,3.0 L 5.7,3.0 A 1.3,1.3 0 0 1 7.0,4.3 L 7.0,7.9 A 1.3,1.3 0 0 1 5.7,9.2 L 2.1,9.2 A 1.3,1.3 0 0 1 0.8,7.9 Z M 3.0,3.0 L 3.0,2.1 A 1.3,1.3 0 0 1 4.3,0.8 L 7.9,0.8 A 1.3,1.3 0 0 1 9.2,2.1 L 9.2,5.7 A 1.3,1.3 0 0 1 7.9,7.0 L 7.0,7.0"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                    SnapsToDevicePixels="False"/>
+            </Grid>
+          </Button>
+          <Button x:Name="CloseButton" Style="{StaticResource CloseCaptionButton}"
+                  AutomationProperties.Name="关闭" ToolTip="关闭"
+                  Margin="2,0,0,0" Click="Close_Click">
+            <Path Width="10" Height="10" Data="M 1.4,1.4 L 8.6,8.6 M 8.6,1.4 L 1.4,8.6"
+                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                  StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                  SnapsToDevicePixels="False"/>
+          </Button>
+        </StackPanel>
 
         <!-- v212：常驻 Grid 宿主，页面保留在视觉树里只切 Visibility，
              避免 ContentControl 换页反复卸载/重挂载整棵视觉树与重解 DynamicResource。 -->
-        <Grid Grid.Column="1" Grid.Row="1" x:Name="PageHost"
-              Background="Transparent" Margin="20,0,14,14"/>
+        <Grid Grid.Column="1" Grid.Row="1" Margin="20,0,20,12" SizeChanged="PageViewport_SizeChanged">
+          <Grid x:Name="PageHost" Background="Transparent"/>
+        </Grid>
       </Grid>
     </Grid>
     <Image x:Name="ThemeTransitionOverlay" Stretch="Fill"

@@ -31,6 +31,16 @@ internal static class ThemeBridge
 
     private static void SetPalette(ResourceDictionary r, ThemeColors c, AppTheme theme)
     {
+        // 记录中的模式标记不随用户选择的主色互换，两套明暗色仍复用现有配色表。
+        var blue = ThemePalette.PaletteFor(theme, AccentTheme.Electro);
+        Set(r, "RecordBlueFillBrush", blue.BrandFill);
+        Set(r, "RecordBlueTextBrush", blue.BrandText);
+        var violet = ThemePalette.PaletteFor(theme, AccentTheme.Violet);
+        Set(r, "RecordVioletFillBrush", violet.BrandFill);
+        Set(r, "RecordVioletTextBrush", violet.BrandText);
+        var lake = ThemePalette.PaletteFor(theme, AccentTheme.Lake);
+        Set(r, "RecordLakeFillBrush", lake.BrandFill);
+        Set(r, "RecordLakeTextBrush", lake.BrandText);
         Set(r, "BrandBrush", c.Brand);
         Set(r, "BrandHoverBrush", c.BrandHover);
         Set(r, "BrandPressedBrush", c.BrandPressed);
@@ -72,17 +82,15 @@ internal static class ThemeBridge
 
     private static void SetBackgrounds(ResourceDictionary r, ThemeColors c)
     {
-        // v85 雾光：页底改成三段——冷雾起手、近白在中段 58% 收住、右下一角压一点暖色。
-        // 两段渐变的过渡在中段附近会形成一条可见的软边，所以中段必须取「几乎无色」的那一档。
         SetGradient(r, "PageGradientBrush", c.PageFrom, c.PageEnd, middle: (c.PageTo, 0.58));
         SetGradient(r, "SidebarGradientBrush", c.SidebarFrom, c.SidebarTo);
         // 品牌光从左上打进来；引文线只照到横向的 35%，不能铺满整列。
         SetGradient(r, "BrandGradientBrush", c.Brand, c.BrandPressed);
         SetGradient(r, "BoltRuleBrush", c.BoltFrom, c.BoltTo, endX: 0.35);
-        // 窗口里那两团光：右上冷、左下暖。各自都是一个径向渐变，压得很淡，
-        // 只在整片雾色底上透出来，落在卡片底下时因为卡片是不透明的而被挡住。
-        SetGlow(r, "GlowBrandBrush", c.GlowBrand);
-        SetGlow(r, "GlowWarmBrush", c.GlowWarm);
+        // 沿用设计稿的相对坐标，色彩在椭圆半径的 85% 处完全淡出，缩放时没有矩形边缘。
+        const double fade = 0.85;
+        SetRadial(r, "GlowBrandBrush", c.GlowBrand, null, new Point(0.94, -0.03), 0.50 * fade, 0.45 * fade);
+        SetRadial(r, "GlowWarmBrush", c.GlowWarm, null, new Point(1.00, 1.04), 0.58 * fade, 0.53 * fade);
         Set(r, "GlassBrush", c.Glass);
         Set(r, "GlassEdgeBrush", c.GlassEdge);
         Set(r, "WarmBrush", c.Warm);
@@ -113,6 +121,13 @@ internal static class ThemeBridge
         Set(r, "CinemaHoverBrush", light ? "#D3D9E1" : "#33FFFFFF");
     }
 
+    internal static SolidColorBrush AccentSwatch(AccentTheme accent)
+    {
+        var brush = new SolidColorBrush(Parse(ThemePalette.BrandOf(ThemePalette.Current, accent)));
+        brush.Freeze();
+        return brush;
+    }
+
     private static Color Parse(string hex) => (Color)ColorConverter.ConvertFromString(hex);
 
     private static void Store(ResourceDictionary resources, string key, Brush brush)
@@ -141,11 +156,8 @@ internal static class ThemeBridge
         Store(resources, key, brush);
     }
 
-    private static void SetGlow(ResourceDictionary resources, string key, string hex) =>
-        SetRadial(resources, key, hex, null, new Point(0.35, 0.35), 0.68);
-
     private static void SetRadial(
-        ResourceDictionary resources, string key, string inner, string? outer, Point center, double radius)
+        ResourceDictionary resources, string key, string inner, string? outer, Point center, double radiusX, double? radiusY = null)
     {
         // 光晕没有单独的外圈色：保留中心的 RGB 只让透明度渐隐，否则边缘会发灰。
         var color = Parse(inner);
@@ -154,8 +166,8 @@ internal static class ThemeBridge
         {
             Center = center,
             GradientOrigin = center,
-            RadiusX = radius,
-            RadiusY = radius,
+            RadiusX = radiusX,
+            RadiusY = radiusY ?? radiusX,
         };
         brush.GradientStops.Add(new GradientStop(color, 0));
         brush.GradientStops.Add(new GradientStop(edge, 1));

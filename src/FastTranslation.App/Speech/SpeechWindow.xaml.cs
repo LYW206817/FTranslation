@@ -449,10 +449,19 @@ public sealed partial class SpeechWindow : Window
 
     // 状态翻转不在这里做：暂停/继续都会真的结束或重开 WS 会话，只有 App 那边成功了才改显示，
     // 免得重开被额度拒绝时窗口已经写成「采集中」却在骗人
-    private void Pause_Click(object sender, RoutedEventArgs e)
+    private void Pause_Click(object sender, RoutedEventArgs e) => TogglePause();
+
+    internal void TogglePause()
     {
+        if (!PauseButton.IsEnabled) return;
         if (_paused) ResumeRequested?.Invoke();
         else if (_running) PauseRequested?.Invoke();
+    }
+
+    // 主页上的「结束」即使在暂停中也结束整条记录；浮窗原有的「关闭」行为保留。
+    internal void RequestFinish()
+    {
+        if (_running || _paused) StopRequested?.Invoke();
     }
 
     private void Restart_Click(object sender, RoutedEventArgs e) => RestartRequested?.Invoke();

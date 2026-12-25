@@ -105,7 +105,7 @@ public partial class App : Application, IResultPresenter
     private void LoadSettingsAndAppearance()
     {
         _settings = _settingsService.Load();
-        _settingsLoaded = true;
+        _settingsLoaded = !_settingsService.HasLoadError;
 
         // v115：低内存模式默认关闭，优先 GPU 流畅度。软件渲染能把空闲私有工作集从
         // 约 150MB 降到约 61MB，但整窗重绘会明显卡顿，只留给愿意用流畅度换内存的人。
@@ -141,6 +141,8 @@ public partial class App : Application, IResultPresenter
         _tray.NotesRequested += ShowNotes;
         _tray.ExitRequested += ExitApp;
         _tray.Show("Fast Translation — 取词已开启");
+        if (_settingsService.HasLoadError)
+            _tray.ShowBalloon("本机设置读取失败", "已暂停保存语音记录和本机设置，请检查设置文件后重启。");
         if (!captureStarted)
         {
             _tray.ShowBalloon("Fast Translation", "全局鼠标钩子安装失败，取词不可用。");
@@ -344,6 +346,8 @@ public partial class App : Application, IResultPresenter
             Trace($"heartbeat cleanup: {ex.GetType().Name}");
         }
 
+        // 正常退出也要让最后一句走完已有的限时收尾，并等待本机文字原子写入。
+        await _historySaving.ConfigureAwait(true);
         _accountHttp?.Dispose();
         _accountHttp = null;
         // 文档和划词共用一个文本 provider。退出时不单独释放其中一路，避免打断另一条在途请求。
@@ -372,7 +376,7 @@ public partial class App : Application, IResultPresenter
             _systemEventsSubscribed = false;
         }
         // 第二实例没有加载过设置，不能拿默认值覆盖用户在用的 settings.json。
-        if (_settingsLoaded) _settingsService.Save(_settings);
+        if (_settingsLoaded && !_settingsService.TrySave(_settings)) Trace("退出时未能保存本机设置。");
         base.OnExit(e);
         // 写完设置再关闭命名句柄，避免下一实例读到旧配置。第二实例也要关句柄，但不拥有互斥量。
         _mutex?.Dispose();

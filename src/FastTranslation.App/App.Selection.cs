@@ -138,19 +138,27 @@ public partial class App
             // 用户在选好文字和点「复制」之间可能切过窗口——
             // 点这个按钮就代表想抓那段文字，所以先把来源窗口
             // 带回前台再按 Ctrl+C（v21：Qwen 页面的兜底）
-            WindowsSelectionCapture.SwitchSourceToForeground(capture.SourceWindowHandle);
-            await Task.Delay(250);
-            var fallback = await _capture!.ReadViaClipboardAsync(capture.SourceWindowHandle, capture.Anchor, CancellationToken.None);
+            // 原本即使来源窗口已是前台也固定等 250ms，点「复制」比直接 Ctrl+C 慢；
+            // 只在确实切换了前台时等待落稳，复制时保留 Ctrl+C 已写入的选区文本。
+            if (WindowsSelectionCapture.SwitchSourceToForeground(capture.SourceWindowHandle))
+                await Task.Delay(200);
+            var fallback = await _capture!.ReadViaClipboardAsync(
+                capture.SourceWindowHandle, capture.Anchor, CancellationToken.None, keepClipboard: copy);
             if (!string.IsNullOrEmpty(fallback.Text)) capture = fallback;
         }
 
         if (copy)
         {
-            if (!string.IsNullOrEmpty(capture.Text))
+            if (string.IsNullOrEmpty(capture.Text))
             {
-                try { ClipboardService.SetText(capture.Text); }
-                catch (COMException) { ToastWindow.Show("剪贴板被占用，请再试一次"); }
+                // 之前这里静默返回，工具条消失却没任何反馈，用户会以为「复制失灵」。
+                ToastWindow.Show("没复制到，请重新选择后再试");
+                return;
             }
+            // 剪贴板兜底的 Ctrl+C 已经把选区留在剪贴板，不再恢复后重写一次。
+            if (capture.Method == CaptureMethod.ClipboardFallback) return;
+            try { ClipboardService.SetText(capture.Text); }
+            catch (COMException) { ToastWindow.Show("剪贴板被占用，请再试一次"); }
             return;
         }
         if (string.IsNullOrEmpty(capture.Text))
@@ -252,9 +260,16 @@ public partial class App
     {
         if (_lastResult is { Succeeded: true })
         {
-            try { Clipboard.SetText(_lastResult.TranslatedText); } catch { }
+            try
+            {
+                ClipboardService.SetText(_lastResult.TranslatedText);
+                _card?.Hide();
+            }
+            catch (COMException)
+            {
+                _card?.ShowNotice("剪贴板被占用，请再试一次");
+            }
         }
-        _card?.Hide();
     }
 
     private async void OnReplaceRequested() => await WriteBackAsync(replace: true);

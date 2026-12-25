@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Media;
 
 namespace FastTranslation.App;
 
@@ -10,6 +11,20 @@ namespace FastTranslation.App;
 /// </summary>
 public static class SidebarState
 {
+    public static readonly DependencyProperty IconProperty = DependencyProperty.RegisterAttached(
+        "Icon", typeof(Geometry), typeof(SidebarState));
+
+    public static Geometry? GetIcon(DependencyObject element) => (Geometry?)element.GetValue(IconProperty);
+
+    public static void SetIcon(DependencyObject element, Geometry? value) => element.SetValue(IconProperty, value);
+
+    public static readonly DependencyProperty LabelOpacityProperty = DependencyProperty.RegisterAttached(
+        "LabelOpacity", typeof(double), typeof(SidebarState), new FrameworkPropertyMetadata(1d));
+
+    public static double GetLabelOpacity(DependencyObject element) => (double)element.GetValue(LabelOpacityProperty);
+
+    public static void SetLabelOpacity(DependencyObject element, double value) => element.SetValue(LabelOpacityProperty, value);
+
     public static readonly DependencyProperty IsActiveProperty = DependencyProperty.RegisterAttached(
         "IsActive",
         typeof(bool),

@@ -34,7 +34,7 @@ public partial class App
         var ownProvider = new QwenMtProvider(LoadTranslationKey, options);
 
         // 账号与翻译的超时和代理策略不同，不共享 HttpClient。
-        _gatewayHttp = CreateApiHttpClient(TimeSpan.FromSeconds(45), GatewayBaseUrl());
+        _gatewayHttp = CreateApiHttpClient(TimeSpan.FromSeconds(45), _account!.GatewayBaseUrl);
 
         // 本地词库缺失（旧安装包、手工删文件）不是错误：只是单英文词回到在线翻译，
         // 所以这里按可选依赖处理，静默降级。索引约 5.8 万条，读取在启动阶段完成，
@@ -100,8 +100,6 @@ public partial class App
         throw new InvalidOperationException(result.Error?.Message ?? "翻译失败");
     }
 
-    private string GatewayBaseUrl() => AccountBaseUrl.TrimEnd('/') + "/v1";
-
     /// <summary>
     /// 走开发者网关的那一次翻译。返回 null 表示"这次别用网关"（没登录 / 没有令牌），
     /// 组合 provider 会安静地改用用户自己的 Key，用户不需要知道网关存在。
@@ -114,7 +112,7 @@ public partial class App
                 () => token,
                 new QwenMtOptions
                 {
-                    BaseUrl = GatewayBaseUrl(),
+                    BaseUrl = _account!.GatewayBaseUrl,
                     TimeoutSeconds = 45,
                     ExtraHeaders = headers,
                 },
@@ -134,7 +132,7 @@ public partial class App
                 new QwenMtImageOptions
                 {
                     // 图片端点是一整条 URL，网关不拼后缀，所以这里直接给到 /v1/image
-                    BaseUrl = GatewayBaseUrl() + "/image",
+                    BaseUrl = _account!.GatewayBaseUrl + "/image",
                     TimeoutSeconds = 60,
                     ExtraHeaders = headers,
                 },
@@ -156,7 +154,7 @@ public partial class App
                 () => token,
                 new QwenOcrOptions
                 {
-                    BaseUrl = GatewayBaseUrl() + "/ocr",
+                    BaseUrl = _account!.GatewayBaseUrl + "/ocr",
                     TimeoutSeconds = 60,
                     ExtraHeaders = headers,
                 },
@@ -228,7 +226,7 @@ public partial class App
     /// <summary>连一次网关端口就够判断了：连接被拒和端口无人监听都会在这里失败。</summary>
     private async Task<bool> ProbeGatewayOnceAsync()
     {
-        if (!Uri.TryCreate(GatewayBaseUrl(), UriKind.Absolute, out var uri)) return false;
+        if (!Uri.TryCreate(_account?.GatewayBaseUrl, UriKind.Absolute, out var uri)) return false;
         try
         {
             using var client = new System.Net.Sockets.TcpClient();

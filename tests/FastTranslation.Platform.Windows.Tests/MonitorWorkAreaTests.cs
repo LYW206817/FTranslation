@@ -28,4 +28,19 @@ public sealed class MonitorWorkAreaTests
         Assert.Equal(1920, placement.Width);
         Assert.Equal(720, placement.Height);
     }
+
+    [Theory]
+    [InlineData(0, 0, 2520, 1596, 1.75, 105, 45, 2310, 1505)]
+    [InlineData(2520, 0, 1920, 1032, 1.0, 2820, 86, 1320, 860)]
+    [InlineData(-1920, 40, 1920, 1008, 1.5, -1902, 58, 1884, 972)]
+    [InlineData(0, 0, 1920, 1000, 2.0, 0, 0, 1920, 1000)]
+    [InlineData(-1366, 13, 1366, 720, 1.25, -1351, 13, 1336, 720)]
+    public void Startup_uses_the_target_screen_for_both_size_and_origin(
+        int x, int y, int width, int height, double scale, int left, int top, int expectedWidth, int expectedHeight)
+    {
+        var screen = new MonitorWorkArea.Placement(new ScreenRect(x, y, width, height), scale, scale);
+        var actual = screen.CenteredBounds(new(1320, 860), new(1000, 620), 12);
+
+        Assert.Equal(new ScreenRect(left, top, expectedWidth, expectedHeight), actual);
+    }
 }

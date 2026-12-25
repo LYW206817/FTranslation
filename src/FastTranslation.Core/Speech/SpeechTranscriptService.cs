@@ -40,6 +40,7 @@ public sealed class SpeechTranscriptService : IDisposable
     private readonly SpeechSessionOptions _options;
     private readonly TimeProvider _time;
     private int _evictedThrough = -1;
+    private SortedDictionary<int, SpeechTranscriptLine>? _historyPrefix;
     private bool _disposed;
 
     /// <summary>任一行更新时在锁外投递快照。</summary>
@@ -56,6 +57,28 @@ public sealed class SpeechTranscriptService : IDisposable
     public IReadOnlyList<SpeechTranscriptLine> Snapshot()
     {
         lock (_gate) return _lines.Values.OrderBy(l => l.SentenceId).ToArray();
+    }
+
+    // 浮窗和记录共用同一份已验序快照。只收集被移出浮窗的行，不为每个草稿复制全文。
+    internal void EnableHistory()
+    {
+        lock (_gate) _historyPrefix ??= [];
+    }
+
+    internal void DiscardHistory()
+    {
+        lock (_gate) _historyPrefix = null;
+    }
+
+    internal IReadOnlyList<SpeechTranscriptLine> TakeHistory()
+    {
+        lock (_gate)
+        {
+            var result = _historyPrefix?.Values.ToList() ?? [];
+            _historyPrefix = null;
+            result.AddRange(_lines.Values.OrderBy(l => l.SentenceId));
+            return result;
+        }
     }
 
     /// <summary>排队到界面线程时，丢弃已经被修订或淘汰的旧快照。</summary>
@@ -109,8 +132,10 @@ public sealed class SpeechTranscriptService : IDisposable
         SpeechTranscriptLine line;
         lock (_gate)
         {
-            if (_disposed || sentenceId <= _evictedThrough) return;
-            _lines.TryGetValue(sentenceId, out var previous);
+            if (_disposed || sentenceId < 0) return;
+            var archived = sentenceId <= _evictedThrough;
+            if (archived && (!final || _historyPrefix is null)) return;
+            var previous = archived ? _historyPrefix!.GetValueOrDefault(sentenceId) : _lines.GetValueOrDefault(sentenceId);
             // 终稿不可被重放帧覆盖；不同句号仍允许原样重复说同一句话。
             if (previous is not null && (previous.IsFinal
                 || !final && previous.Source == text && previous.Target == target && previous.Cue == cue)) return;
@@ -127,10 +152,17 @@ public sealed class SpeechTranscriptService : IDisposable
                 // 界面可合并过时的增量，收到快照时就记录分段，不依赖每一帧都上屏。
                 Boundaries = SpeechTranscriptLine.TrackBoundaries(previous, text, target, cue, _options.Mode)
             };
+            // 已移出浮窗的发言只在本机记录中补终稿，不能挤掉当前字幕或触发重新上屏。
+            if (archived)
+            {
+                _historyPrefix![sentenceId] = line;
+                return;
+            }
             _lines[sentenceId] = line;
             if (_lines.Count > _options.MaxSentences)
             {
                 _evictedThrough = _lines.Keys.Min();
+                _historyPrefix?.Add(_evictedThrough, _lines[_evictedThrough]);
                 _lines.Remove(_evictedThrough);
                 if (sentenceId == _evictedThrough) return;
             }

@@ -22,15 +22,11 @@ public partial class App
     private AccountHeartbeat? _heartbeat;
     private HttpClient? _accountHttp;
 
-    private string AccountBaseUrl => string.IsNullOrWhiteSpace(_settings.AccountBaseUrl)
-        ? AccountApiClient.DefaultBaseUrl
-        : _settings.AccountBaseUrl;
-
     [MemberNotNull(nameof(_account))]
     private AccountApiClient InitializeAccount()
     {
         // 账号续签需要响应系统代理切换；笔记仍走自己的连接池，不能随账号会话一起轮换。
-        var accountBase = AccountBaseUrl;
+        var accountBase = AccountApiClient.NormalizeBaseUrl(_settings.AccountBaseUrl);
         var timeout = TimeSpan.FromSeconds(20);
         _accountHttp = IsLocalAddress(accountBase)
             ? CreateApiHttpClient(timeout, accountBase)
@@ -78,6 +74,10 @@ public partial class App
         window.SettingsRequested += () => ShowPage(MainPageId.Settings);
         window.ScreenshotRequested += RunScreenshotTranslation;
         window.SpeechRequested += RunSpeechTranslation;
+        window.HistoryPreferenceChanged += OnHistoryPreferenceChanged;
+        window.SpeechAppearanceChanged += ApplySpeechPageAppearance;
+        SyncSpeechHistoryOwner();
+        window.UseSpeechHistory(_speechStore);
         window.Closing += (_, args) =>
         {
             if (_reallyExiting) return;
@@ -86,6 +86,8 @@ public partial class App
         };
         window.SetSpeechTargetLocked(_speechStarting is not null || _speechCoordinator is not null
             || _speechWindow is { IsPaused: true });
+        if (_speechCoordinator is { State: Core.Speech.SpeechCoordinatorState.Streaming } || _speechWindow is { IsPaused: true })
+            window.SetSpeechSession(_speechWindow);
         _mainWindow = window;
         return window;
     }
@@ -196,6 +198,7 @@ public partial class App
             _ = Dispatcher.BeginInvoke(new Action(OnAccountChanged));
             return;
         }
+        SyncSpeechHistoryOwner();
         var profile = _account?.Session?.Profile;
         _mainWindow?.RefreshAccountStatus(profile?.Email, profile?.PlanDisplay);
         _ = _mainWindow?.RefreshReviewBadgeAsync();

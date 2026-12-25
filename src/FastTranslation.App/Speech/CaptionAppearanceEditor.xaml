@@ -1,0 +1,108 @@
+<UserControl x:Class="FastTranslation.App.Speech.CaptionAppearanceEditor"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="Segoe UI, Microsoft YaHei UI" UseLayoutRounding="True">
+  <UserControl.Resources>
+    <Style x:Key="CaptionSwatch" TargetType="RadioButton">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Width" Value="32"/>
+      <Setter Property="Height" Value="32"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Grid Background="Transparent">
+              <Ellipse x:Name="Ring" Width="29" Height="29" StrokeThickness="2"/>
+              <Ellipse Width="21" Height="21" Stroke="{DynamicResource HairStrongBrush}" Fill="{TemplateBinding Background}"/>
+              <Path x:Name="Tick" Data="M 0,4 L 3,7 L 10,0" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Stroke="{TemplateBinding Foreground}" StrokeThickness="1.65" Visibility="Hidden"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource HairStrongBrush}"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource BrandBrush}"/>
+                <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="SpeechRail" TargetType="RepeatButton">
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RepeatButton">
+            <Border Background="{TemplateBinding Background}" CornerRadius="2" Height="4"/>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="AppearanceSlider" TargetType="Slider">
+      <Setter Property="IsMoveToPointEnabled" Value="True"/>
+      <Setter Property="IsSnapToTickEnabled" Value="True"/>
+      <Setter Property="LargeChange" Value="10"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Slider">
+            <Grid Height="26" Background="Transparent">
+              <Track x:Name="PART_Track">
+                <Track.DecreaseRepeatButton>
+                  <RepeatButton Style="{StaticResource SpeechRail}" Background="{DynamicResource BrandBrush}" Command="Slider.DecreaseLarge"/>
+                </Track.DecreaseRepeatButton>
+                <Track.IncreaseRepeatButton>
+                  <RepeatButton Style="{StaticResource SpeechRail}" Background="{DynamicResource HairStrongBrush}" Command="Slider.IncreaseLarge"/>
+                </Track.IncreaseRepeatButton>
+                <Track.Thumb>
+                  <Thumb Width="18" Height="18">
+                    <Thumb.Template>
+                      <ControlTemplate TargetType="Thumb">
+                        <Ellipse Fill="{DynamicResource SurfaceBrush}" Stroke="{DynamicResource BrandBrush}" StrokeThickness="4"/>
+                      </ControlTemplate>
+                    </Thumb.Template>
+                  </Thumb>
+                </Track.Thumb>
+              </Track>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </UserControl.Resources>
+  <StackPanel TextElement.Foreground="{DynamicResource TextPrimaryBrush}" TextElement.FontSize="13">
+    <DockPanel Margin="0,0,0,10">
+      <Button DockPanel.Dock="Right" Style="{StaticResource FlatLinkButton}" Click="Close_Click"
+              AutomationProperties.Name="收起字幕外观" ToolTip="收起" Padding="6,4"
+              FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Content="&#xE711;"/>
+      <Button x:Name="ResetAppearanceButton" Content="恢复默认" DockPanel.Dock="Right"
+              Style="{StaticResource FlatLinkButton}" Margin="0,0,6,0" Click="ResetAppearanceButton_Click"/>
+      <TextBlock Text="字幕外观" VerticalAlignment="Center" FontSize="15" FontWeight="SemiBold"/>
+    </DockPanel>
+    <DockPanel>
+      <TextBlock DockPanel.Dock="Right" Foreground="{DynamicResource BrandTextBrush}" FontWeight="SemiBold"
+                 Text="{Binding ElementName=FontScaleSlider, Path=Value, StringFormat='{}{0:0}%'}"/>
+      <TextBlock Text="字幕大小"/>
+    </DockPanel>
+    <Slider x:Name="FontScaleSlider" Style="{StaticResource AppearanceSlider}" TickFrequency="5" SmallChange="5"
+            AutomationProperties.Name="字幕字号"/>
+    <DockPanel Margin="0,6,0,0">
+      <TextBlock DockPanel.Dock="Right" Foreground="{DynamicResource BrandTextBrush}" FontWeight="SemiBold"
+                 Text="{Binding ElementName=TransparencySlider, Path=Value, StringFormat='{}{0:0}%'}"/>
+      <TextBlock Text="背景透明度"/>
+    </DockPanel>
+    <Slider x:Name="TransparencySlider" Style="{StaticResource AppearanceSlider}" Maximum="100"
+            AutomationProperties.Name="背景透明度"/>
+    <DockPanel LastChildFill="False" Margin="0,5,0,2">
+      <TextBlock VerticalAlignment="Center" Text="文字颜色"/>
+      <StackPanel x:Name="TextSwatches" DockPanel.Dock="Right" Orientation="Horizontal"/>
+    </DockPanel>
+    <DockPanel LastChildFill="False">
+      <TextBlock VerticalAlignment="Center" Text="背景颜色"/>
+      <StackPanel x:Name="BackgroundSwatches" DockPanel.Dock="Right" Orientation="Horizontal"/>
+    </DockPanel>
+    <TextBlock x:Name="ContrastHint" FontSize="12" Margin="0,7,0,0" TextWrapping="Wrap"
+               Foreground="{DynamicResource TextSecondaryBrush}"/>
+  </StackPanel>
+</UserControl>

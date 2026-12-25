@@ -26,14 +26,14 @@ public partial class App
 
     private void SaveSpeechAppearance()
     {
-        if (_speechWindow is not { } window || _settings.SpeechBackgroundTransparency == window.BackgroundTransparency
-            && _settings.SpeechFontScale == window.FontScale && _settings.SpeechColors == window.Colors) return;
+        if (_speechWindow is not { } window || window.Appearance == CaptionAppearance.From(_settings)) return;
         // 拖动只更新预览，收起面板或直接关窗时再落盘，不让连续写配置挡住字幕帧。
-        _settings.SpeechBackgroundTransparency = window.BackgroundTransparency;
-        _settings.SpeechFontScale = window.FontScale;
-        _settings.SpeechColors = window.Colors;
-        _settingsService.Save(_settings);
+        window.Appearance.CopyTo(_settings);
+        _mainWindow?.RefreshSpeechAppearance();
+        if (!_settingsService.TrySave(_settings)) Trace("未能保存本机字幕外观。");
     }
+
+    private void ApplySpeechPageAppearance() => _speechWindow?.SetAppearance(_settings);
 
     private void OnSpeechWindowClosed(object? sender, EventArgs e)
     {

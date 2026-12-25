@@ -118,6 +118,8 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
                 // UIA 异常与空选区一样要保留原窗口，点击工具条时仍可走剪贴板兜底。
                 captured = CapturedSelection.Failed(point, sourceProcess, hwnd);
             }
+            // 双击/三击按鼠标位置落工具条：CJK 等场景下选区可能覆盖整句，贴选区矩形会远离点击处。
+            if (snapshot.ClickCount >= 2) captured = captured with { AnchorAtCursor = true };
             _dispatcher.BeginInvoke(() => PublishSelection(gestureVersion, captured));
         });
     }
@@ -160,17 +162,19 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
 
     /// <summary>把源窗口(归一到它的 GA_ROOT)带到前台——
     /// 用户选完文本又切换了窗口时，剪贴板兜底会用到。</summary>
-    public static void SwitchSourceToForeground(long windowHandle)
+    /// <returns>真正切换了前台时返回 true；调用方只需在这种情况下等待焦点落稳。</returns>
+    public static bool SwitchSourceToForeground(long windowHandle)
     {
         try
         {
-            if (windowHandle == 0) return;
+            if (windowHandle == 0) return false;
             var root = NativeMethods.GetAncestor((IntPtr)windowHandle, 2 /* GA_ROOT：顶层根窗口 */);
             var target = root != IntPtr.Zero ? root : (IntPtr)windowHandle;
-            if (NativeMethods.GetForegroundWindow() == target) return;
+            if (NativeMethods.GetForegroundWindow() == target) return false;
             NativeMethods.SwitchToThisWindow(target, false);
+            return true;
         }
-        catch { }
+        catch { return false; }
     }
 
     public static void Diag(string message)
@@ -214,8 +218,16 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
             uia.RuntimeId, uia.IsWritable && uia.RuntimeId is { Length: > 0 }));
     }
 
-    public async Task<CapturedSelection> ReadViaClipboardAsync(
+    public Task<CapturedSelection> ReadViaClipboardAsync(
         long sourceWindowHandle, ScreenPoint anchor, CancellationToken cancellationToken)
+        => ReadViaClipboardAsync(sourceWindowHandle, anchor, cancellationToken, keepClipboard: false);
+
+    /// <summary>
+    /// <paramref name="keepClipboard"/> 为 true 时（用户点「复制」），成功拿到的新剪贴板内容就是
+    /// 选区原文，保留它可省掉一次恢复和再写入，也避免第二次写剪贴板时的占用/延迟。
+    /// </summary>
+    public async Task<CapturedSelection> ReadViaClipboardAsync(
+        long sourceWindowHandle, ScreenPoint anchor, CancellationToken cancellationToken, bool keepClipboard)
     {
         if (!_fallbackEnabled())
             return CapturedSelection.Failed(anchor, ForegroundInfo.ProcessNameOf(sourceWindowHandle), sourceWindowHandle);
@@ -247,7 +259,12 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
         finally
         {
             // 复制之后用户可能已经重新复制。只恢复本次观测到的来源剪贴板，且恢复前再次核验。
-            try { clipboardCopy?.RestoreIfCurrent(backup, sourceWindowHandle); }
+            // 点「复制」且已拿到文本时保留选中的原文，不再恢复旧剪贴板。
+            try
+            {
+                if (!(keepClipboard && clipboardCopy?.Text is { Length: > 0 }))
+                    clipboardCopy?.RestoreIfCurrent(backup, sourceWindowHandle);
+            }
             finally { ClipboardService.OperationGate.Release(); }
         }
     }

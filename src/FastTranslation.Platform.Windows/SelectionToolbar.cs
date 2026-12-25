@@ -1,9 +1,7 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using FastTranslation.Core;
@@ -19,7 +17,6 @@ public sealed class SelectionToolbar : IDisposable
     private readonly DispatcherTimer _hideTimer;
     private readonly Button _save;
     private CapturedSelection? _selection;
-    private DpiScale _dpi = new(1.0, 1.0);
 
     /// <summary>复制工具条当前显示的选区。</summary>
     public event Action<CapturedSelection>? CopyClicked;
@@ -49,8 +46,6 @@ public sealed class SelectionToolbar : IDisposable
 
         _window = OverlayWindows.Create(CreateContent(copy, translate, screenshot, speech), SizeToContent.WidthAndHeight);
         _window.Focusable = false;
-        // 最小化时窗口会报告 96 DPI，首次创建句柄时缓存实际缩放比例。
-        _window.SourceInitialized += (_, _) => _dpi = VisualTreeHelper.GetDpi(_window);
         _hideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
         _hideTimer.Tick += (_, _) =>
         {
@@ -116,45 +111,61 @@ public sealed class SelectionToolbar : IDisposable
     }
 
     /// <summary>
-    /// 贴着选区定位：放在它最后一行的下方，没空间时放到上方(向上拖选
-    /// 就不会再遮住文本)；再钳制进显示器工作区；悬停会暂停自动隐藏。
+    /// 拖选贴着选区最后一行下方，双击/三击贴着鼠标位置（选区矩形可能覆盖整句，
+    /// 贴矩形会把工具条甩到远离点击处）；没空间时放到上方，再钳制进所在显示器工作区。
+    /// 全部按物理像素计算并用 SetWindowPos 落位，避免混合 DPI 下 WPF 的 Left/Top
+    /// 按旧窗口 DPI 换算而落错屏幕。悬停会暂停自动隐藏。
     /// </summary>
     public void ShowAt(CapturedSelection captured)
     {
         _selection = captured;
         _save.Visibility = captured.Method == CaptureMethod.LocalSelection ? Visibility.Visible : Visibility.Collapsed;
-        _window.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        var wPx = _window.DesiredSize.Width * _dpi.DpiScaleX;
-        var hPx = _window.DesiredSize.Height * _dpi.DpiScaleY;
+        // 首次显示前若预热尚未跑完，先建句柄让样式的实际尺寸参与定位；否则 DesiredSize=0 会贴错边。
+        _ = new WindowInteropHelper(_window).EnsureHandle();
+        // 隐藏的 Window 尚未首帧布局时，直接 Measure(Window) 可能得到 0；测根内容才能拿到真实宽高。
+        Size desired;
+        if (_window.Content is FrameworkElement content)
+        {
+            content.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            desired = content.DesiredSize;
+        }
+        else
+        {
+            _window.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            desired = _window.DesiredSize;
+        }
+        var rect = !captured.AnchorAtCursor && captured.Rects.Count > 0 ? captured.Rects[^1] : (ScreenRect?)null;
+        var monitorPoint = captured.Anchor == default && rect is { } rectFallback
+            ? new ScreenPoint(rectFallback.X + rectFallback.Width / 2, rectFallback.Y + rectFallback.Height / 2)
+            : captured.Anchor;
+        var monitor = MonitorWorkArea.ForPoint(monitorPoint);
+        var work = monitor.WorkPhysical;
+        var wPx = (int)Math.Ceiling(desired.Width * monitor.ScaleX);
+        var hPx = (int)Math.Ceiling(desired.Height * monitor.ScaleY);
 
-        double leftPx, topPx;
-        var rect = captured.Rects.Count > 0 ? captured.Rects[^1] : (ScreenRect?)null;
+        int leftPx, topPx;
         if (rect is { } r && r.Height > 0 && r.Width > 0)
         {
-            leftPx = Math.Min(r.X + r.Width - wPx, WorkRight() - wPx);
+            leftPx = r.X + r.Width - wPx;
             topPx = r.Y + r.Height + 6;
-            if (topPx + hPx > WorkBottom()) topPx = r.Y - hPx - 6; // 翻到上方
+            if (topPx + hPx > work.Y + work.Height) topPx = r.Y - hPx - 6; // 翻到上方
         }
         else
         {
             leftPx = captured.Anchor.X + 8;
             topPx = captured.Anchor.Y + 14;
-            if (topPx + hPx > WorkBottom()) topPx = captured.Anchor.Y - hPx - 10;
+            if (topPx + hPx > work.Y + work.Height) topPx = captured.Anchor.Y - hPx - 10;
         }
-        leftPx = Math.Max(WorkLeft(), Math.Min(leftPx, WorkRight() - wPx));
-        topPx = Math.Max(WorkTop(), topPx);
+        leftPx = Math.Clamp(leftPx, work.X, Math.Max(work.X, work.X + work.Width - wPx));
+        topPx = Math.Clamp(topPx, work.Y, Math.Max(work.Y, work.Y + work.Height - hPx));
 
-        _window.Left = leftPx / _dpi.DpiScaleX;
-        _window.Top = topPx / _dpi.DpiScaleY;
+        _window.Left = leftPx / monitor.ScaleX;
+        _window.Top = topPx / monitor.ScaleY;
         if (!_window.IsVisible) _window.Show();
+        MonitorWorkArea.SetPhysicalPosition(_window, leftPx, topPx);
         _hideTimer.Stop();
         _hideTimer.Start();
     }
-
-    private static int WorkLeft() => NativeMethods.GetSystemMetrics(76);
-    private static int WorkTop() => NativeMethods.GetSystemMetrics(77);
-    private static int WorkRight() => WorkLeft() + NativeMethods.GetSystemMetrics(78);
-    private static int WorkBottom() => WorkTop() + NativeMethods.GetSystemMetrics(79);
 
     public void Hide()
     {
@@ -163,25 +174,16 @@ public sealed class SelectionToolbar : IDisposable
         if (_window.IsVisible) _window.Hide();
     }
 
-    private bool IsMouseOverPhysical()
-    {
-        try
-        {
-            var p = Mouse.GetPosition(_window);
-            return p.X >= 0 && p.Y >= 0 && p.X <= _window.ActualWidth && p.Y <= _window.ActualHeight;
-        }
-        catch { return false; }
-    }
+    private bool IsMouseOverPhysical() => ContainsPhysical(WindowsSelectionCapture.CurrentCursorPoint());
 
     /// <summary>用于点击外部取消的物理像素命中测试。</summary>
     public bool ContainsPhysical(ScreenPoint p)
     {
         if (!_window.IsVisible) return false;
-        var l = _window.Left * _dpi.DpiScaleX;
-        var t = _window.Top * _dpi.DpiScaleY;
-        var r = l + _window.ActualWidth * _dpi.DpiScaleX;
-        var b = t + _window.ActualHeight * _dpi.DpiScaleY;
-        return p.X >= l && p.X <= r && p.Y >= t && p.Y <= b;
+        var hwnd = new WindowInteropHelper(_window).Handle;
+        return hwnd != IntPtr.Zero
+            && NativeMethods.GetWindowRect(hwnd, out var rect)
+            && p.X >= rect.Left && p.X <= rect.Right && p.Y >= rect.Top && p.Y <= rect.Bottom;
     }
 
     /// <summary>主题或强调色变化时刷新共享画刷，不重建控件。</summary>

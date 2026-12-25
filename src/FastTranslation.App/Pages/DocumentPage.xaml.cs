@@ -205,7 +205,8 @@ public partial class DocumentPage : UserControl
         if (!string.IsNullOrWhiteSpace(folder) && folder != _settings().DocumentLastFolder)
         {
             _settings().DocumentLastFolder = folder;
-            _settingsService.Save(_settings());
+            // 记住目录是辅助偏好，配置不可写时也要继续预览这份文档。
+            if (!_settingsService.TrySave(_settings())) ToastWindow.Show("未能记住上次打开的目录。");
         }
 
         _ = PreviewAsync(path);
@@ -313,7 +314,7 @@ public partial class DocumentPage : UserControl
         if (!IsLoaded) return;
 
         _settings().DocumentTargetLanguage = TargetLanguage;
-        _settingsService.Save(_settings());
+        if (!_settingsService.TrySave(_settings())) ToastWindow.Show("文档翻译方向仅本次生效，未能保存到本机。");
     }
 
     private void RestoreLastFolder()

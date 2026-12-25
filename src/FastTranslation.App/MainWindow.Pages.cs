@@ -2,8 +2,11 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using FastTranslation.App.Pages;
+using FastTranslation.App.Speech;
 using FastTranslation.Core.Documents;
 using FastTranslation.Core.Notes;
+using FastTranslation.Core.Speech;
+using FastTranslation.Platform.Windows;
 
 namespace FastTranslation.App;
 
@@ -16,9 +19,16 @@ public partial class MainWindow
     private bool _speechTargetLocked;
     private string? _speechState;
     private bool _speechStateIsError;
+    private SpeechHistoryStore? _historySource;
+    private SpeechWindow? _activeSpeechWindow;
+    internal event Action? SpeechAppearanceChanged;
+    internal event Action? HistoryPreferenceChanged;
+    private event Action? RecentRecordsInvalidated;
+    private event Action? HistoryInvalidated;
 
     // 后台进度与外观通知只能更新已有控件，不得为了通知创建未访问的页面。
     private SpeechPage? CachedSpeech => _pages.GetValueOrDefault(MainPageId.Speech) as SpeechPage;
+    private SpeechHistoryPage? CachedHistory => _pages.GetValueOrDefault(MainPageId.SpeechHistory) as SpeechHistoryPage;
     private DocumentPage? CachedDocument => _pages.GetValueOrDefault(MainPageId.Document) as DocumentPage;
     private SettingsPage? CachedSettings => _pages.GetValueOrDefault(MainPageId.Settings) as SettingsPage;
 
@@ -30,6 +40,7 @@ public partial class MainWindow
     {
         _speechTargetLocked = locked;
         CachedSpeech?.SetTargetLocked(locked);
+        CachedHistory?.Launcher.SetTargetLocked(locked);
     }
 
     /// <summary>
@@ -38,9 +49,15 @@ public partial class MainWindow
     /// </summary>
     public void SetSpeechState(string text, bool isError)
     {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => SetSpeechState(text, isError));
+            return;
+        }
         _speechState = text;
         _speechStateIsError = isError;
         CachedSpeech?.SetState(text, isError);
+        CachedHistory?.Launcher.SetState(text, isError);
     }
 
     // v72: 文档作业的三个回调从 App 一路转到这里，再由页面落到控件上。转一层是为了让
@@ -131,6 +148,7 @@ public partial class MainWindow
         MainPageId.Review => CreateReview(),
         MainPageId.Document => new DocumentPage(_documents, _account, _settings, _settingsService),
         MainPageId.Speech => CreateSpeech(),
+        MainPageId.SpeechHistory => CreateHistory(),
         MainPageId.Account => CreateAccount(),
         MainPageId.Plan => new PlanPage(_account),
         MainPageId.Settings => CreateSettings(),
@@ -140,6 +158,9 @@ public partial class MainWindow
     private MainPage CreateHome()
     {
         var page = new MainPage(_translation, _account, _settings, _settingsService, _secrets, _readAloud);
+        BindRecent(page.Recent);
+        page.HistoryShortcut.Click += (_, _) => OpenHistory(null);
+        page.SpeechShortcut.Click += (_, _) => ShowPage(MainPageId.Speech);
         page.SettingsRequested += () => SettingsRequested?.Invoke();
         page.ScreenshotRequested += () => ScreenshotRequested?.Invoke();
         page.PlanRequested += () => ShowPage(MainPageId.Plan);
@@ -168,10 +189,74 @@ public partial class MainWindow
     private SpeechPage CreateSpeech()
     {
         var page = new SpeechPage(_settings, _settingsService, _account);
+        BindRecent(page.Recent);
+        page.AppearanceChanged += () => SpeechAppearanceChanged?.Invoke();
+        page.HistoryPreferenceChanged += () => HistoryPreferenceChanged?.Invoke();
         page.SetTargetLocked(_speechTargetLocked);
+        page.Launcher.SetSession(_activeSpeechWindow);
+        page.Sample.SetSession(_activeSpeechWindow);
         page.SpeechStartRequested += () => SpeechRequested?.Invoke();
         if (_speechState is not null) page.SetState(_speechState, _speechStateIsError);
         return page;
+    }
+
+    private SpeechHistoryPage CreateHistory()
+    {
+        var page = new SpeechHistoryPage(_settings, _settingsService, _account);
+        page.SpeechRequested += () => SpeechRequested?.Invoke();
+        page.BackRequested += () => ShowPage(MainPageId.Speech);
+        page.RecordsChanged += () => RecentRecordsInvalidated?.Invoke();
+        page.Launcher.SetTargetLocked(_speechTargetLocked);
+        page.Launcher.SetSession(_activeSpeechWindow);
+        if (_speechState is not null) page.Launcher.SetState(_speechState, _speechStateIsError);
+        page.UseSource(_historySource);
+        HistoryInvalidated += async () =>
+        {
+            page.UseSource(_historySource);
+            await page.RefreshAsync();
+        };
+        return page;
+    }
+
+    private void BindRecent(RecentSpeechRecords recent)
+    {
+        recent.OpenRequested += OpenHistory;
+        recent.UseSource(_historySource, _settings().IsSpeechHistoryEnabled);
+        RecentRecordsInvalidated += async () =>
+        {
+            recent.UseSource(_historySource, _settings().IsSpeechHistoryEnabled);
+            if (recent.IsVisible) await recent.RefreshAsync();
+        };
+    }
+
+    private void OpenHistory(SpeechRecordSummary? summary)
+    {
+        if (!_loginLocked) ((SpeechHistoryPage)Build(MainPageId.SpeechHistory)).Prepare(summary);
+        ShowPage(MainPageId.SpeechHistory);
+    }
+
+    internal void RefreshSpeechAppearance() => CachedSpeech?.RefreshAppearance();
+
+    /// <summary>连接建立后让两个页面控制同一浮窗；结束或关闭时传空，释放镜像。</summary>
+    public void SetSpeechSession(SpeechWindow? window)
+    {
+        _activeSpeechWindow = window;
+        CachedSpeech?.Launcher.SetSession(window);
+        CachedSpeech?.Sample.SetSession(window);
+        CachedHistory?.Launcher.SetSession(window);
+    }
+
+    /// <summary>绑定当前登录会话的本机记录源。退出时传空，立即清除所有缓存页上的旧账号文本。</summary>
+    public void UseSpeechHistory(SpeechHistoryStore? store)
+    {
+        _historySource = store;
+        RefreshSpeechHistory();
+    }
+
+    internal void RefreshSpeechHistory()
+    {
+        RecentRecordsInvalidated?.Invoke();
+        HistoryInvalidated?.Invoke();
     }
 
     /// <summary>
@@ -225,6 +310,7 @@ public partial class MainWindow
             case AccountPage account: account.Reload(); break;
             case PlanPage plan: plan.Reload(); break;
             case SpeechPage speech: speech.Reload(); break;
+            case SpeechHistoryPage history: history.Launcher.Reload(); break;
             case SettingsPage settings: settings.ReloadFromSettings(); break;
             case NotesPage notes: notes.Reload(); break;
             case ReviewPage review: review.Reload(); break;

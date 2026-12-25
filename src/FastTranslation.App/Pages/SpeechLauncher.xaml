@@ -1,0 +1,105 @@
+<UserControl x:Class="FastTranslation.App.Pages.SpeechLauncher"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:FastTranslation.App"
+             FontFamily="Segoe UI, Microsoft YaHei UI" UseLayoutRounding="True">
+  <Grid x:Name="Panel" VerticalAlignment="Center" TextElement.Foreground="{DynamicResource TextPrimaryBrush}">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition/>
+      <ColumnDefinition Width="0"/>
+      <ColumnDefinition Width="0"/>
+    </Grid.ColumnDefinitions>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <DockPanel x:Name="InputHeader" Margin="1,0,1,18">
+      <Button x:Name="Shortcut" DockPanel.Dock="Right" Background="{DynamicResource WindowBgBrush}"
+              Foreground="{DynamicResource TextSecondaryBrush}" Padding="8,4" FontSize="12" Margin="0"
+              BorderBrush="{DynamicResource HairBrush}" ToolTip="语音设置与快捷键" Click="Shortcut_Click">
+        <StackPanel Orientation="Horizontal">
+          <Path Style="{StaticResource OutlineIcon}" Width="14" Height="14" Data="{StaticResource Outline.key}" Margin="0,0,6,0"/>
+          <TextBlock x:Name="ShortcutLabel" VerticalAlignment="Center"/>
+        </StackPanel>
+      </Button>
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ToolTip="只采集电脑播放的声音，不使用麦克风">
+        <Path Style="{StaticResource OutlineIcon}" Data="{StaticResource Outline.sound}"/>
+        <TextBlock Text="电脑声音" FontSize="14" FontWeight="Medium" Margin="7,0,0,0"/>
+      </StackPanel>
+    </DockPanel>
+    <Border x:Name="Modes" Grid.Row="1" Background="{DynamicResource HoverBrush}" CornerRadius="10" Padding="4" VerticalAlignment="Center">
+      <UniformGrid Rows="1">
+        <RadioButton x:Name="Standard" Style="{StaticResource SpeechSegment}" Padding="5,6"
+                     AutomationProperties.Name="标准翻译" Checked="Mode_Checked"
+                     ToolTip="先识别原文，稳定短句提前翻译，句末补齐。">
+          <StackPanel>
+            <TextBlock Text="标准翻译" HorizontalAlignment="Center"/>
+            <TextBlock x:Name="StandardRate" FontWeight="Normal" HorizontalAlignment="Center" FontSize="11"/>
+          </StackPanel>
+        </RadioButton>
+        <RadioButton x:Name="Live" Style="{StaticResource SpeechSegment}" Padding="5,6"
+                     AutomationProperties.Name="实时同传" Checked="Mode_Checked"
+                     ToolTip="原文和译文流式显示，与标准翻译共用月额度。">
+          <StackPanel>
+            <TextBlock Text="实时同传" HorizontalAlignment="Center"/>
+            <TextBlock x:Name="LiveRate" FontWeight="Normal" HorizontalAlignment="Center" FontSize="11"/>
+          </StackPanel>
+        </RadioButton>
+      </UniformGrid>
+    </Border>
+    <Grid x:Name="Direction" Grid.Row="2" Margin="1,16,1,21" VerticalAlignment="Center">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="1.08*"/>
+        <ColumnDefinition Width="26"/>
+        <ColumnDefinition Width="1*"/>
+      </Grid.ColumnDefinitions>
+      <TextBlock Text="自动识别" VerticalAlignment="Center" HorizontalAlignment="Center" FontSize="14"/>
+      <TextBlock Grid.Column="1" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Text="&#xE72A;"
+                 Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      <local:FtComboBox Grid.Column="2" x:Name="LiveTargetCombo" SelectedValuePath="Tag"
+                        MinHeight="35" Margin="4,0,0,0" AutomationProperties.Name="语音翻译目标语言"
+                        SelectionChanged="LiveTargetCombo_SelectionChanged"/>
+    </Grid>
+    <Grid x:Name="Actions" Grid.Row="3" VerticalAlignment="Center">
+    <Button x:Name="StartButton" BorderThickness="0" Margin="0" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+            Style="{StaticResource PrimaryButton}" Padding="12,9" MinHeight="44" Click="StartButton_Click">
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <Path Stroke="{DynamicResource OnBrandTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round"
+              StrokeEndLineCap="Round" Data="M1 8 V12 M5 4 V16 M9 1 V19 M13 6 V14 M17 8 V12"/>
+        <TextBlock x:Name="StartLabel" Margin="10,0,0,0" Text="开始翻译" FontSize="15"
+                   FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource OnBrandTextBrush}"/>
+      </StackPanel>
+    </Button>
+    <UniformGrid Rows="1" x:Name="ActiveControls" Visibility="Collapsed" MinHeight="44">
+      <Button x:Name="Pause" Click="Pause_Click" Margin="0,0,4,0" Padding="8,5"
+              Content="{Binding Content}" IsEnabled="{Binding IsEnabled}"/>
+      <Button x:Name="Finish" BorderThickness="0" Click="Finish_Click" Content="结束" Margin="4,0,0,0"
+              Padding="8,5" Style="{StaticResource PrimaryButton}"/>
+    </UniformGrid>
+    </Grid>
+    <StackPanel x:Name="Balance" Grid.Row="4" Margin="0,9,0,0">
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+        <TextBlock x:Name="QuotaText" TextAlignment="Center" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"
+                   Foreground="{DynamicResource TextSecondaryBrush}"/>
+        <Button x:Name="QuotaInfo" Style="{StaticResource FlatLinkButton}" Padding="6,4" Margin="0" Click="QuotaInfo_Click"
+                ToolTip="{Binding Text, ElementName=SharedBalance}" AutomationProperties.Name="查看共享额度">
+          <Path Style="{StaticResource OutlineIcon}" Data="{StaticResource Outline.info}" Width="13" Height="13"/>
+        </Button>
+      </StackPanel>
+      <TextBlock x:Name="SharedBalance" Visibility="Collapsed" FontSize="11.5" TextAlignment="Center"
+                 TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}"/>
+    </StackPanel>
+    <TextBlock x:Name="StateText" Grid.Row="5" Grid.ColumnSpan="3" TextAlignment="Center" Margin="0,6,0,0"
+               TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}" Visibility="Collapsed"
+               FontSize="12" AutomationProperties.LiveSetting="Polite"/>
+    <TextBlock x:Name="SaveWarning" Grid.Row="6" Grid.ColumnSpan="3" TextAlignment="Center" Margin="0,6,0,0"
+               TextWrapping="Wrap" Foreground="{DynamicResource DangerBrush}" Visibility="Collapsed"
+               FontSize="12" AutomationProperties.LiveSetting="Assertive"
+               Text="设置未能保存，当前选择仅本次生效。"/>
+  </Grid>
+</UserControl>

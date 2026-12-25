@@ -15,6 +15,7 @@ namespace FastTranslation.App.Pages;
 /// </summary>
 public partial class MainPage : UserControl
 {
+    private const string ResultPlaceholder = "输入或粘贴文本，点击翻译；或在任意应用里划词使用小工具条。";
     private readonly TranslationService _translation;
     private readonly Func<AppSettings> _settings;
     private readonly SettingsService _settingsService;
@@ -83,7 +84,7 @@ public partial class MainPage : UserControl
         if (tag is not null && tag != settings.TargetLanguage)
         {
             settings.TargetLanguage = tag;
-            _settingsService.Save(settings);
+            if (!_settingsService.TrySave(settings)) ToastWindow.Show("翻译方向仅本次生效，未能保存到本机。");
         }
     }
 
@@ -91,19 +92,29 @@ public partial class MainPage : UserControl
     {
         ReadInput.SetText(InputBox.Text);
         TranslateButton.IsEnabled = !string.IsNullOrWhiteSpace(InputBox.Text);
-        InputHint.Visibility = InputBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateInputHintVisibility();
+        UpdateClearAvailability();
     }
+
+    // v284：占位提示只在「空且未聚焦」时出现。聚焦后光标停在索引 0，若保留提示，
+    // 插入光标会压在「输」字起笔上，看起来像紧挨着提示文字的一根竖线。
+    private void InputBox_FocusChanged(object sender, KeyboardFocusChangedEventArgs e) =>
+        UpdateInputHintVisibility();
+
+    private void UpdateInputHintVisibility() =>
+        InputHint.Visibility = InputBox.Text.Length == 0 && !InputBox.IsKeyboardFocused
+            ? Visibility.Visible : Visibility.Collapsed;
 
     private void InputBox_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
         {
             e.Handled = true;
-            if (TranslateButton.IsEnabled) Translate_Click(this, e);
+            if (TranslateButton.IsEnabled) TranslateButton_Click(this, e);
         }
     }
 
-    private async void Translate_Click(object sender, RoutedEventArgs e)
+    private async void TranslateButton_Click(object sender, RoutedEventArgs e)
     {
         var text = InputBox.Text;
         if (string.IsNullOrWhiteSpace(text)) return;
@@ -130,6 +141,8 @@ public partial class MainPage : UserControl
             ResultBlock.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
             CopyResultButton.IsEnabled = true;
             SaveButton.IsEnabled = true;
+            ClearResultButton.IsEnabled = true;
+            UpdateClearAvailability();
             _lastSource = text;
             _lastTarget = result.TranslatedText;
             _lastDictionary = result.Dictionary;
@@ -157,6 +170,8 @@ public partial class MainPage : UserControl
         SaveButton.Content = "保存";
         CopyResultButton.IsEnabled = false;
         SaveButton.IsEnabled = false;
+        ClearResultButton.IsEnabled = true;
+        UpdateClearAvailability();
         _lastSource = null;
         _lastTarget = null;
         _lastDictionary = null;
@@ -168,14 +183,70 @@ public partial class MainPage : UserControl
         // v143：失败文案原来沿用正文颜色，读起来像一条正常译文。
         ResultBlock.Text = message;
         ResultBlock.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
+        ClearResultButton.IsEnabled = true;
+        UpdateClearAvailability();
     }
 
-    private void CopyResult_Click(object sender, RoutedEventArgs e)
+    private void ClearInputButton_Click(object sender, RoutedEventArgs e)
     {
-        try { Clipboard.SetText(ResultBlock.Text); } catch { }
+        CancelTranslation();
+        if (InputBox.Text.Length > 0) InputBox.Text = string.Empty;
+        ResetResult();
+        InputBox.Focus();
     }
 
-    private async void Save_Click(object sender, RoutedEventArgs e)
+    private void ClearResultButton_Click(object sender, RoutedEventArgs e)
+    {
+        CancelTranslation();
+        ResetResult();
+    }
+
+    private void CancelTranslation()
+    {
+        var cts = Interlocked.Exchange(ref _translateCts, null);
+        if (cts is null) return;
+        try { cts.Cancel(); }
+        catch (AggregateException ex) { System.Diagnostics.Debug.WriteLine($"cancel translation: {ex.GetType().Name}"); }
+        catch (ObjectDisposedException) { }
+    }
+
+    /// <summary>
+    /// v284：把译文卡恢复为空状态。递增结果代次，让清空前已经发出的保存请求不能在清空后
+    /// 再把「已保存/保存失败」写回按钮。
+    /// </summary>
+    private void ResetResult()
+    {
+        _resultGeneration++;
+        _lastSource = null;
+        _lastTarget = null;
+        _lastDictionary = null;
+        ReadResult.SetText(null);
+        ResultBlock.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
+        ResultBlock.Text = ResultPlaceholder;
+        CopyResultButton.IsEnabled = false;
+        SaveButton.Content = "存到单词本";
+        SaveButton.IsEnabled = false;
+        ClearResultButton.IsEnabled = false;
+        TranslateButton.IsEnabled = !string.IsNullOrWhiteSpace(InputBox.Text);
+        UpdateClearAvailability();
+    }
+
+    // 「清空」在没有原文但译文仍在（例如手动删了原文）时也要能把整张页清掉。
+    private void UpdateClearAvailability()
+    {
+        ClearInputButton.IsEnabled = InputBox.Text.Length > 0 || ClearResultButton.IsEnabled;
+    }
+
+    private void CopyResultButton_Click(object sender, RoutedEventArgs e)
+    {
+        try { ClipboardService.SetText(ResultBlock.Text); }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            ToastWindow.Show("剪贴板被占用，请再试一次");
+        }
+    }
+
+    private async void SaveButton_Click(object sender, RoutedEventArgs e)
     {
         if (!SaveButton.IsEnabled || _lastSource is null || _lastTarget is null) return;
         var resultGeneration = _resultGeneration;
@@ -243,7 +314,7 @@ public partial class MainPage : UserControl
         SaveButton.IsEnabled = true;
     }
 
-    private void Screenshot_Click(object sender, RoutedEventArgs e) => ScreenshotRequested?.Invoke();
+    private void ScreenshotButton_Click(object sender, RoutedEventArgs e) => ScreenshotRequested?.Invoke();
 
     private void KeyButton_Click(object sender, RoutedEventArgs e) => SettingsRequested?.Invoke();
 

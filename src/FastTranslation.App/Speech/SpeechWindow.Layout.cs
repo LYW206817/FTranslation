@@ -26,8 +26,8 @@ public sealed partial class SpeechWindow
 
     private void InitializeLayout()
     {
-        FontScaleSlider.Maximum = AppSettings.MaxSpeechFontScale;
-        FontScaleSlider.Minimum = AppSettings.MinSpeechFontScale;
+        AppearanceEditor.Edited += PreviewAppearance;
+        AppearanceEditor.CloseRequested += () => AppearancePopup.IsOpen = false;
         SetAppearance(AppSettings.Default());
         MovieSource.IsVisibleChanged += (_, _) => FitContent();
         IsVisibleChanged += (_, _) =>
@@ -74,7 +74,7 @@ public sealed partial class SpeechWindow
         UsageText.Visibility = ActualWidth < 596 ? Visibility.Collapsed : Visibility.Visible;
         ElapsedText.Visibility = ActualWidth < 461 ? Visibility.Collapsed : Visibility.Visible;
         var compact = ActualHeight < 152 || ActualWidth < CompactWidth;
-        var scale = FontScaleSlider.Value / 100;
+        var scale = FontScale / 100d;
         var standard = Mode == SpeechMode.Standard;
         var sourceSize = compact ? 14 : 16;
         var targetSize = compact ? 17 : 21;
@@ -153,7 +153,9 @@ public sealed partial class SpeechWindow
         Backdrop.Margin = show ? default : new Thickness(0, top + inset, 0, inset);
     }
 
-    private void Mode_Click(object sender, RoutedEventArgs e)
+    private void Mode_Click(object sender, RoutedEventArgs e) => ToggleMode();
+
+    internal void ToggleMode()
     {
         var movie = !IsMovie;
         var monitor = MonitorWorkArea.ForWindow(this);

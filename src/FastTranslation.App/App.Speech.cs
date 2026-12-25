@@ -162,7 +162,7 @@ public partial class App
             async () => account.IsSignedIn
                 ? await account.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false)
                 : null,
-            new Uri(GatewayBaseUrl()),
+            new Uri(account.GatewayBaseUrl),
             account.DeviceFingerprint,
             _gatewayHttp);
         var options = new SpeechSessionOptions(
@@ -185,7 +185,9 @@ public partial class App
             _speechConnecting = null;
             if (resume) window.ResumeSession();
             else window.BeginSession();
+            BeginSpeechHistory(subtitles, options, resume);
             StartSpeechCapture();
+            _mainWindow?.SetSpeechSession(window);
             _mainWindow?.SetSpeechState($"{window.ModeName}进行中，字幕在浮窗", isError: false);
         }
     }
@@ -217,6 +219,7 @@ public partial class App
 
     private void EndSpeechSession(string? error, bool paused = false)
     {
+        _pendingHistory?.Session.StopClock();
         // v210: 结束即作废所有在途启动/恢复流程，预检回来时不再建新会话。
         var generation = Interlocked.Increment(ref _speechGeneration);
         _speechStarting?.Cancel();
@@ -253,6 +256,11 @@ public partial class App
             _speechEnding = ObserveSessionEndAsync(Task.WhenAll(_speechEnding, captureEnding, connectionEnding), generation);
         }
 
+        if (!paused)
+        {
+            _mainWindow?.SetSpeechSession(null);
+            FinishSpeechHistory();
+        }
         _speechSubtitles = null;
         _mainWindow?.SetSpeechTargetLocked(paused);
         subtitles?.Dispose();

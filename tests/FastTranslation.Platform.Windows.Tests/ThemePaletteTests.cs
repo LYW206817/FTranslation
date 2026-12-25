@@ -118,6 +118,23 @@ public class ThemePaletteTests
     [Theory]
     [InlineData(AppTheme.Light)]
     [InlineData(AppTheme.Dark)]
+    public void ShellGlowTracksTheAccentWithoutTintingTheReadingSurface(AppTheme theme)
+    {
+        var palettes = Accents.Select(accent => ThemePalette.PaletteFor(theme, accent)).ToArray();
+        Assert.Equal(Accents.Length, palettes.Select(p => p.GlowBrand).Distinct().Count());
+        Assert.Single(palettes.Select(p => p.Surface).Distinct());
+        Assert.Single(palettes.Select(p => p.PageFrom).Distinct());
+        Assert.Single(palettes.Select(p => p.PageEnd).Distinct());
+        foreach (var palette in palettes)
+        {
+            Assert.Matches("^#[0-9A-F]{8}$", palette.GlowBrand);
+            Assert.Matches("^#[0-9A-F]{8}$", palette.GlowWarm);
+        }
+    }
+
+    [Theory]
+    [InlineData(AppTheme.Light)]
+    [InlineData(AppTheme.Dark)]
     public void SuccessToastFollowsTheAccentWithReadableTextAndGlyph(AppTheme theme)
     {
         var fills = new HashSet<string>(StringComparer.Ordinal);

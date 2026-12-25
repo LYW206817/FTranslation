@@ -5,6 +5,7 @@ using Xunit;
 
 namespace FastTranslation.Platform.Windows.Tests;
 
+[Collection("WpfOverlay")]
 public class FtThemeTests
 {
     [Fact]

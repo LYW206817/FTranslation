@@ -11,14 +11,11 @@
     <Resource Include="..\..\assets\icon\FastTranslation.ico">
       <Link>FastTranslation.ico</Link>
     </Resource>
-    <Resource Include="..\..\assets\icon\master-alpha.png">
-      <Link>icon-master.png</Link>
-    </Resource>
-    <!-- v86：侧栏左上角要显示真图标。用 256 那一档而不是 master-alpha：后者是 1MB 的
-         原图，解到 26px 的方块里要白解码出一张全尺寸位图。 -->
     <Resource Include="..\..\assets\icon\icon-256.png">
       <Link>logo.png</Link>
     </Resource>
+    <Resource Include="Speech\LakeDawn.png" />
+    <Resource Include="Speech\LakeNight.png" />
   </ItemGroup>
   <ItemGroup>
     <!-- 本地词典（ECDICT 裁剪，MIT）。由 tools/dictionary/build-ecdict.py 生成；

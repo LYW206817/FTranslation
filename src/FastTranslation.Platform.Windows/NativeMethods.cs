@@ -62,6 +62,7 @@ internal static class NativeMethods
     public const uint MONITOR_DEFAULTTONEAREST = 2;
     public const int MDT_EFFECTIVE_DPI = 0;
     public const int SWP_NOSIZE = 0x0001;
+    public const int SWP_NOZORDER = 0x0004;
     public const int SWP_NOACTIVATE = 0x0010;
     public static readonly IntPtr HWND_TOPMOST = new(-1);
 
@@ -220,12 +221,25 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     public static extern IntPtr GetClipboardData(uint uFormat);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EmptyClipboard();
+
     [DllImport("kernel32.dll")]
     public static extern IntPtr GlobalLock(IntPtr hMem);
 
     [DllImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool GlobalUnlock(IntPtr hMem);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr GlobalAlloc(uint uFlags, nuint dwBytes);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr GlobalFree(IntPtr hMem);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr GetWindowTextW(IntPtr hWnd, System.Text.StringBuilder lpString, int nMaxCount);

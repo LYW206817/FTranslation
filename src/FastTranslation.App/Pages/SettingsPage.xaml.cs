@@ -1,7 +1,6 @@
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using System.Windows.Threading;
 using FastTranslation.Core;
 using FastTranslation.Platform.Windows;
@@ -134,7 +133,7 @@ public partial class SettingsPage : UserControl
         var build = asm.Location is { Length: > 0 } location
             ? System.IO.File.GetLastWriteTime(location).ToString("yyyy-MM-dd")
             : "unknown";
-        return $"Fast Translation {version}\n构建日期 {build}\n未签名测试版 — 请仅从可信来源获取安装包";
+        return $"Fast Translation {version}\n构建日期 {build}";
     }
 
     private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
@@ -238,6 +237,12 @@ public partial class SettingsPage : UserControl
     {
         // 上一次的回执先收起：这次若失败，不能还挂着「已保存」。
         HideSaveHint();
+        if (_service.HasLoadError)
+        {
+            HotkeyError.Text = "未能读取原设置。为保护已有配置，请检查设置文件后重启再试。";
+            HotkeyError.Visibility = Visibility.Visible;
+            return;
+        }
         _settings.TargetLanguage = (TargetCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "auto";
         // Tag 是设置里的真实模型名；不能用 SelectedIndex，Lite 插进来后索引不再固定。
         _settings.Model = (ModelCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "qwen-mt-flash";
@@ -271,7 +276,12 @@ public partial class SettingsPage : UserControl
             HotkeyError.Visibility = Visibility.Visible;
         }
 
-        _service.Save(_settings);
+        if (!_service.TrySave(_settings))
+        {
+            HotkeyError.Text = "本机设置未保存，部分更改可能已生效。请检查存储空间和文件权限后重试。";
+            HotkeyError.Visibility = Visibility.Visible;
+            return;
+        }
         // v149：保存后留在设置页；先应用外观再回填控件，确保界面与落盘设置一致。
         App.ApplyAppearance(_settings.Theme, _settings.Accent);
         if (autoStartFailed) return;
@@ -349,6 +359,13 @@ public partial class SettingsPage : UserControl
         if (IsVisible && !_reloading) PreviewAppearance();
     }
 
+    internal void PreviewFromTitleBar(string? theme, string? accent)
+    {
+        if (accent is not null) _accent = ThemePalette.ResolveAccent(accent);
+        if (theme is not null) ThemeCombo.SelectedIndex = theme == ThemePalette.DarkSetting ? 2 : 1;
+        else PreviewAppearance();
+    }
+
     private void AccentChip_Click(object sender, RoutedEventArgs e)
     {
         _accent = ThemePalette.ResolveAccent((sender as FrameworkElement)?.Tag as string);
@@ -385,18 +402,11 @@ public partial class SettingsPage : UserControl
 
         foreach (var (accent, chip, dot) in chips)
         {
-            dot.Background = Swatch(ThemePalette.BrandOf(ThemePalette.Current, accent));
+            dot.Background = ThemeBridge.AccentSwatch(accent);
             var selected = accent == _accent;
             chip.SetResourceReference(BorderBrushProperty, selected ? "BrandBrush" : "BorderStrongBrush");
             chip.SetResourceReference(BackgroundProperty, selected ? "BrandFillBrush" : "SurfaceBrush");
             chip.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
         }
-    }
-
-    private static SolidColorBrush Swatch(string hex)
-    {
-        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
-        brush.Freeze();
-        return brush;
     }
 }

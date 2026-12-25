@@ -13,8 +13,13 @@ public sealed class AccountSessionStore
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = false };
 
     private readonly ISecretStore _secrets;
+    private readonly string _baseUrl;
 
-    public AccountSessionStore(ISecretStore secrets) => _secrets = secrets;
+    public AccountSessionStore(ISecretStore secrets, string? baseUrl = null)
+    {
+        _secrets = secrets;
+        _baseUrl = AccountApiClient.NormalizeBaseUrl(baseUrl);
+    }
 
     public StoredSession? Load()
     {
@@ -25,7 +30,9 @@ public sealed class AccountSessionStore
         try
         {
             var stored = JsonSerializer.Deserialize<StoredSession>(raw, JsonOptions);
-            return stored is null || string.IsNullOrWhiteSpace(stored.RefreshToken) ? null : stored;
+            // 旧凭据没有签发服务，不能用可编辑的当前设置替它推断归属。
+            if (stored is null || !string.Equals(stored.ServiceBaseUrl, _baseUrl, StringComparison.Ordinal)) return null;
+            return string.IsNullOrWhiteSpace(stored.RefreshToken) ? null : stored;
         }
         catch (JsonException)
         {
@@ -41,7 +48,8 @@ public sealed class AccountSessionStore
             session.ExpiresAt.ToUnixTimeSeconds(),
             session.Profile.Id,
             session.Profile.Email,
-            session.Profile.Plan);
+            session.Profile.Plan,
+            _baseUrl);
         _secrets.SaveSecret(SecretName, JsonSerializer.Serialize(stored, JsonOptions));
     }
 
@@ -58,7 +66,8 @@ public sealed record StoredSession(
     long ExpiresAtUnix,
     Guid UserId,
     string Email,
-    string Plan)
+    string Plan,
+    string? ServiceBaseUrl = null)
 {
     public DateTimeOffset ExpiresAt => DateTimeOffset.FromUnixTimeSeconds(ExpiresAtUnix);
 
