@@ -1,22 +1,27 @@
 (() => {
   'use strict';
 
-  // 每次载入选择一套；手动切换只改当前页面，不改变演示状态。
+  // 默认闪电蓝 → 湖青并记住手动选择；左侧保持纯白，右侧与点缀色随双彩主题切换。
   const palette = document.querySelector('.site-palette');
   if (palette) {
     const root = document.documentElement;
+    const storageKey = 'ft-site-palette';
+    const validTones = ['bolt-lake', 'blue', 'lake', 'violet'];
     const paletteSummary = palette.querySelector('summary');
     const options = [...palette.querySelectorAll('[data-palette-option]')];
     const setPalette = (tone) => {
-      root.dataset.siteTone = tone;
+      const next = validTones.includes(tone) ? tone : 'bolt-lake';
+      root.dataset.siteTone = next;
       options.forEach((option) => {
-        option.setAttribute('aria-pressed', String(option.dataset.paletteOption === tone));
+        option.setAttribute('aria-pressed', String(option.dataset.paletteOption === next));
       });
+      return next;
     };
-    setPalette(root.dataset.siteTone || 'blue');
+    setPalette(root.dataset.siteTone || 'bolt-lake');
     options.forEach((option) => {
       option.addEventListener('click', () => {
-        setPalette(option.dataset.paletteOption);
+        const tone = setPalette(option.dataset.paletteOption);
+        try { localStorage.setItem(storageKey, tone); } catch (error) { /* 存储不可用时仅当前页生效 */ }
         palette.open = false;
         paletteSummary.focus();
       });
@@ -135,10 +140,10 @@
 
     const show = (index) => {
       current = index;
-      const { accent } = buttons[index].dataset;
+      const { accent, src } = buttons[index].dataset;
       const label = buttons[index].textContent.trim();
       // v173：三张图固定同一浅色模式，只比较应用内真正切换的强调色。
-      screenshot.src = `assets/img/main-${accent}.webp`;
+      screenshot.src = src || `assets/img/main-${accent}.webp`;
       screenshot.alt = `Fast Translation ${label}强调色实机界面`;
       preview.dataset.accent = accent;
       caption.textContent = `${label} · 设置 → 强调色`;

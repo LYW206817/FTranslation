@@ -1,27 +1,67 @@
-/* 官网配色：默认保留原版蓝紫。两套新主题只覆盖背景和呼应色。 */
+/* 官网双彩箭头配色：左侧始终纯白，切换时同步换右侧「第一色 → 第二色」光晕、标题渐变与内卡片呼应色。 */
+html[data-site-tone="bolt-lake"] {
+  --glow-from: rgb(190 212 255 / 85%);
+  --glow-to: rgb(185 232 226 / 92%);
+  --dot-a: #BED4FF;
+  --dot-b: #B9E8E2;
+  --dream-blue: #BED4FF;
+  --dream-violet: #B9E8E2;
+  --dream-panel-blue: #EAF1FF;
+  --dream-panel-violet: #E6F7F4;
+  --prism-blue: #2255D5;
+  --prism-violet: #087668;
+  --plan-glow: rgb(37 98 255 / 12%);
+  --plan-sky-light: #D2E3FF;
+  --plan-sky-mid: #B9E6F5;
+  --plan-sky-deep: #A3E9DE;
+}
+html[data-site-tone="blue"] {
+  --glow-from: rgb(190 212 255 / 85%);
+  --glow-to: rgb(213 192 250 / 88%);
+  --dot-a: #BED4FF;
+  --dot-b: #D5C0FA;
+  --dream-blue: #BED4FF;
+  --dream-violet: #D5C0FA;
+  --dream-panel-blue: #E8EEFF;
+  --dream-panel-violet: #F1E8FE;
+  --prism-blue: #2255D5;
+  --prism-violet: #6443B9;
+  --plan-glow: rgb(37 98 255 / 12%);
+  --plan-sky-light: #CFE0FF;
+  --plan-sky-mid: #D6DCFF;
+  --plan-sky-deep: #DECFFA;
+}
 html[data-site-tone="lake"] {
+  --glow-from: rgb(185 232 226 / 92%);
+  --glow-to: rgb(190 212 255 / 85%);
+  --dot-a: #B9E8E2;
+  --dot-b: #BED4FF;
   --dream-blue: #B9E8E2;
   --dream-violet: #BED4FF;
-  --dream-sky: #DFF2FF;
   --dream-panel-blue: #E2F5F1;
   --dream-panel-violet: #E4EEFF;
-  --dream-panel-white: #F9FDFE;
-  --dream-base: #F7FBFF;
-  --dream-rule: #D9E9F2;
   --prism-blue: #087668;
   --prism-violet: #2455C7;
+  --plan-glow: rgb(8 118 104 / 12%);
+  --plan-sky-light: #B9E8E2;
+  --plan-sky-mid: #BCE8F5;
+  --plan-sky-deep: #BED4FF;
 }
 html[data-site-tone="violet"] {
+  --glow-from: rgb(213 192 250 / 88%);
+  --glow-to: rgb(185 232 226 / 92%);
+  --dot-a: #D5C0FA;
+  --dot-b: #B9E8E2;
   --dream-blue: #D5C0FA;
   --dream-violet: #B9E8E2;
-  --dream-sky: #E9E8FF;
   --dream-panel-blue: #F1E8FE;
   --dream-panel-violet: #E0F4F0;
-  --dream-panel-white: #FCFAFF;
-  --dream-base: #FAF9FD;
-  --dream-rule: #E4E0F1;
   --prism-blue: #6443B9;
   --prism-violet: #087668;
+  --plan-glow: rgb(100 67 185 / 12%);
+  --plan-sky-light: #D5C0FA;
+  --plan-sky-mid: #DCDDFA;
+  --plan-sky-deep: #B9E8E2;
 }
 .nav { position: relative; z-index: 11; }
 .nav-actions { display: inline-flex; gap: 8px; align-items: center; flex: none; }
@@ -35,7 +75,7 @@ html[data-site-tone="violet"] {
 .site-palette summary:hover, .site-palette[open] summary { background: var(--canvas); }
 .palette-dot {
   width: 13px; height: 13px; flex: 0 0 13px; border-radius: 50%;
-  border: 1px solid rgb(27 37 54 / 14%); background: linear-gradient(135deg, var(--dream-blue), var(--dream-violet));
+  border: 1px solid rgb(27 37 54 / 14%); background: linear-gradient(135deg, var(--dot-a), var(--dot-b));
 }
 .palette-options {
   position: absolute; top: calc(100% + 8px); right: 0; min-width: 174px;
@@ -49,6 +89,7 @@ html[data-site-tone="violet"] {
 }
 .palette-options button:hover, .palette-options button[aria-pressed="true"] { background: var(--canvas); }
 .palette-options button[aria-pressed="true"]::after { margin-left: auto; color: var(--brand-ink); content: "✓"; }
+.palette-options [data-palette-option="bolt-lake"] .palette-dot { background: linear-gradient(135deg,#BED4FF,#B9E8E2); }
 .palette-options [data-palette-option="blue"] .palette-dot { background: linear-gradient(135deg,#BED4FF,#D5C0FA); }
 .palette-options [data-palette-option="lake"] .palette-dot { background: linear-gradient(135deg,#B9E8E2,#BED4FF); }
 .palette-options [data-palette-option="violet"] .palette-dot { background: linear-gradient(135deg,#D5C0FA,#B9E8E2); }

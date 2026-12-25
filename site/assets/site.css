@@ -11,7 +11,7 @@
   --brand-hover: #194CDA;
   --brand-soft: #EAF0FF;
   --brand-ink: #2149B5;
-  --stage: #EDF3FD;
+  --stage: #F0F6FF;
   --stage-line: #D8E4F7;
   --night: #16191F;
   --night-card: #1F242C;
@@ -29,30 +29,37 @@
   --card-shadow: 0 16px 44px -18px rgb(40 65 110 / 28%), 0 2px 8px rgb(40 65 110 / 4%);
   --plan-shadow: 0 25px 46px -24px rgb(31 62 126 / 30%), 0 3px 10px rgb(31 62 126 / 4%);
   --plan-shadow-raised: 0 36px 56px -22px rgb(31 62 126 / 32%);
-  --plan-glow: rgb(37 98 255 / 10%);
-  --dream-base: #F8F7FF;
+  --plan-glow: rgb(37 98 255 / 12%);
+  /* 仿客户端左白右彩 + 老官网双彩箭头配色：左侧纯白，右上到右下铺第一色到第二色的双彩光晕。 */
+  --dream-base: #FFFFFF;
+  --page-from: #F2F6FC;
+  --page-to: #F8FBFF;
+  --glow-from: rgb(190 212 255 / 85%);
+  --glow-to: rgb(185 232 226 / 92%);
+  --dot-a: #BED4FF;
+  --dot-b: #B9E8E2;
   --dream-blue: #BED4FF;
-  --dream-violet: #D5C0FA;
-  --dream-sky: #DCEAFF;
-  --dream-panel-blue: #E3EAFF;
-  --dream-panel-violet: #EDE4FF;
-  --dream-panel-white: #F9FBFF;
-  --dream-mist: rgb(255 255 255 / 38%);
-  --dream-glass: rgb(255 255 255 / 82%);
-  --dream-card: rgb(255 255 255 / 76%);
-  --dream-rule: #DEE2F4;
+  --dream-violet: #B9E8E2;
+  --dream-sky: #EAF3FA;
+  --dream-panel-blue: #EAF1FF;
+  --dream-panel-violet: #E6F7F4;
+  --dream-panel-white: #F9FCFF;
+  --dream-mist: rgb(255 255 255 / 55%);
+  --dream-glass: rgb(255 255 255 / 85%);
+  --dream-card: rgb(255 255 255 / 80%);
+  --dream-rule: #DEE7F5;
   --prism-blue: #2255D5;
-  --plan-sky-light: #CFE0FF;
-  --plan-sky-mid: #98C8FF;
-  --plan-sky-deep: #6CB8FC;
-  --plan-sky-ink: #163756;
-  --plan-sky-line: rgb(22 55 86 / 24%);
-  --prism-violet: #6443B9;
+  --plan-sky-light: #D2E3FF;
+  --plan-sky-mid: #B9E6F5;
+  --plan-sky-deep: #A3E9DE;
+  --plan-sky-ink: #133B4C;
+  --plan-sky-line: rgb(19 59 76 / 20%);
+  --prism-violet: #087668;
   --prism-night: #1D2450;
-  --prism-night-violet: #37285E;
-  --prism-glint: #AFC4FF;
+  --prism-night-violet: #24555C;
+  --prism-glint: #C5D8F8;
   --entrance-ease: cubic-bezier(.18,.72,.24,1);
-  --toolbar-brand: #3B6BF0;
+  --toolbar-brand: #2562FF;
   --toolbar-icon: #5C6B82;
   --toolbar-hover: #F0F4FA;
   --toolbar-border: #E4EAF3;
@@ -62,12 +69,12 @@
 
 * { box-sizing: border-box; }
 html { overflow: hidden; overscroll-behavior-y: none; -webkit-text-size-adjust: 100%; }
-body { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); height: 100vh; height: 100dvh; margin: 0; isolation: isolate; color: var(--ink); background: var(--dream-base); font-family: var(--sans); font-size: 16px; line-height: 1.7; -webkit-font-smoothing: antialiased; }
+body { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); height: 100vh; height: 100dvh; margin: 0; isolation: isolate; color: var(--ink); background: var(--page); font-family: var(--sans); font-size: 16px; line-height: 1.7; -webkit-font-smoothing: antialiased; }
 /* v196：顶栏和正文各占一行，滚动裁切止于顶栏下缘，避免悬浮导航压住章节和焦点。 */
 .page-scroll { grid-area: 2 / 1; overflow: hidden auto; overscroll-behavior-y: none; scrollbar-width: none; scroll-behavior: smooth; scroll-padding-block: 24px; outline-offset: -3px; }
 .page-scroll::-webkit-scrollbar { display: none; }
-/* v165：色雾固定在一个视口层，长页面不会把渐变拉淡；静态径向渐变避免持续模糊动画的绘制开销。 */
-body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: radial-gradient(ellipse 65% 62% at 4% 12%, var(--dream-blue), transparent 80%), radial-gradient(ellipse 62% 68% at 98% 24%, var(--dream-violet), transparent 78%), radial-gradient(ellipse 66% 46% at 48% 100%, var(--dream-sky), transparent 80%), linear-gradient(135deg, var(--dream-panel-blue), var(--dream-panel-white) 46%, var(--dream-panel-violet)); }
+/* 仿客户端左白右彩：左侧纯白，光晕集中在右上（主题色）与右下（暖色），固定视口层不随滚动漂移。 */
+body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: radial-gradient(ellipse 48% 45% at 96% -2%, var(--glow-from), transparent 85%), radial-gradient(ellipse 52% 48% at 100% 102%, var(--glow-to), transparent 85%), linear-gradient(90deg, var(--page) 0%, var(--page) 22%, var(--page-to) 52%, var(--page-from) 100%); }
 button, a { -webkit-tap-highlight-color: transparent; }
 button { font: inherit; color: inherit; cursor: pointer; }
 a { color: inherit; text-decoration: none; }
@@ -90,7 +97,6 @@ h1, h2, h3 { font-weight: 650; line-height: 1.35; letter-spacing: -.045em; text-
 .nav { grid-area: 1 / 1; box-shadow: inset 0 -1px rgb(64 81 108 / 12%); }
 .nav-inner { min-height: 66px; display: flex; align-items: center; gap: 28px; }
 .brand { display: inline-flex; align-items: center; gap: 10px; white-space: nowrap; font-size: 18px; font-weight: 650; letter-spacing: -.04em; }
-.brand img { border-radius: 8px; }
 .nav nav { margin-left: auto; display: flex; align-items: center; gap: 25px; }
 .nav nav a { display: flex; align-items: center; min-height: 44px; color: var(--secondary); font-size: 13px; transition: color .18s; }
 .nav nav a:hover, .text-link:hover { color: var(--brand); }
@@ -116,8 +122,8 @@ h1, h2, h3 { font-weight: 650; line-height: 1.35; letter-spacing: -.045em; text-
 .hero-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
 .hero-actions .button { padding-inline: 16px; font-size: 13px; }
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 12px; min-height: 48px; padding: 0 22px; border: 1px solid var(--line); border-radius: 9px; font-size: 14px; font-weight: 600; transition: background .18s, border-color .18s, box-shadow .18s; }
-.button.primary { background: var(--brand); border-color: var(--brand); color: var(--white); box-shadow: 0 3px 7px rgb(37 98 255 / 12%); }
-.button.primary:hover { background: var(--brand-hover); border-color: var(--brand-hover); box-shadow: 0 5px 12px rgb(37 98 255 / 20%); }
+.button.primary { background: var(--brand); border-color: var(--brand); color: var(--white); box-shadow: 0 3px 7px rgb(27 37 54 / 12%); }
+.button.primary:hover { background: var(--brand-hover); border-color: var(--brand-hover); box-shadow: 0 5px 12px rgb(27 37 54 / 18%); }
 .button.secondary { background: var(--page); }
 .button.secondary:hover, .plan-button:hover { background: var(--canvas); border-color: var(--stage-line); }
 .hero-meta { margin-top: 15px; color: var(--muted); font-size: 11px; }
@@ -183,7 +189,7 @@ mark { background: var(--brand-soft); color: var(--brand-ink); padding: 2px 3px;
 .translation-card { position: absolute; right: 0; top: 195px; width: 53%; padding: 17px; border: 1px solid var(--stage-line); border-radius: 14px; background: var(--page); box-shadow: 0 14px 34px -10px rgb(49 54 136 / 32%); }
 #sentence-result { animation: rise-in .65s var(--entrance-ease) .14s both; }
 .result-top { display: flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 600; }
-.result-logo { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; border-radius: 6px; color: var(--brand); background: var(--brand-soft); font-size: 12px; }
+.result-logo { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 24px; border-radius: 6px; color: var(--brand-ink); background: var(--brand-soft); font-size: 12px; }
 .language-pair { display: flex; align-items: center; gap: 5px; margin-left: auto; color: var(--muted); font-size: 9px; font-weight: 400; }
 .language-pair .icon { width: 10px; height: 10px; }
 .source-line { margin-top: 18px; font-size: 12px; color: var(--muted); }

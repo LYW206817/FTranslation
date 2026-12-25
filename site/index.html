@@ -1,18 +1,19 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-site-tone="bolt-lake">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Fast Translation — 边听边翻，翻完还能回看</title>
   <meta name="description" content="Windows 桌面翻译工具。网课、会议和视频都有实时双语字幕，点「全文」回看本轮原文和译文。也支持划词、截图、文档翻译与单词复习。">
-  <link rel="icon" href="assets/img/icon.png">
+  <link rel="icon" type="image/x-icon" sizes="16x16 20x20 24x24 32x32 40x40 48x48 64x64 128x128 256x256" href="favicon.ico?v=84955648d77b">
+  <link rel="apple-touch-icon" href="assets/img/icon.png?v=6853c69dba9a">
   <link rel="canonical" href="https://ftranslation.cn/">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://ftranslation.cn/">
   <meta property="og:locale" content="zh_CN">
   <meta property="og:title" content="Fast Translation — 边听边翻，翻完还能回看">
   <meta property="og:description" content="Windows 桌面翻译工具。网课、会议和视频都有实时双语字幕，点「全文」回看本轮原文和译文。也支持划词、截图、文档翻译与单词复习。">
-  <meta property="og:image" content="https://ftranslation.cn/assets/img/og.png?v=c597631ee6cf">
+  <meta property="og:image" content="https://ftranslation.cn/assets/img/og.png?v=b765fcabcae3">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -20,17 +21,17 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Fast Translation — 边听边翻，翻完还能回看">
   <meta name="twitter:description" content="Windows 桌面翻译工具。网课、会议和视频都有实时双语字幕，点「全文」回看本轮原文和译文。也支持划词、截图、文档翻译与单词复习。">
-  <meta name="twitter:image" content="https://ftranslation.cn/assets/img/og.png?v=c597631ee6cf">
+  <meta name="twitter:image" content="https://ftranslation.cn/assets/img/og.png?v=b765fcabcae3">
   <meta name="twitter:image:alt" content="Fast Translation 实时同传示意：湖畔日出画面上，浮窗同时显示英文原文与中文译文。">
-  <meta name="theme-color" content="#F8F7FF">
+  <meta name="theme-color" content="#F7FAFC">
   <!-- v168：assets 缓存一年，脚本与样式都带内容摘要，避免新版页面配到旧入场逻辑。 -->
-  <script>document.documentElement.dataset.siteTone = ["blue", "lake", "violet"][Math.floor(Math.random() * 3)];</script>
+  <script>try{var t=localStorage.getItem("ft-site-palette");if(t==="bolt-lake"||t==="blue"||t==="lake"||t==="violet")document.documentElement.dataset.siteTone=t;}catch(e){}</script>
   <!-- 保留原层叠顺序：基础与演示、内容区、屏幕适配、配色覆盖。并列加载，避免串行导入。 -->
-  <link rel="stylesheet" href="assets/site.css?v=d6b046e44bb2">
-  <link rel="stylesheet" href="assets/site-sections.css?v=6587554000fd">
+  <link rel="stylesheet" href="assets/site.css?v=40d18387aa53">
+  <link rel="stylesheet" href="assets/site-sections.css?v=9b1a7f819671">
   <link rel="stylesheet" href="assets/site-responsive.css?v=82af742e8ec9">
-  <link rel="stylesheet" href="assets/site-tones.css?v=5ddba3eb9570">
-  <script src="assets/site.js?v=6bdb4debc411" defer></script>
+  <link rel="stylesheet" href="assets/site-tones.css?v=04cce191989f">
+  <script src="assets/site.js?v=7caff106c4e4" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -51,12 +52,13 @@
   </svg>
 
   <header class="nav"><div class="wrap nav-inner">
-    <a class="brand" href="#top" aria-label="Fast Translation 首页"><img src="assets/img/icon.png" alt="" width="32" height="32"><span>Fast Translation</span></a>
+    <a class="brand" href="#top" aria-label="Fast Translation 首页"><img src="assets/img/icon.png?v=6853c69dba9a" alt="" width="32" height="32"><span>Fast Translation</span></a>
     <nav aria-label="页面导航"><a href="#how">使用体验</a><a href="#features">功能</a><a href="#words">单词与复习</a><a href="#look">软件界面</a><a href="#plans">套餐</a><a href="#faq">FAQ</a><a href="assets/img/contact-wechat.jpg?v=439a8b4c6362" data-contact>联系我们</a></nav>
     <div class="nav-actions">
       <details class="site-palette enhanced-only">
         <summary><span class="palette-dot" aria-hidden="true"></span>配色</summary>
         <div class="palette-options" role="group" aria-label="官网配色">
+          <button type="button" aria-pressed="true" data-palette-option="bolt-lake"><span class="palette-dot" aria-hidden="true"></span>闪电蓝 → 湖青</button>
           <button type="button" aria-pressed="false" data-palette-option="blue"><span class="palette-dot" aria-hidden="true"></span>闪电蓝 → 淡紫</button>
           <button type="button" aria-pressed="false" data-palette-option="lake"><span class="palette-dot" aria-hidden="true"></span>湖青 → 闪电蓝</button>
           <button type="button" aria-pressed="false" data-palette-option="violet"><span class="palette-dot" aria-hidden="true"></span>淡紫 → 湖青</button>
@@ -81,7 +83,7 @@
   <main id="main" tabindex="-1">
     <div class="hero-shell wrap" id="top">
     <section class="hero" aria-labelledby="hero-title">
-      <a class="release-pill" href="#download"><span class="release-dot"></span>为 Windows 打造<span class="release-version">v1.5.12<svg class="icon"><use href="#i-arrow"/></svg></span></a>
+      <a class="release-pill" href="#download"><span class="release-dot"></span>为 Windows 打造<span class="release-version">v1.5.13<svg class="icon"><use href="#i-arrow"/></svg></span></a>
       <h1 id="hero-title">边听边翻，<br><span>翻完还能回看。</span></h1>
       <p class="hero-lede">网课、会议、视频，实时显示双语字幕。<span>浮窗记下本轮译文，点「全文」就能回看。</span></p>
       <div class="hero-actions">
@@ -89,7 +91,7 @@
         <button class="button primary copy-site" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>复制官网链接</button>
         <a class="button secondary" href="#speech">看实时同传<svg class="icon"><use href="#i-arrow"/></svg></a>
       </div>
-      <p class="hero-meta">1.5.12 · 约 50 MB · Windows 10 / 11 · 无需另装运行时</p>
+      <p class="hero-meta">1.5.13 · 约 50 MB · Windows 10 / 11 · 无需另装运行时</p>
       <p class="handoff" role="status">仅支持 Windows 电脑。复制链接，发到电脑上打开。</p>
     </section>
 
@@ -240,13 +242,13 @@
         <span><span class="caption-dot"></span>软件实际界面</span>
         <div class="accent-controls enhanced-only">
           <div class="accent-switch" role="group" aria-label="软件强调色">
-            <button type="button" data-accent="electro" aria-pressed="true" aria-controls="accent-preview"><span aria-hidden="true"></span>电光蓝</button>
-            <button type="button" data-accent="lake" aria-pressed="false" aria-controls="accent-preview"><span aria-hidden="true"></span>湖蓝</button>
-            <button type="button" data-accent="violet" aria-pressed="false" aria-controls="accent-preview"><span aria-hidden="true"></span>雾光紫</button>
+            <button type="button" data-accent="electro" data-src="assets/img/main-electro.webp?v=d667c43bb0af" aria-pressed="true" aria-controls="accent-preview"><span aria-hidden="true"></span>电光蓝</button>
+            <button type="button" data-accent="lake" data-src="assets/img/main-lake.webp?v=9db308e3631f" aria-pressed="false" aria-controls="accent-preview"><span aria-hidden="true"></span>湖蓝</button>
+            <button type="button" data-accent="violet" data-src="assets/img/main-violet.webp?v=e2095c05ade2" aria-pressed="false" aria-controls="accent-preview"><span aria-hidden="true"></span>雾光紫</button>
           </div>
         </div>
       </div>
-      <figure class="app-preview" id="accent-preview" data-accent="electro"><img id="app-screenshot" src="assets/img/main-electro.webp" alt="Fast Translation 电光蓝强调色实机界面" width="1750" height="1140" loading="lazy"><figcaption id="accent-caption" aria-live="polite">电光蓝 · 设置 → 强调色</figcaption></figure>
+      <figure class="app-preview" id="accent-preview" data-accent="electro"><img id="app-screenshot" src="assets/img/main-electro.webp?v=d667c43bb0af" alt="Fast Translation 电光蓝强调色实机界面" width="1750" height="1140" loading="lazy"><figcaption id="accent-caption" aria-live="polite">电光蓝 · 设置 → 强调色</figcaption></figure>
       <div class="interface-notes"><span><svg class="icon"><use href="#i-check"/></svg>原生桌面体验</span><span><svg class="icon"><use href="#i-check"/></svg>三种强调色</span><span><svg class="icon"><use href="#i-check"/></svg>全局快捷键</span><span><svg class="icon"><use href="#i-check"/></svg>支持自带 API Key</span></div>
     </section>
 
@@ -272,23 +274,23 @@
       <details><summary>首次运行为什么会提示未知发布者？<span aria-hidden="true">+</span></summary><p>当前安装包尚未进行代码签名，Windows 可能显示未知发布者提示。请只从本页下载，不要安装来源不明的副本。</p></details>
     </div></section>
 
-    <section class="download-section wrap" id="download" aria-labelledby="download-title"><div class="download-intro"><img src="assets/img/icon.png" alt="" width="56" height="56" loading="lazy"><h2 id="download-title">在 Windows 上，<br>边听边翻。</h2><p>Windows 10 1903+ / Windows 11，64 位。<br>无需管理员权限，无需另装 .NET。</p></div><div class="download-options">
+    <section class="download-section wrap" id="download" aria-labelledby="download-title"><div class="download-intro"><img src="assets/img/icon.png?v=6853c69dba9a" alt="" width="56" height="56" loading="lazy"><h2 id="download-title">在 Windows 上，<br>边听边翻。</h2><p>Windows 10 1903+ / Windows 11，64 位。<br>无需管理员权限，无需另装 .NET。</p></div><div class="download-options">
       <noscript>请在 Windows 电脑上打开 https://ftranslation.cn/ 下载。</noscript>
       <div class="mobile-transfer">
         <button class="button primary copy-site" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>复制官网链接</button>
         <p class="handoff" role="status">把官网链接发到 Windows 电脑上，再下载安装。</p>
       </div>
-      <a class="download-option" href="https://download.ftranslation.cn/FastTranslation-1.5.12-Setup.exe"><div><span class="download-label">Windows 安装版</span><strong>免费下载 Windows 版</strong><span class="download-filename">FastTranslation-1.5.12-Setup.exe</span><span class="download-description">约 50 MB · 内置 .NET 运行时</span></div><span class="download-icon"><svg class="icon"><use href="#i-down"/></svg></span></a>
+      <a class="download-option" href="https://download.ftranslation.cn/FastTranslation-1.5.13-Setup.exe"><div><span class="download-label">Windows 安装版</span><strong>免费下载 Windows 版</strong><span class="download-filename">FastTranslation-1.5.13-Setup.exe</span><span class="download-description">约 50 MB · 内置 .NET 运行时</span></div><span class="download-icon"><svg class="icon"><use href="#i-down"/></svg></span></a>
       <p class="download-help">首次安装或从旧版迁移前，请<a href="https://github.com/LYW206817/FTranslation#%E5%AE%89%E8%A3%85">核对安装包 SHA-256 和项目公钥指纹</a>。</p>
     </div></section>
   </main>
 
-  <footer class="wrap footer"><div><a class="brand" href="#top"><img src="assets/img/icon.png" alt="" width="28" height="28"><span>Fast Translation</span></a><p>让理解随手发生。</p><span>© 2026 Fast Translation</span></div><div class="footer-links"><a href="assets/img/contact-wechat.jpg?v=439a8b4c6362" data-contact>联系开发者</a><span>翻译由阿里云百炼提供</span><a href="https://beian.miit.gov.cn/" rel="nofollow">豫ICP备2026058690号</a></div></footer>
+  <footer class="wrap footer"><div><a class="brand" href="#top"><img src="assets/img/icon.png?v=6853c69dba9a" alt="" width="28" height="28"><span>Fast Translation</span></a><p>让理解随手发生。</p><span>© 2026 Fast Translation</span></div><div class="footer-links"><a href="assets/img/contact-wechat.jpg?v=439a8b4c6362" data-contact>联系开发者</a><span>翻译由阿里云百炼提供</span><a href="https://beian.miit.gov.cn/" rel="nofollow">豫ICP备2026058690号</a></div></footer>
   </div>
   <dialog class="contact-dialog" id="contact-dialog" aria-labelledby="contact-title" aria-describedby="contact-intro">
     <div class="contact-card">
       <form method="dialog"><button class="contact-close" type="submit" aria-label="关闭联系方式" autofocus><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></form>
-      <div class="contact-brand"><img src="assets/img/icon.png" alt="" width="36" height="36">Fast Translation</div>
+      <div class="contact-brand"><img src="assets/img/icon.png?v=6853c69dba9a" alt="" width="36" height="36">Fast Translation</div>
       <h2 id="contact-title">微信联系开发者</h2>
       <p id="contact-intro">使用遇到问题，或有想要的功能？欢迎来聊。</p>
       <div class="contact-qr"><img src="assets/img/contact-wechat.jpg?v=439a8b4c6362" alt="Fast Translation 开发者的微信二维码" width="960" height="878" loading="lazy"></div>
