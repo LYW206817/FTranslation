@@ -36,43 +36,6 @@
     });
   }
 
-  // 演示只切换本地示意，不请求翻译接口，避免访客把营销演示当成真实翻译结果。
-  const tabs = [...document.querySelectorAll('[data-demo]')];
-  const instructions = {
-    live: '「字幕」看当前句 · 「全文」回看本轮译文',
-    sentence: '选中文字 → 点「翻译」→ 查看译文',
-    word: '单个英文单词 → 本地词典 → 保存与复习',
-    image: '框选屏幕 → 识别文字 → 对照译图'
-  };
-  const selectDemo = (selected) => {
-    tabs.forEach((tab) => {
-      const active = tab === selected;
-      tab.setAttribute('aria-selected', String(active));
-      tab.tabIndex = active ? 0 : -1;
-      document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
-    });
-    document.getElementById('demo-instruction').textContent = instructions[selected.dataset.demo];
-    document.querySelector('.demo-reset').hidden = selected.dataset.demo !== 'sentence';
-  };
-  tabs.forEach((tab, index) => {
-    tab.addEventListener('click', () => selectDemo(tab));
-    tab.addEventListener('keydown', (event) => {
-      let next;
-      if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
-      if (event.key === 'ArrowLeft') next = (index + tabs.length - 1) % tabs.length;
-      if (event.key === 'Home') next = 0;
-      if (event.key === 'End') next = tabs.length - 1;
-      if (next === undefined) return;
-      event.preventDefault();
-      selectDemo(tabs[next]);
-      tabs[next].focus();
-    });
-  });
-
-  document.querySelectorAll('.contexts a[href="#how"], .reading-example a').forEach((link) => {
-    link.addEventListener('click', () => selectDemo(document.getElementById('tab-sentence')));
-  });
-
   // 两个示例只展开各自的前文，不请求麦克风或在线同传。
   document.querySelectorAll('.history-toggle').forEach((button) => {
     const earlier = document.getElementById(button.getAttribute('aria-controls'));
@@ -83,6 +46,51 @@
       button.setAttribute('aria-expanded', String(!earlier.hidden));
       button.textContent = earlier.hidden ? '全文' : '字幕';
     });
+  });
+
+  // 按需回放三句双语字幕。仅切换页面预置文字，不采集、不播放声音。
+  const playback = document.getElementById('play-captions');
+  const activeCue = document.getElementById('lake-current');
+  const cues = [...document.querySelectorAll('#lake-history .cue'), activeCue.cloneNode(true)];
+  const lakeToggle = document.querySelector('[aria-controls="lake-history"]');
+  const instruction = document.getElementById('demo-instruction');
+  let cueIndex = cues.length - 1;
+  let cueTimer;
+
+  const updatePlayback = () => {
+    const playing = Boolean(cueTimer);
+    const finished = cueIndex === cues.length - 1;
+    playback.querySelector('path').setAttribute('d', playing ? 'M6 4h4v16H6zM14 4h4v16h-4z' : 'M7 4v16l13-8Z');
+    playback.querySelector('span').textContent = playing ? '暂停' : finished ? '播放字幕' : '继续';
+    instruction.textContent = finished ? '无声示例 · 点「全文」回看' : '无声示例 · 第 ' + (cueIndex + 1) + ' / ' + cues.length + ' 句';
+  };
+  const pauseCues = () => {
+    clearTimeout(cueTimer);
+    cueTimer = undefined;
+    updatePlayback();
+  };
+  const playCue = (index) => {
+    cueIndex = index;
+    activeCue.replaceChildren(...cues[index].cloneNode(true).childNodes);
+    if (index === cues.length - 1) {
+      pauseCues();
+    } else {
+      cueTimer = setTimeout(() => playCue(index + 1), 3200);
+      updatePlayback();
+    }
+  };
+  playback.addEventListener('click', () => {
+    if (cueTimer) pauseCues();
+    else playCue((cueIndex + 1) % cues.length);
+  });
+  lakeToggle.addEventListener('click', () => {
+    // 全文示意按完整顺序呈现，返回字幕时停留在最后一句。
+    playCue(cues.length - 1);
+    playback.hidden = lakeToggle.getAttribute('aria-expanded') === 'true';
+    if (playback.hidden) instruction.textContent = '点「字幕」回到最后一句';
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && cueTimer) pauseCues();
   });
 
   // 转发规范地址，避免把预览域名、分享参数或当前锚点带到电脑上。
@@ -102,99 +110,161 @@
     });
   });
 
-  const result = document.getElementById('sentence-result');
-  let resultAnimation;
-  document.querySelector('.demo-reset').addEventListener('click', () => {
-    result.classList.add('is-waiting');
-    document.getElementById('demo-instruction').textContent = '已选中文字，点击蓝色「翻译」按钮';
-    document.querySelector('.toolbar-translate').focus({ preventScroll: true });
-  });
-  document.querySelector('.toolbar-translate').addEventListener('click', () => {
-    // 静态首屏保留最终效果；主动重选才回到待翻译态，避免加载动画让人误以为选词会自动请求。
-    result.classList.remove('is-waiting');
-    resultAnimation?.cancel();
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      resultAnimation = result.animate(
-        [{ opacity: 0.3, transform: 'translateY(7px)' }, { opacity: 1, transform: 'none' }],
-        { duration: 260, easing: 'ease-out' }
-      );
-    }
-    document.getElementById('demo-instruction').textContent = '译文已在原文旁显示 · 此处为交互示意';
-  });
-
   const scroller = document.querySelector('.page-scroll');
-  const setupAccentPreview = () => {
-    const screenshot = document.getElementById('app-screenshot');
-    const preview = document.getElementById('accent-preview');
-    const caption = document.getElementById('accent-caption');
-    const buttons = [...document.querySelectorAll('.accent-switch [data-accent]')];
-    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-    const frameMs = 3600;
-    const visibleRatio = 0.08;
-    const canObserve = 'IntersectionObserver' in window;
-    let current = 0;
-    let timer;
-    let inView = !canObserve;
+  // 仅套餐卡片在屏内时播放扫光和浮动，正文与图片不参与入场动画。
+  if ('IntersectionObserver' in window) {
+    const planMotion = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => entry.target.classList.toggle('is-visible', entry.isIntersecting));
+    }, { root: scroller });
+    document.querySelectorAll('#plan-cards .plan').forEach((card) => planMotion.observe(card));
+  }
 
-    const show = (index) => {
-      current = index;
-      const { accent, src } = buttons[index].dataset;
-      const label = buttons[index].textContent.trim();
-      // v173：三张图固定同一浅色模式，只比较应用内真正切换的强调色。
-      screenshot.src = src || `assets/img/main-${accent}.webp`;
-      screenshot.alt = `Fast Translation ${label}强调色实机界面`;
-      preview.dataset.accent = accent;
-      caption.textContent = `${label} · 设置 → 强调色`;
-      buttons.forEach((button, choice) => button.setAttribute('aria-pressed', String(choice === index)));
-    };
+  const imageDialog = document.getElementById('preview-dialog');
+  // 按客户端的侧栏顺序浏览，软件强调色与官网配色各自独立。
+  const setupAppPreview = () => {
+    const preview = document.getElementById('accent-preview');
+    const link = preview.querySelector('a');
+    const caption = document.getElementById('accent-caption');
+    const picker = document.getElementById('app-page');
+    const pages = [...picker.options];
+    const accents = [...document.querySelectorAll('.accent-switch button')];
+    const toggle = document.getElementById('app-playback');
+    const progress = toggle.querySelector('.playback-progress');
+    const motion = matchMedia('(prefers-reduced-motion: reduce)');
+    const interval = 4600;
+    let visible = !('IntersectionObserver' in window);
+    let playing = false;
+    let timer, ring;
+    let shown = { page: 0, tone: 0 };
+    let target = shown;
 
     const schedule = () => {
       clearTimeout(timer);
-      if (!inView || document.hidden || reducedMotion.matches) return;
+      ring?.cancel();
+      // 离屏、切后台或暂停时撤销尚未解码完成的自动切换，手动选择仍有效。
+      if (target.automatic) target = shown;
+      if (!playing || !visible || document.hidden || target !== shown) return;
+      if (!motion.matches) {
+        ring = progress.animate?.([{ strokeDashoffset: '1' }, { strokeDashoffset: '0' }], interval);
+      }
       timer = setTimeout(() => {
-        // 自动切换不打断阅读器；用户手动选色才读出当前说明。
-        caption.setAttribute('aria-live', 'off');
-        show((current + 1) % buttons.length);
-        schedule();
-      }, frameMs);
+        show((shown.page + 1) % pages.length, (shown.tone + 1) % accents.length, true);
+      }, interval);
     };
-    buttons.forEach((button, index) => button.addEventListener('click', () => {
-      caption.setAttribute('aria-live', 'polite');
-      show(index);
+    const setPlaying = (enabled) => {
+      playing = enabled;
+      toggle.classList.toggle('playing', playing);
+      toggle.title = playing ? '暂停轮播' : '播放轮播';
+      toggle.setAttribute('aria-label', toggle.title);
+      caption.setAttribute('aria-live', playing ? 'off' : 'polite');
       schedule();
-    }));
-    if (canObserve) {
-      // 在看预览时才轮播，离开页面或切后台不再切换、预加载图片。
-      new IntersectionObserver(([entry]) => {
-        inView = entry.isIntersecting && entry.intersectionRatio >= visibleRatio;
-        schedule();
-      }, { root: scroller, threshold: visibleRatio }).observe(preview);
-    }
-    document.addEventListener('visibilitychange', schedule);
-    reducedMotion.addEventListener('change', schedule);
-    schedule();
-  };
-  setupAccentPreview();
+    };
+    const show = async (page, tone, automatic = false) => {
+      if (!automatic) setPlaying(false);
+      const request = { page, tone, automatic };
+      target = request;
+      const accent = accents[tone].dataset.accent;
+      const url = pages[page].dataset[accent];
+      const label = pages[page].text + ' · ' + accents[tone].textContent.trim();
+      const current = link.querySelector('img:not([inert])');
+      if (current.getAttribute('src') !== url || !current.naturalWidth) {
+        // 每次只取所需的一张。新图解码完再覆盖旧图，快速连选时只展示最后一次请求。
+        const image = new Image(1750, 1140);
+        image.alt = 'Fast Translation ' + label;
+        image.dataset.tone = accent;
+        image.src = url;
+        try {
+          await image.decode();
+        } catch {
+          if (request !== target) return;
+          target = shown;
+          picker.selectedIndex = shown.page;
+          setPlaying(false);
+          caption.textContent = '图片加载失败，请重新选择';
+          return;
+        }
+        if (request !== target) return;
+        if (automatic && !motion.matches && image.animate) {
+          current.inert = true;
+          link.append(image);
+          const fade = image.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
+          fade.onfinish = fade.oncancel = () => current.remove();
+        } else {
+          link.replaceChildren(image);
+        }
+        link.href = url;
+      }
+      shown = target = { page, tone };
+      picker.selectedIndex = page;
+      preview.dataset.page = pages[page].value;
+      preview.dataset.accent = toggle.parentElement.dataset.accent = accent;
+      accents.forEach((button, i) => button.setAttribute('aria-pressed', String(i === tone)));
+      caption.textContent = link.dataset.preview = label;
+      schedule();
+    };
 
-  const contact = document.getElementById('contact-dialog');
-  if (typeof contact.showModal === 'function') {
-    document.querySelectorAll('[data-contact]').forEach((link) => {
+    const pause = () => setPlaying(false);
+    const step = (by) => {
+      const base = target.automatic ? shown : target;
+      show((base.page + by + pages.length) % pages.length, base.tone);
+    };
+    document.getElementById('app-previous').addEventListener('click', () => step(-1));
+    document.getElementById('app-next').addEventListener('click', () => step(1));
+    picker.addEventListener('pointerdown', pause);
+    picker.addEventListener('change', () => show(picker.selectedIndex, target.tone));
+    accents.forEach((button, tone) => button.addEventListener('click', () => show(target.automatic ? shown.page : target.page, tone)));
+    toggle.addEventListener('click', () => setPlaying(!playing));
+    link.addEventListener('pointerdown', pause);
+    link.addEventListener('click', pause);
+    document.getElementById('look').addEventListener('focusin', (event) => {
+      if (event.target !== toggle && event.target.matches(':focus-visible')) pause();
+    });
+    document.addEventListener('visibilitychange', schedule);
+    motion.addEventListener?.('change', pause);
+    if ('IntersectionObserver' in window) {
+      const observer = new IntersectionObserver((entries) => {
+        visible = entries[entries.length - 1].intersectionRatio >= 0.35;
+        schedule();
+      }, { root: scroller, threshold: 0.35 });
+      observer.observe(link);
+    }
+    toggle.parentElement.dataset.accent = preview.dataset.accent;
+    setPlaying(!motion.matches && !navigator.connection?.saveData);
+  };
+  setupAppPreview();
+
+  // 原图链接可在无脚本环境中使用，也保留浏览器的修饰键与新标签页操作。
+  const bindDialog = (dialog, selector, prepare) => {
+    if (typeof dialog.showModal !== 'function') return;
+    document.querySelectorAll(selector).forEach((link) => {
       link.setAttribute('aria-haspopup', 'dialog');
-      link.setAttribute('aria-controls', contact.id);
+      link.setAttribute('aria-controls', dialog.id);
       link.addEventListener('click', (event) => {
-        // v172：保留原图链接，关闭脚本或用新标签打开时仍能查看二维码。
         if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        contact.showModal();
+        prepare?.(link);
+        dialog.showModal();
       });
     });
-    contact.addEventListener('click', (event) => {
-      if (event.target !== contact) return;
-      const bounds = contact.getBoundingClientRect();
+    dialog.addEventListener('click', (event) => {
+      if (event.target !== dialog) return;
+      const bounds = dialog.getBoundingClientRect();
       if (event.clientX < bounds.left || event.clientX > bounds.right ||
-          event.clientY < bounds.top || event.clientY > bounds.bottom) contact.close();
+          event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close();
     });
-  }
+  };
+  bindDialog(document.getElementById('contact-dialog'), '[data-contact]');
+  bindDialog(imageDialog, '[data-preview]', (link) => {
+    const title = link.dataset.preview;
+    const image = imageDialog.querySelector('img');
+    const source = link.querySelector('img:not([inert])');
+    image.width = source?.naturalWidth || 735;
+    image.height = source?.naturalHeight || 341;
+    image.src = link.href;
+    image.alt = source?.alt || '英文单词 charge 的音标、释义、词形和考试标签';
+    imageDialog.querySelector('h2').textContent = title;
+    imageDialog.querySelector('a').href = link.href;
+  });
 
   // 最后再显示增强控件，脚本缺失或未执行时，静态示例与下载入口仍可完整阅读。
   document.documentElement.classList.add('js');
@@ -232,55 +302,4 @@
     update();
   };
   setupSectionNav();
-
-  const setupScrollReveal = () => {
-    if (!('IntersectionObserver' in window)) return;
-    const motion = matchMedia('(prefers-reduced-motion: reduce)');
-    // v168：主题开关和问答按钮保持位置，避免入场位移让刚滚到这里的第一次点击落空。
-    const scenes = {
-      rise: '.contexts a, .section-heading > *, .speech-feature, .reading-feature, .interface-toolbar > span, .interface-notes, ' +
-            '.center-heading, .plan, .plans-note, .download-option',
-      left: '.capture-feature, .learning-copy, .faq-section > div:first-child, .download-intro',
-      right: '.document-feature, .learning-visual',
-      iris: '.app-preview img',
-      fade: '.faq-list details'
-    };
-    const targets = Object.entries(scenes).flatMap(([effect, selector]) =>
-      [...document.querySelectorAll(selector)].map((target) => {
-        target.dataset.reveal = effect;
-        return target;
-      })
-    );
-    // v196：以正文可滚动区域作为观察边界，顶部裁切随导航实际高度变化。
-    const entrance = new IntersectionObserver((entries) => {
-      entries.forEach((entry) => {
-        if (entry.isIntersecting && entry.intersectionRatio >= 0.1) entry.target.classList.add('is-visible');
-      });
-    }, { root: scroller, threshold: 0.1, rootMargin: '0px 0px -26px 0px' });
-    const departure = new IntersectionObserver((entries) => {
-      entries.forEach((entry) => {
-        if (!entry.isIntersecting) entry.target.classList.remove('is-visible');
-      });
-    }, { root: scroller, rootMargin: '120px 0px' });
-    targets.forEach((target) => {
-      target.classList.add('scroll-reveal');
-      const siblings = [...target.parentElement.children];
-      const staggered = target.parentElement.matches('.contexts, .plans, .feature-grid, .learning-grid, .section-heading, .faq-list');
-      target.style.setProperty('--reveal-delay', `${staggered ? Math.min(siblings.indexOf(target), 3) * 80 : 0}ms`);
-    });
-    const syncMotion = () => {
-      entrance.disconnect();
-      departure.disconnect();
-      targets.forEach((target) => {
-        target.classList.toggle('is-visible', motion.matches);
-        if (!motion.matches) {
-          entrance.observe(target);
-          departure.observe(target);
-        }
-      });
-    };
-    motion.addEventListener('change', syncMotion);
-    syncMotion();
-  };
-  setupScrollReveal();
 })();
