@@ -21,16 +21,17 @@
 | [impl/IMPL-v221-240.md](impl/IMPL-v221-240.md) | v221–v240 | 145 |
 | [impl/IMPL-v241-260.md](impl/IMPL-v241-260.md) | v241–v260 | 135 |
 | [impl/IMPL-v261-280.md](impl/IMPL-v261-280.md) | v261–v280 | 141 |
-| [impl/IMPL-v281-300.md](impl/IMPL-v281-300.md) | v281–v300（当前最新一册，已记至 v295） | 101 |
+| [impl/IMPL-v281-300.md](impl/IMPL-v281-300.md) | v281–v300 | 131 |
+| [impl/IMPL-v301-320.md](impl/IMPL-v301-320.md) | v301–v320（当前写至 v303） | 26 |
 
 ## 怎么找东西
 
-- 看「最近改了什么」:打开最新一册的文末,现在是 [impl/IMPL-v281-300.md](impl/IMPL-v281-300.md)。
+- 最近改动见 [impl/IMPL-v301-320.md](impl/IMPL-v301-320.md) 文末。
 - 按版本号定位:`grep -rn '^## v78' docs/impl/`。
 - 按关键词找坑:`grep -rn '剪贴板\|UIA\|DPI' docs/impl/`,命中后再读那一节。
 
 ## 新条目写到哪一册
 
-1. 落在编号区间包含新 `vN` 的那一册——当前最新一册是 `impl/IMPL-v281-300.md`，已记录至 v295。
-2. 一册写满 20 个版本就新开下一册(下一个是 `IMPL-v301-320.md`),并在上面的表里加一行。
+1. 写入编号区间包含新 `vN` 的那一册。当前已记录至 v303，下一条从 v304 开始。
+2. 一册写满 20 个版本就新开下一册，并在上面的表里加一行。
 3. 追加中文的踩坑照旧:若 bash heredoc 带中文报错,先用写文件工具落到 `publish/*.md`,再 `cat >> docs/impl/IMPL-v141-160.md`。
