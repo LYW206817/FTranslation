@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-site-tone="bolt-lake">
+<html lang="zh-CN" data-site-tone="classic">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -25,13 +25,21 @@
   <meta name="twitter:image:alt" content="Fast Translation 实时同传示意：湖畔日出画面上，浮窗同时显示英文原文与中文译文。">
   <meta name="theme-color" content="#F7FAFC">
   <!-- v168：assets 缓存一年，脚本与样式都带内容摘要，避免新版页面配到旧入场逻辑。 -->
-  <script>try{var t=localStorage.getItem("ft-site-palette");if(t==="bolt-lake"||t==="blue"||t==="lake"||t==="violet")document.documentElement.dataset.siteTone=t;}catch(e){}</script>
+  <script>
+    // 在首次绘制前恢复手选配色，存储不可用时沿用页面默认的经典蓝紫。
+    try {
+      const tone = localStorage.getItem('ft-site-palette');
+      if (['classic', 'bolt-lake', 'blue', 'lake', 'violet'].includes(tone)) {
+        document.documentElement.dataset.siteTone = tone;
+      }
+    } catch { /* 仅当前页切换 */ }
+  </script>
   <!-- 保留原层叠顺序：基础与演示、内容区、屏幕适配、配色覆盖。并列加载，避免串行导入。 -->
   <link rel="stylesheet" href="assets/site.css?v=40d18387aa53">
   <link rel="stylesheet" href="assets/site-sections.css?v=9b1a7f819671">
   <link rel="stylesheet" href="assets/site-responsive.css?v=82af742e8ec9">
-  <link rel="stylesheet" href="assets/site-tones.css?v=04cce191989f">
-  <script src="assets/site.js?v=7caff106c4e4" defer></script>
+  <link rel="stylesheet" href="assets/site-tones.css?v=e818e7afc0d1">
+  <script src="assets/site.js?v=7f968e8bf7b1" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -58,7 +66,8 @@
       <details class="site-palette enhanced-only">
         <summary><span class="palette-dot" aria-hidden="true"></span>配色</summary>
         <div class="palette-options" role="group" aria-label="官网配色">
-          <button type="button" aria-pressed="true" data-palette-option="bolt-lake"><span class="palette-dot" aria-hidden="true"></span>闪电蓝 → 湖青</button>
+          <button type="button" aria-pressed="true" data-palette-option="classic"><span class="palette-dot" aria-hidden="true"></span>闪电蓝 → 雾光紫<span class="palette-note">经典</span></button>
+          <button type="button" aria-pressed="false" data-palette-option="bolt-lake"><span class="palette-dot" aria-hidden="true"></span>闪电蓝 → 湖青</button>
           <button type="button" aria-pressed="false" data-palette-option="blue"><span class="palette-dot" aria-hidden="true"></span>闪电蓝 → 淡紫</button>
           <button type="button" aria-pressed="false" data-palette-option="lake"><span class="palette-dot" aria-hidden="true"></span>湖青 → 闪电蓝</button>
           <button type="button" aria-pressed="false" data-palette-option="violet"><span class="palette-dot" aria-hidden="true"></span>淡紫 → 湖青</button>

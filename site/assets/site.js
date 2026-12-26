@@ -1,26 +1,24 @@
 (() => {
   'use strict';
 
-  // 默认闪电蓝 → 湖青并记住手动选择；左侧保持纯白，右侧与点缀色随双彩主题切换。
+  // 首屏已经恢复了配色，只在访客主动切换时写入偏好。
   const palette = document.querySelector('.site-palette');
   if (palette) {
     const root = document.documentElement;
     const storageKey = 'ft-site-palette';
-    const validTones = ['bolt-lake', 'blue', 'lake', 'violet'];
     const paletteSummary = palette.querySelector('summary');
     const options = [...palette.querySelectorAll('[data-palette-option]')];
     const setPalette = (tone) => {
-      const next = validTones.includes(tone) ? tone : 'bolt-lake';
-      root.dataset.siteTone = next;
+      root.dataset.siteTone = tone;
       options.forEach((option) => {
-        option.setAttribute('aria-pressed', String(option.dataset.paletteOption === next));
+        option.setAttribute('aria-pressed', String(option.dataset.paletteOption === tone));
       });
-      return next;
     };
-    setPalette(root.dataset.siteTone || 'bolt-lake');
+    setPalette(root.dataset.siteTone);
     options.forEach((option) => {
       option.addEventListener('click', () => {
-        const tone = setPalette(option.dataset.paletteOption);
+        const tone = option.dataset.paletteOption;
+        setPalette(tone);
         try { localStorage.setItem(storageKey, tone); } catch (error) { /* 存储不可用时仅当前页生效 */ }
         palette.open = false;
         paletteSummary.focus();
