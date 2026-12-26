@@ -164,7 +164,7 @@
 
 发布后，从 [官方 Releases](https://github.com/LYW206817/FTranslation-Updates/releases/latest) 或官网获取 `FastTranslation-1.5.14-Setup.exe`。不支持签名更新的旧版需要手动迁移一次。先从发布方独立提供的受信渠道确认安装包 SHA-256 和项目 P-256 公钥指纹，再运行 `Get-FileHash -Algorithm SHA256 -LiteralPath .\FastTranslation-1.5.14-Setup.exe` 核对下载字节。哈希不符、找不到独立核验材料或 Windows 策略拒绝时停止安装。
 
-- 1.5.13 安装包：49,408,222 字节，SHA-256：`6b888a8954a701c6cb95a1bde0ac85575081a514afe0f77203c2ebabdb4d710e`。
+- [1.5.14 安装包](https://ftranslation.cn/dl/FastTranslation-1.5.14-Setup.exe)共 49,485,916 字节，SHA-256 为 `965853df0f1849f2902724da7f54c3b3fc5aa93ad7f3751582e196a9fe435503`。
 
 - 更新清单公钥指纹（P-256 SPKI DER 的 SHA-256）：`a131416d55fc03a311cd04143f1c5ea8fb5ed511520fc6c48bd32d0e79279276`。这是清单验签用的公钥，不是 Windows 发布者证书。
 
