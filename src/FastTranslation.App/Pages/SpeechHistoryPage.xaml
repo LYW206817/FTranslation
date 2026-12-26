@@ -85,14 +85,12 @@
           <TextBlock x:Name="ListHint" DockPanel.Dock="Top" Margin="9,5,9,6" FontSize="12" TextWrapping="Wrap"
                      Visibility="Collapsed" Foreground="{DynamicResource TextSecondaryBrush}" AutomationProperties.LiveSetting="Polite"/>
           <ListBox x:Name="Sessions" BorderThickness="0" Background="Transparent" Padding="0"
-                   Foreground="{DynamicResource TextPrimaryBrush}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                   Foreground="{DynamicResource TextPrimaryBrush}"
+                   ScrollViewer.VerticalScrollBarVisibility="Hidden" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                    VirtualizingPanel.IsVirtualizingWhenGrouping="True" VirtualizingPanel.VirtualizationMode="Recycling"
                    VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.CacheLength="0.5"
                    SelectionChanged="Sessions_SelectionChanged" ItemContainerStyle="{StaticResource HistoryItem}"
                    AutomationProperties.Name="本机语音记录">
-            <ListBox.Resources>
-              <Style TargetType="ScrollBar" BasedOn="{StaticResource SpeechScrollBar}"/>
-            </ListBox.Resources>
             <ListBox.GroupStyle>
               <GroupStyle>
                 <GroupStyle.HeaderTemplate>

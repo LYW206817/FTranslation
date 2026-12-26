@@ -76,13 +76,11 @@
     <TextBlock x:Name="Message" DockPanel.Dock="Top" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"
                Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12.5" TextWrapping="Wrap" Margin="0,4,0,4"/>
     <ListBox x:Name="Paragraphs" Background="Transparent" BorderThickness="0" Padding="0"
-             ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
+             ScrollViewer.VerticalScrollBarVisibility="Hidden" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+             ScrollViewer.CanContentScroll="True"
              VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
              VirtualizingPanel.ScrollUnit="Pixel" HorizontalContentAlignment="Stretch"
              AutomationProperties.Name="逐句文本">
-      <ListBox.Resources>
-        <Style TargetType="ScrollBar" BasedOn="{StaticResource SpeechScrollBar}"/>
-      </ListBox.Resources>
       <ListBox.ItemContainerStyle>
         <Style TargetType="ListBoxItem">
           <Setter Property="Focusable" Value="False"/>

@@ -55,7 +55,8 @@
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
-            <Border x:Name="Surface" CornerRadius="7" Padding="{TemplateBinding Padding}" Background="Transparent">
+            <Border x:Name="Surface" CornerRadius="7" Padding="{TemplateBinding Padding}" Background="Transparent"
+                    BorderThickness="1" BorderBrush="Transparent">
               <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Border>
             <ControlTemplate.Triggers>
@@ -63,7 +64,7 @@
                 <Setter TargetName="Surface" Property="Background" Value="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=Background}"/>
               </Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True">
-                <Setter TargetName="Surface" Property="Background" Value="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=Background}"/>
+                <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource CinemaSecondaryBrush}"/>
               </Trigger>
               <Trigger Property="IsPressed" Value="True">
                 <Setter TargetName="Surface" Property="Opacity" Value="0.7"/>

@@ -438,6 +438,7 @@ public sealed partial class SpeechWindow : Window
         ResetPages();
         _lines.Clear();
         MoviePanel.DataContext = null;
+        LineScroll.ScrollToHome();
         RefreshView();
     }
 
@@ -472,7 +473,12 @@ public sealed partial class SpeechWindow : Window
     }
 
     // 只清显示，不动字幕服务的记账；无需绕回 App，事件本来就是空订阅
-    private void Clear_Click(object sender, RoutedEventArgs e) => ClearLines();
+    private void Clear_Click(object sender, RoutedEventArgs e)
+    {
+        ClearLines();
+        // 鼠标点完不把键盘焦点留在按钮上：避免按钮被焦点态标住，也避免随后按空格/回车误触清空。
+        Keyboard.ClearFocus();
+    }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
