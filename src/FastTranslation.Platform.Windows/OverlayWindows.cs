@@ -1,11 +1,28 @@
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Threading;
 
 namespace FastTranslation.Platform.Windows;
 
 /// <summary>划词浮层共用的窗口策略；焦点和尺寸仍由各自的内容决定。</summary>
 internal static class OverlayWindows
 {
+    /// <summary>未激活的浮层收不到键盘事件。仅在可见期间查看 Esc，按键仍交由原应用处理。</summary>
+    internal static void DismissOnEscape(Window window, Action dismiss)
+    {
+        const int escape = 0x1B;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+        timer.Tick += (_, _) =>
+        {
+            if (window.IsVisible && NativeMethods.GetAsyncKeyState(escape) < 0) dismiss();
+        };
+        window.IsVisibleChanged += (_, _) =>
+        {
+            if (window.IsVisible) timer.Start();
+            else timer.Stop();
+        };
+    }
+
     internal static Window Create(FrameworkElement content, SizeToContent sizeToContent)
     {
         var window = new Window

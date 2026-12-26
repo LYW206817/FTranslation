@@ -47,8 +47,6 @@ public sealed class SelectionCoordinator : IDisposable
         _capture.TriggerRaised += OnTriggerRaised;
     }
 
-
-
     private void OnTriggerRaised(TriggerEvent trigger)
     {
         _ = HandleTriggerAsync(trigger);
@@ -58,25 +56,31 @@ public sealed class SelectionCoordinator : IDisposable
     /// 翻译一段已取到的选区文本（工具条入口）。新调用会取消任何在途会话——
     /// 快速连续触发绝不能被静默丢弃（用户反馈过这个问题）。
     /// </summary>
-    public Task TranslateCapturedAsync(CapturedSelection selection) => RunSessionAsync(selection);
+    public Task TranslateCapturedAsync(CapturedSelection selection) =>
+        HandleToolbarAsync(_ => Task.FromResult<CapturedSelection?>(selection));
 
-    public async Task HandleTriggerAsync(TriggerEvent trigger)
+    /// <summary>从工具条点击时开始计入会话。操作只需复制或已自行反馈时返回 null。</summary>
+    public Task HandleToolbarAsync(Func<CancellationToken, Task<CapturedSelection?>> prepare) =>
+        RunSessionAsync((_, token) => prepare(token), null);
+
+    /// <summary>浮层关闭或开始新划选时，中止旧取词和翻译。会话自己负责释放令牌。</summary>
+    public void CancelPending() => ReplaceSession(null);
+
+    private void ReplaceSession(CancellationTokenSource? next)
     {
-        var settings0 = _settings();
-        // 用户主动排除的应用不再提示——排除是他们要的结果，不是取词失败。
-        if (IsExcluded(trigger.SourceProcessName, settings0)) return;
-        var selection = await CaptureAsync(trigger, settings0, CancellationToken.None).ConfigureAwait(true);
-        if (string.IsNullOrEmpty(selection.Text))
-        {
-            _log?.Invoke($"capture empty at {trigger.Point.X},{trigger.Point.Y} ({trigger.Kind})");
-            _presenter.HideCard();
-            _captureEmptyHint?.Invoke(EmptyReason(settings0, trigger.SourceProcessName));
-            return;
-        }
-        await RunSessionAsync(selection);
+        var old = Interlocked.Exchange(ref _sessionCts, next);
+        try { old?.Cancel(); }
+        catch (ObjectDisposedException) { /* 上一次取词已在交换后完成并释放。 */ }
+        catch (AggregateException ex) { _log?.Invoke($"selection cancellation: {ex.InnerExceptions.Count} callbacks failed"); }
     }
 
-    private static CaptureEmptyReason EmptyReason(AppSettings settings, string processName)
+    public Task HandleTriggerAsync(TriggerEvent trigger)
+    {
+        if (IsExcluded(trigger.SourceProcessName, _settings())) return Task.CompletedTask;
+        return RunSessionAsync((settings, token) => CaptureAsync(trigger, settings, token), trigger.SourceProcessName);
+    }
+
+    public static CaptureEmptyReason EmptyReason(AppSettings settings, string processName)
     {
         if (!settings.ClipboardFallbackEnabled) return CaptureEmptyReason.ClipboardDisabled;
         return IsClipboardRisky(processName)
@@ -84,15 +88,22 @@ public sealed class SelectionCoordinator : IDisposable
             : CaptureEmptyReason.ClipboardNoText;
     }
 
-    private async Task RunSessionAsync(CapturedSelection selection)
+    private async Task RunSessionAsync(Func<AppSettings, CancellationToken, Task<CapturedSelection?>> prepare, string? triggerProcess)
     {
         var cts = new CancellationTokenSource();
-        var old = Interlocked.Exchange(ref _sessionCts, cts);
-        try { old?.Cancel(); } catch { }
+        ReplaceSession(cts);
         try
         {
             var settings = _settings();
-            if (string.IsNullOrEmpty(selection.Text)) { _presenter.HideCard(); return; }
+            // 工具条重读和热键取词都可能很慢，调用顺序必须按用户点击而非完成时间决定。
+            var selection = await prepare(settings, cts.Token);
+            if (cts.IsCancellationRequested || selection is null) return;
+            if (selection.Text.Length == 0)
+            {
+                _presenter.HideCard();
+                if (triggerProcess is not null) _captureEmptyHint?.Invoke(EmptyReason(settings, triggerProcess));
+                return;
+            }
 
             _presenter.ShowLoading(selection.Text, selection);
             var result = await _translation.TranslateAsync(selection.Text, settings, cts.Token);
@@ -106,24 +117,26 @@ public sealed class SelectionCoordinator : IDisposable
         catch (Exception ex)
         {
             _log?.Invoke($"coordinator error: {ex.Message}");
-            _presenter.ShowTransientError("翻译失败,请重试");
+            if (!cts.IsCancellationRequested) _presenter.ShowTransientError("翻译失败,请重试");
         }
         finally
         {
-            if (ReferenceEquals(_sessionCts, cts)) Interlocked.CompareExchange(ref _sessionCts, null, cts);
+            Interlocked.CompareExchange(ref _sessionCts, null, cts);
             cts.Dispose();
         }
     }
 
-    private async Task<CapturedSelection> CaptureAsync(TriggerEvent trigger, AppSettings settings, CancellationToken ct)
+    private async Task<CapturedSelection?> CaptureAsync(TriggerEvent trigger, AppSettings settings, CancellationToken ct)
     {
-        var selection = await _capture.ReadSelectionAsync(trigger.Point, ct).ConfigureAwait(false);
+        var selection = await _capture.ReadSelectionAsync(trigger, ct);
+        ct.ThrowIfCancellationRequested();
         if (!string.IsNullOrEmpty(selection.Text)) return selection;
 
-        if (!settings.ClipboardFallbackEnabled) return selection;
+        if (!settings.ClipboardFallbackEnabled || selection.SourceWindowHandle == 0) return selection;
         if (IsClipboardRisky(trigger.SourceProcessName)) return selection;
 
-        var fallback = await _capture.ReadViaClipboardAsync(trigger.SourceWindowHandle, trigger.Point, ct).ConfigureAwait(false);
+        // 剪贴板快照需要回到调用方的 STA 线程，保留取词时的控件标识供重新定位。
+        var fallback = await _capture.ReadViaClipboardAsync(selection, ct).ConfigureAwait(false);
         return string.IsNullOrEmpty(fallback.Text) ? selection : fallback;
     }
 
@@ -144,7 +157,6 @@ public sealed class SelectionCoordinator : IDisposable
     public void Dispose()
     {
         _capture.TriggerRaised -= OnTriggerRaised;
-        var cts = Interlocked.Exchange(ref _sessionCts, null);
-        try { cts?.Cancel(); cts?.Dispose(); } catch { }
+        CancelPending();
     }
 }

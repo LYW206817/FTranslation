@@ -34,22 +34,14 @@ public sealed class ResultCardWindow : IDisposable
     private readonly ReadAloudButton _readSource = new() { Margin = new Thickness(0, -3, 5, 0), VerticalAlignment = VerticalAlignment.Top };
     private readonly ReadAloudButton _readTarget = new() { Margin = new Thickness(0, -1, 5, 0), VerticalAlignment = VerticalAlignment.Top };
     private readonly Ellipse _spinner;
-    private readonly DockPanel _header;
+    private readonly ResultCardSource _header;
     private readonly DockPanel _footer;
     private readonly RotateTransform _spinnerRotate = new();
-    private readonly DispatcherTimer _noticeTimer = new() { Interval = TimeSpan.FromSeconds(2.5) };
+    private readonly DispatcherTimer _noticeTimer = new();
     private ScreenPoint _lastAnchor;
     private ScreenRect? _lastRect;
     private bool _hasPosition;
 
-    private readonly TextBlock _sourceBlock = new TextBlock
-    {
-        TextWrapping = TextWrapping.Wrap,
-        FontSize = 12,
-        MaxHeight = 54,
-        TextTrimming = TextTrimming.CharacterEllipsis,
-        VerticalAlignment = VerticalAlignment.Top,
-    }.Bind(TextBlock.ForegroundProperty, FtTheme.Keys.TextSecondary);
     private readonly TextBlock _targetBlock = new TextBlock
     {
         TextWrapping = TextWrapping.Wrap,
@@ -63,16 +55,6 @@ public sealed class ResultCardWindow : IDisposable
         // 网关回落时会在这里多一句“这次用了你自己的 Key”，420 宽度下必须换行才不截断
         TextWrapping = TextWrapping.Wrap,
     }.Bind(TextBlock.ForegroundProperty, FtTheme.Keys.TextMuted);
-    // 方向单独放头部原文右侧（v117）：与底部 token 消耗分开，短文本一行不撑高卡片。
-    private readonly TextBlock _directionBlock = new TextBlock
-    {
-        FontSize = 11,
-        VerticalAlignment = VerticalAlignment.Center,
-        TextAlignment = TextAlignment.Right,
-        MaxWidth = 220,
-        Margin = new Thickness(0, 0, 8, 0),
-        TextTrimming = TextTrimming.CharacterEllipsis,
-    }.Bind(TextBlock.ForegroundProperty, FtTheme.Keys.TextMuted);
     // 词典块替代译文行显示：两者同时出现时同一个词会重复一遍，卡片也过高。
     private readonly StackPanel _dictionaryPanel = new() { Visibility = Visibility.Collapsed };
 
@@ -80,6 +62,7 @@ public sealed class ResultCardWindow : IDisposable
     public event Action? ReplaceRequested;
     public event Action? InsertRequested;
     public event Action? SaveRequested;
+    public event Action? Dismissed;
 
     public ResultCardWindow() : this(null) { }
 
@@ -107,6 +90,9 @@ public sealed class ResultCardWindow : IDisposable
         _window.Width = 420;
         _window.MinWidth = 280;
         _window.MaxWidth = 480;
+        _window.PreviewKeyDown += Window_PreviewKeyDown;
+        _window.Closing += Window_Closing;
+        OverlayWindows.DismissOnEscape(_window, Dismiss);
         _noticeTimer.Tick += (_, _) =>
         {
             _noticeTimer.Stop();
@@ -129,7 +115,7 @@ public sealed class ResultCardWindow : IDisposable
             RenderTransformOrigin = new Point(0.5, 0.5),
         }.Bind(Shape.StrokeProperty, FtTheme.Keys.Brand);
 
-    private DockPanel CreateHeader()
+    private ResultCardSource CreateHeader()
     {
         var close = new Button
         {
@@ -140,17 +126,10 @@ public sealed class ResultCardWindow : IDisposable
             Height = 24,
             Padding = new Thickness(0),
         };
-        close.Click += (_, _) => Hide();
+        close.Click += (_, _) => Dismiss();
 
-        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-        DockPanel.SetDock(_directionBlock, Dock.Right);
-        DockPanel.SetDock(close, Dock.Right);
         close.Margin = new Thickness(10, -4, -4, 0);
-        header.Children.Add(close);
-        header.Children.Add(_directionBlock);
-        header.Children.Add(_readSource);
-        header.Children.Add(_sourceBlock);
-        return header;
+        return new ResultCardSource(_readSource, close, ClampAfterLayout);
     }
 
     private DockPanel CreateBody()
@@ -167,15 +146,14 @@ public sealed class ResultCardWindow : IDisposable
         // 正文与词典共用一个有上限的滚动区，头尾操作保持可见。
         var bodyScroll = new ScrollViewer
         {
-            Content = body,
+            Content = new StackPanel { Children = { body, _dictionaryPanel } },
             MaxHeight = 300,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             Focusable = false,
             Padding = new Thickness(0, 0, 6, 0),
         };
-        var text = new StackPanel { Children = { bodyScroll, _dictionaryPanel } };
-        return new DockPanel { Children = { _readTarget, text } };
+        return new DockPanel { Children = { _readTarget, bodyScroll } };
     }
 
     private DockPanel CreateFooter()
@@ -194,7 +172,9 @@ public sealed class ResultCardWindow : IDisposable
 
     private Border CreateContent()
     {
-        var content = new StackPanel { Children = { _header, CreateBody(), _footer } };
+        DockPanel.SetDock(_header, Dock.Top);
+        DockPanel.SetDock(_footer, Dock.Bottom);
+        var content = new DockPanel { Children = { _header, _footer, CreateBody() } };
 
         var root = new Border
         {
@@ -249,7 +229,6 @@ public sealed class ResultCardWindow : IDisposable
         _copyButton.Visibility = Visibility.Visible;
         _dictionaryPanel.Visibility = Visibility.Collapsed;
         _targetBlock.Visibility = Visibility.Visible;
-        _sourceBlock.Visibility = Visibility.Visible;
         _header.Margin = new Thickness(0, 0, 0, 8);
         _footer.Margin = new Thickness(0, 14, 0, 0);
     }
@@ -263,10 +242,9 @@ public sealed class ResultCardWindow : IDisposable
     public void ShowLoading(string previewText, CapturedSelection selection)
     {
         PrepareContent();
-        _sourceBlock.Text = TrimForDisplay(previewText, 120);
+        _header.SetText(previewText, string.Empty);
         _targetBlock.Text = "正在翻译…";
         _targetBlock.SetResourceReference(TextBlock.ForegroundProperty, FtTheme.Keys.TextSecondary);
-        _directionBlock.Text = string.Empty;
         _statusBlock.Text = string.Empty;
         _replaceButton.Visibility = Visibility.Collapsed;
         _insertButton.Visibility = Visibility.Collapsed;
@@ -276,7 +254,31 @@ public sealed class ResultCardWindow : IDisposable
         ShowAt(selection.Anchor, selection.Rects.Count > 0 ? selection.Rects[0] : null);
     }
 
-    public void ShowResult(TranslationResult result, CapturedSelection selection, string? direction = null)
+    private void SetWriteBackActions(CapturedSelection selection, bool enabled)
+    {
+        var visible = enabled && (selection.IsWritable || selection.IsUnverifiedEditor);
+        var canWrite = visible && selection.CanWriteBack;
+        foreach (var button in new[] { _insertButton, _replaceButton })
+        {
+            button.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            button.IsEnabled = canWrite;
+            button.ToolTip = visible && !canWrite ? "未能定位原选区，请重新划选" : null;
+            ToolTipService.SetShowOnDisabled(button, true);
+        }
+    }
+
+    public void ShowResult(TranslationResult result, CapturedSelection selection, string? direction = null) =>
+        ShowResult(result, selection, direction, writeBackEnabled: true);
+
+    /// <summary>失败后保留原文、译文和显式复制，从失效选区移除写回入口。</summary>
+    public void ShowWriteBackFailure(TranslationResult result, CapturedSelection selection, string? direction, string message)
+    {
+        ShowResult(result, selection, direction, writeBackEnabled: false);
+        _statusBlock.Text = message;
+        ClampAfterLayout();
+    }
+
+    public void ShowResult(TranslationResult result, CapturedSelection selection, string? direction, bool writeBackEnabled)
     {
         PrepareContent();
         StopSpinner();
@@ -285,10 +287,10 @@ public sealed class ResultCardWindow : IDisposable
         _saveButton.Content = "保存";
         _saveButton.IsEnabled = true;
         _saveButton.Visibility = result.Succeeded ? Visibility.Visible : Visibility.Collapsed;
-        _sourceBlock.Text = TrimForDisplay(result.RequestText, 160);
+        _header.SetText(result.RequestText, result.Succeeded ? direction ?? string.Empty : string.Empty);
         if (result.Succeeded)
         {
-            // 预览有省略号，词典又用多行控件替代正文。朗读始终使用这次请求的完整文本和译文摘要。
+            // 折叠和滚动只改变可见范围，朗读始终使用完整文本和译文摘要。
             _readSource.SetText(result.RequestText);
             _readTarget.SetText(result.TranslatedText, result.TargetLanguage);
             _targetBlock.SetResourceReference(TextBlock.ForegroundProperty, FtTheme.Keys.TextPrimary);
@@ -302,17 +304,13 @@ public sealed class ResultCardWindow : IDisposable
             {
                 _targetBlock.Text = result.TranslatedText;
             }
-            _directionBlock.Text = direction ?? string.Empty;
             _statusBlock.Text = StatusLine(result);
-            var writable = selection.IsWritable;
-            _replaceButton.Visibility = writable ? Visibility.Visible : Visibility.Collapsed;
-            _insertButton.Visibility = writable ? Visibility.Visible : Visibility.Collapsed;
+            SetWriteBackActions(selection, writeBackEnabled);
         }
         else
         {
             _targetBlock.SetResourceReference(TextBlock.ForegroundProperty, FtTheme.Keys.Danger);
             _targetBlock.Text = result.Error?.Message ?? "翻译失败";
-            _directionBlock.Text = string.Empty;
             _statusBlock.Text = string.Empty;
             _replaceButton.Visibility = Visibility.Collapsed;
             _insertButton.Visibility = Visibility.Collapsed;
@@ -334,6 +332,9 @@ public sealed class ResultCardWindow : IDisposable
         // WPF 的 Left/Top 会按窗口当前 DPI 换算，窗口还在主屏时直接赋目标屏的 DIP
         // 会被按旧 DPI 解读，落到错误的位置。
         var monitor = MonitorWorkArea.ForPoint(anchor);
+        _window.MaxHeight = monitor.Height * 0.6;
+        // 给译文和底部操作保留空间，低分辨率屏幕上两个文本区各自滚动。
+        _header.LimitExpansion(_window.MaxHeight - 200);
         var (x, y) = InitialPosition(anchor, selectionRect, monitor);
 
         _lastAnchor = anchor;
@@ -385,6 +386,19 @@ public sealed class ResultCardWindow : IDisposable
         return hwnd != IntPtr.Zero && NativeMethods.GetWindowRect(hwnd, out rect);
     }
 
+    /// <summary>卡内划选由原文框自行处理，避免二次触发全局划词时把正在操作的卡片关闭。</summary>
+    public bool OwnsWindow(long hwnd) => hwnd != 0 && new WindowInteropHelper(_window).Handle.ToInt64() == hwnd;
+
+    /// <summary>仅在用户已激活本卡时把焦点还给来源。写回前仍需重新校验控件和选区。</summary>
+    public bool ReturnFocusToSource(CapturedSelection source)
+    {
+        var hwnd = source.SourceWindowHandle;
+        if (!source.CanWriteBack || UiaEditor.RootWindow((nint)hwnd) != hwnd
+            || !string.Equals(ForegroundInfo.ProcessNameOf(hwnd), source.SourceProcessName, StringComparison.OrdinalIgnoreCase)
+            || !OwnsWindow(NativeMethods.GetForegroundWindow())) return false;
+        return NativeMethods.SetForegroundWindow((nint)hwnd);
+    }
+
     public bool ContainsPhysical(ScreenPoint p) =>
         _window.IsVisible && TryGetPhysicalBounds(out var rect)
         && p.X >= rect.Left && p.X <= rect.Right && p.Y >= rect.Top && p.Y <= rect.Bottom;
@@ -395,39 +409,64 @@ public sealed class ResultCardWindow : IDisposable
 
     /// <summary>非模态的短暂提示，取代托盘流程里所有 MessageBox——
     /// 单 UI 线程上的模态对话框会冻结整个应用的工具栏/卡片事件。</summary>
-    public void ShowNotice(string message)
+    public void ShowNotice(string message) => ShowNotice(message, TimeSpan.FromSeconds(2.5));
+
+    public void ShowWriteBackSuccess(bool replaced) =>
+        ShowNotice((replaced ? "已替换" : "已插入") + "（可在原应用 Ctrl+Z 撤销）", TimeSpan.FromSeconds(1.2));
+
+    private void ShowNotice(string message, TimeSpan duration)
     {
         ClearReadAloud();
         StopSpinner();
         // 提示卡只留一行字：清空源片段后还把 header/footer 的外边距收掉，
         // 否则空出来的那两段间距会让卡片看起来莫名很高。
-        _sourceBlock.Text = string.Empty;
-        _sourceBlock.Visibility = Visibility.Collapsed;
+        _header.SetText(string.Empty, string.Empty);
         _header.Margin = new Thickness(0);
         _footer.Margin = new Thickness(0);
         _dictionaryPanel.Visibility = Visibility.Collapsed;
         _targetBlock.Visibility = Visibility.Visible;
         _targetBlock.SetResourceReference(TextBlock.ForegroundProperty, FtTheme.Keys.Notice);
         _targetBlock.Text = message;
-        _directionBlock.Text = string.Empty;
         _statusBlock.Text = string.Empty;
         _copyButton.IsEnabled = false;
         _copyButton.Visibility = Visibility.Collapsed;
         _replaceButton.Visibility = Visibility.Collapsed;
         _insertButton.Visibility = Visibility.Collapsed;
         _saveButton.Visibility = Visibility.Collapsed;
-        // 插入失败时卡片刚在 WriteBackAsync 里被 Hide()，这里必须回到原来的划词位置；
-        // 固定 (80,80) 会让提示凭空出现在屏幕左上角。
+        // 提示应沿用上一次划词位置。
         if (!_window.IsVisible)
             ShowAt(_hasPosition ? _lastAnchor : WindowsSelectionCapture.CurrentCursorPoint(), _lastRect);
         _noticeTimer.Stop();
+        _noticeTimer.Interval = duration;
         _noticeTimer.Start();
     }
 
     public void Hide()
     {
+        _noticeTimer.Stop();
         StopSpinner();
         if (_window.IsVisible) _window.Hide();
+        _header.SetText(string.Empty, string.Empty);
+    }
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape) return;
+        Dismiss();
+        e.Handled = true;
+    }
+
+    private void Dismiss()
+    {
+        Hide();
+        Dismissed?.Invoke();
+    }
+
+    private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        // 系统关闭命令和卡内关闭按钮采用相同语义。实际销毁仅在 Dispose 中发生。
+        e.Cancel = true;
+        Dismiss();
     }
 
     /// <summary>
@@ -506,9 +545,6 @@ public sealed class ResultCardWindow : IDisposable
         return line;
     }
 
-    private static string TrimForDisplay(string text, int max) =>
-        text.Length <= max ? text : text[..max] + "…";
-
     /// <summary>提前创建 HWND(样式与 DPI 缓存已应用)，让首次真正显示时立即出现。</summary>
     public void Prewarm() => _ = new WindowInteropHelper(_window).EnsureHandle();
 
@@ -518,6 +554,8 @@ public sealed class ResultCardWindow : IDisposable
     public void Dispose()
     {
         _noticeTimer.Stop();
+        _window.Closing -= Window_Closing;
+        _window.PreviewKeyDown -= Window_PreviewKeyDown;
         _window.Close();
     }
 }

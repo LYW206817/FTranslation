@@ -5,11 +5,11 @@ public interface ISelectionCapture
 {
     event Action<TriggerEvent>? TriggerRaised;
 
-    /// <summary>读取触发点附近的当前选区。读不到内容时返回 Empty。</summary>
-    Task<CapturedSelection> ReadSelectionAsync(ScreenPoint point, CancellationToken cancellationToken);
+    /// <summary>读取触发窗口的选区。读不到文字时保留原窗口和已识别的编辑区。</summary>
+    Task<CapturedSelection> ReadSelectionAsync(TriggerEvent trigger, CancellationToken cancellationToken);
 
-    /// <summary>剪贴板兜底：向来源窗口发 Ctrl+C，再读新的剪贴板文本。</summary>
-    Task<CapturedSelection> ReadViaClipboardAsync(long sourceWindowHandle, ScreenPoint anchor, CancellationToken cancellationToken);
+    /// <summary>仅在来源可核验时向原窗口发 Ctrl+C，返回文本前再次核对焦点与选区。</summary>
+    Task<CapturedSelection> ReadViaClipboardAsync(CapturedSelection source, CancellationToken cancellationToken);
 }
 
 public interface IResultPresenter

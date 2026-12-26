@@ -268,10 +268,24 @@ public class SelectionCoordinatorTests
         public int FallbackCalls;
         public bool FallbackReturnsText = true;
 
-        public Task<CapturedSelection> ReadSelectionAsync(ScreenPoint point, CancellationToken ct) => Task.FromResult(OnRead(point));
+        public Task<CapturedSelection>? PendingRead { get; set; }
+        public TriggerEvent? ReadTrigger { get; private set; }
+        public CapturedSelection? FallbackSource { get; private set; }
 
-        public Task<CapturedSelection> ReadViaClipboardAsync(long hwnd, ScreenPoint anchor, CancellationToken ct)
+        public Task<CapturedSelection> ReadSelectionAsync(TriggerEvent trigger, CancellationToken ct)
         {
+            ReadTrigger = trigger;
+            return PendingRead ?? Task.FromResult(OnRead(trigger.Point) with
+            {
+                Anchor = trigger.Point, SourceWindowHandle = trigger.SourceWindowHandle, SourceProcessName = trigger.SourceProcessName,
+            });
+        }
+
+        public Task<CapturedSelection> ReadViaClipboardAsync(CapturedSelection source, CancellationToken ct)
+        {
+            FallbackSource = source;
+            var hwnd = source.SourceWindowHandle;
+            var anchor = source.Anchor;
             FallbackCalls++;
             return Task.FromResult(FallbackReturnsText
                 ? new CapturedSelection("clip text", Array.Empty<ScreenRect>(),
@@ -339,6 +353,80 @@ public class SelectionCoordinatorTests
 
         Assert.Equal(1, capture.FallbackCalls);
         Assert.Contains(presenter.Shown, s => s.StartsWith("card:译:clip text"));
+    }
+
+    [Fact]
+    public async Task HotkeyPreservesSourceAndEditorIdentityOnClipboardRetry()
+    {
+        var capture = new FakeCapture
+        {
+            OnRead = p => CapturedSelection.Failed(p, "editor", 55) with
+            {
+                SourceElementRuntimeId = [1, 2], IsUnverifiedEditor = true,
+            },
+        };
+        using var coordinator = new SelectionCoordinator(capture, new FakePresenter(),
+            new TranslationService(new FakeProvider()), AppSettings.Default);
+        var trigger = new TriggerEvent(TriggerKind.Hotkey, new ScreenPoint(10, 50), 55, "editor", 12);
+        await coordinator.HandleTriggerAsync(trigger);
+        Assert.Equal(trigger, capture.ReadTrigger);
+        Assert.Equal(55, capture.FallbackSource!.SourceWindowHandle);
+        Assert.Equal(new[] { 1, 2 }, capture.FallbackSource.SourceElementRuntimeId);
+        Assert.True(capture.FallbackSource.IsUnverifiedEditor);
+    }
+
+    [Fact]
+    public async Task LateHotkeyCannotCopyOrHideANewerTranslation()
+    {
+        var pending = new TaskCompletionSource<CapturedSelection>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var capture = new FakeCapture { PendingRead = pending.Task };
+        var presenter = new FakePresenter();
+        using var coordinator = new SelectionCoordinator(capture, presenter, new TranslationService(new FakeProvider()), AppSettings.Default);
+        var slow = coordinator.HandleTriggerAsync(new TriggerEvent(TriggerKind.Hotkey, default, 16, "editor", 1));
+        await coordinator.TranslateCapturedAsync(new CapturedSelection("Earth", [], default, CaptureMethod.UiAutomation,
+            "editor", 16, [2], true));
+        pending.SetResult(CapturedSelection.Failed(default, "editor", 16));
+        await slow;
+        Assert.Equal(0, capture.FallbackCalls);
+        Assert.Equal(new[] { "loading", "card:译:Earth" }, presenter.Shown);
+    }
+
+    [Fact]
+    public async Task LateToolbarRereadCannotOverwriteNewerHotkey()
+    {
+        var capture = new FakeCapture { OnRead = point => CapturedSelection.Empty(point) with { Text = "Mars" } };
+        var presenter = new FakePresenter();
+        using var coordinator = new SelectionCoordinator(capture, presenter, new TranslationService(new FakeProvider()), AppSettings.Default);
+        var pending = new TaskCompletionSource<CapturedSelection?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken old = default;
+        var first = coordinator.HandleToolbarAsync(ct => { old = ct; return pending.Task; });
+        await coordinator.HandleTriggerAsync(new TriggerEvent(TriggerKind.Hotkey, default, 16, "editor", 10));
+        pending.SetResult(CapturedSelection.Empty(default) with { Text = "Earth" });
+        await first;
+        Assert.True(old.IsCancellationRequested);
+        Assert.Equal(new[] { "loading", "card:译:Mars" }, presenter.Shown);
+    }
+
+    [Fact]
+    public async Task ClosingDuringToolbarReadDismissesResultAndCancelsPendingCopy()
+    {
+        var presenter = new FakePresenter();
+        using var coordinator = new SelectionCoordinator(new FakeCapture(), presenter,
+            new TranslationService(new FakeProvider()), AppSettings.Default);
+        var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var copied = false;
+        var first = coordinator.HandleToolbarAsync(async ct =>
+        {
+            await pending.Task;
+            ct.ThrowIfCancellationRequested();
+            copied = true;
+            return null;
+        });
+        coordinator.CancelPending();
+        pending.SetResult(true);
+        await first;
+        Assert.False(copied);
+        Assert.Empty(presenter.Shown);
     }
 
     [Fact]

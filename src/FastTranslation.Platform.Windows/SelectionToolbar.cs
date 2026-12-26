@@ -46,6 +46,7 @@ public sealed class SelectionToolbar : IDisposable
 
         _window = OverlayWindows.Create(CreateContent(copy, translate, screenshot, speech), SizeToContent.WidthAndHeight);
         _window.Focusable = false;
+        OverlayWindows.DismissOnEscape(_window, Hide);
         _hideTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
         _hideTimer.Tick += (_, _) =>
         {

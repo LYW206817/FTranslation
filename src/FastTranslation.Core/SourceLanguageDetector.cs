@@ -6,7 +6,7 @@ namespace FastTranslation.Core;
 public sealed record LanguageDetection(string Code, bool IsConfident);
 
 /// <summary>
-/// 轻量本地源语言检测，只用于结果卡显示「从什么翻译」，不参与翻译请求。
+/// 轻量本地源语言检测。自动中英互译与结果卡共用混排判定，字幕与朗读保留各自的判定方式。
 /// Qwen-MT 不回报检测到的源语言，auto 模式下接口里的 source 只是猜测，直接显示会误导
 /// （葡萄牙语会被标成英语），故在本地用 Unicode 脚本 + 拉丁停用词打分推断。
 /// 脚本对非拉丁语言可靠；拉丁语言靠特征词，短文本置信不足时回落「自动检测」，宁缺勿错。
@@ -43,14 +43,32 @@ public static class SourceLanguageDetector
 
     private static readonly Regex LatinToken = new("[a-z\\u00E0-\\u00FF']+", RegexOptions.Compiled);
 
-    /// <summary>推断文本源语言；脚本命中即高置信，拉丁靠停用词打分，置信不足返回 auto。</summary>
-    public static LanguageDetection Detect(string text)
+    /// <summary>推断文本源语言。拉丁文字的候选即使得分最高也可能不可靠，调用方应检查 IsConfident。</summary>
+    public static LanguageDetection Detect(string text) => Detect(text, forCard: false);
+
+    private static LanguageDetection Detect(string text, bool forCard)
     {
         if (string.IsNullOrWhiteSpace(text)) return new LanguageDetection(Auto, false);
         foreach (var (code, pattern) in Scripts)
-            if (pattern.IsMatch(text)) return new LanguageDetection(code, true);
+        {
+            if (!pattern.IsMatch(text)) continue;
+            // 英文句子里的汉字不能单独决定卡片标签。沿用请求的混排规则，再由特征词判断外语。
+            if (forCard && code == LanguageCatalog.ChineseCode && text.Any(char.IsAsciiLetter)
+                && !LanguagePolicy.IsChineseDominant(text)) continue;
+            return new LanguageDetection(code, true);
+        }
 
-        var tokens = LatinToken.Matches(text.ToLowerInvariant()).Select(m => m.Value).ToArray();
+        return DetectLatin(text, forCard);
+    }
+
+    internal static LanguageDetection DetectLatin(string text, bool forCard)
+    {
+        // A) 和英文冠词 a 曾被累计为多次葡语命中。卡片只计不同的词，避开选项标号。
+        // 字幕、历史语言和朗读仍按原有词频评分。
+        var matches = LatinToken.Matches(text.ToLowerInvariant());
+        var tokens = forCard
+            ? matches.Where(m => !IsOptionLabel(text, m)).Select(m => m.Value).Distinct(StringComparer.Ordinal).ToArray()
+            : matches.Select(m => m.Value).ToArray();
         if (tokens.Length == 0) return new LanguageDetection(Auto, false);
 
         var scores = Stopwords
@@ -70,10 +88,18 @@ public static class SourceLanguageDetector
         if (!string.Equals(sourcePreference, Auto, StringComparison.OrdinalIgnoreCase)
             && LanguageCatalog.TryGet(sourcePreference, out var chosen))
             return chosen.DisplayName;
-        var detection = Detect(text);
+        var detection = Detect(text, forCard: true);
         return detection.IsConfident && LanguageCatalog.TryGet(detection.Code, out var detected)
             ? detected.DisplayName
             : AutoLabel;
+    }
+
+    private static bool IsOptionLabel(string text, Match token)
+    {
+        var index = token.Index;
+        if (token.Length != 1 || token.Value[0] is < 'a' or > 'd' || index + 1 >= text.Length) return false;
+        return text[index + 1] is ')' or '）' or '、'
+            || (char.IsUpper(text[index]) && text[index + 1] is '.' or '．');
     }
 
     private static HashSet<string> Set(string words) =>

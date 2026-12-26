@@ -49,4 +49,28 @@ public class SourceLanguageDetectorTests
     {
         Assert.Equal("葡萄牙语", SourceLanguageDetector.DisplaySource("pt", "hello world"));
     }
+
+    [Theory]
+    [InlineData("8. A) A blue compass. B) A magnetic needle.")]
+    [InlineData("A）A clock. B）A spoon. C）A postcard.")]
+    [InlineData("A camera, a tripod, a lens.")]
+    [InlineData("The pilot. The engineer. The dancer.")]
+    [InlineData("A) No. B) No.")]
+    public void DisplaySource_RepeatedCluesOrOptionLabelsAreNotIndependentEvidence(string source)
+    {
+        Assert.Equal("自动检测", SourceLanguageDetector.DisplaySource("auto", source));
+    }
+
+    [Theory]
+    [InlineData("A) O computador. B) Ferramentas.", "自动检测")]
+    [InlineData("A. O computador. B. Ferramentas.", "自动检测")]
+    [InlineData("(A) The clock is slow. (B) A new watch.", "英语")]
+    [InlineData("A）Como posso ajudar? B）Uma pergunta.", "葡萄牙语")]
+    [InlineData("A) ¿Cómo puedo ayudar? B) Una prueba.", "西班牙语")]
+    [InlineData("A) 磁针 B) 罗盘", "中文(简体)")]
+    public void DisplaySource_UsesEvidenceFromTheWordsAndKeepsManualOverride(string source, string expected)
+    {
+        Assert.Equal(expected, SourceLanguageDetector.DisplaySource("auto", source));
+        Assert.Equal("英语", SourceLanguageDetector.DisplaySource("en", source));
+    }
 }

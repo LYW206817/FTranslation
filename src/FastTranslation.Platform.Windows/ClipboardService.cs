@@ -44,13 +44,19 @@ public static class ClipboardService
         NativeMethods.SendInput(1, new[] { up }, Marshal.SizeOf<NativeMethods.INPUT>());
     }
 
-    /// <summary>对整个剪贴板做快照(所有格式)——恢复它才能保住文本、
-    /// HTML、图片和文件，纯文本备份做不到。请在 STA 线程上调用。</summary>
+    /// <summary>在 STA 线程上保存各格式的实际内容。无法完整备份时返回 null。</summary>
     public static System.Windows.IDataObject? SnapshotClipboard()
     {
         for (var attempt = 0; attempt < 3; attempt++)
         {
-            try { return Wpf.Clipboard.GetDataObject(); }
+            try
+            {
+                // GetDataObject 可能只返回延迟读取的 OLE 代理。Ctrl+C 后再读取它已经太迟。
+                var formats = Wpf.Clipboard.GetDataObject()?.GetFormats(autoConvert: false) ?? [];
+                if (!NativeMethods.OpenClipboard(IntPtr.Zero)) continue;
+                try { return ClipboardSnapshot.Capture(formats); }
+                finally { NativeMethods.CloseClipboard(); }
+            }
             catch (COMException) when (attempt < 2) { Thread.Sleep(40); }
             catch { return null; }
         }
@@ -153,9 +159,11 @@ public static class ClipboardService
         internal void RestoreIfCurrent(System.Windows.IDataObject? backup, long sourceWindowHandle)
         {
             if (backup is null) return;
-            var data = backup as ComDataObject ?? new Wpf.DataObject(backup);
+            var data = backup.GetFormats(autoConvert: false).Length == 0
+                ? null : backup as ComDataObject ?? new Wpf.DataObject(backup);
             if (Sequence != GetSequence() || !ClipboardBelongsTo(sourceWindowHandle)) return;
-            TrySetClipboardOnce(data);
+            if (TrySetClipboardOnce(data) && data is not null && NativeMethods.OleIsCurrentClipboard(data) == 0)
+                NativeMethods.OleFlushClipboard();
         }
     }
 

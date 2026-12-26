@@ -77,7 +77,10 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
         // M0 D2 门控：便宜的「光标形状」检查 OR(按下时是 I-beam + 发生了拖动)OR 语义化 UIA 检查。
         var cursorPass = s.IBeamAtUp || (s.IBeamAtDown && drag);
         var (kind, order) = Classify(s, drag);
-        var processName = ForegroundInfo.ProcessNameOf(s.SourceWindowHandle);
+        // 源应用可能捕获鼠标，拖出窗口后松手，下面的窗口并未参与选择。
+        var (hwnd, point) = GestureTarget(s, drag);
+        if (hwnd == 0) return;
+        var processName = ForegroundInfo.ProcessNameOf(hwnd);
         // 被排除的应用连工具条都不该出现——在这里拒绝还能跳过
         // 昂贵的 UIA 门控，协调器自己的检查仍作为第二道防线
         if (_isExcluded(processName))
@@ -85,48 +88,53 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
             Diag($"gate reject kind={kind} proc={processName} reason=excluded");
             return;
         }
-        if (!cursorPass && !UiaSelectionReader.LooksTextual(s.UpPoint))
+        if (!cursorPass && !UiaSelectionReader.LooksTextual(drag ? s.DownPoint : point))
         {
-            Diag($"gate reject kind={kind} proc={processName} hwnd=0x{s.SourceWindowHandle:X}");
+            Diag($"gate reject kind={kind} proc={processName} hwnd=0x{hwnd:X}");
             return;
         }
-        Diag($"gate pass kind={kind} proc={processName} hwnd=0x{s.SourceWindowHandle:X}");
+        Diag($"gate pass kind={kind} proc={processName} hwnd=0x{hwnd:X}");
         // UX 方向(用户，2026-10-25)：选中文本绝不自动翻译。趁着选区还新鲜，
         // 在后台立刻捕获选区并交给工具条；显式点击「翻译」才提交这份快照。
         if (kind != TriggerKind.Hotkey && kind != TriggerKind.PillClick)
         {
-            RequestSelectionToolbar(s);
+            RequestSelectionToolbar(s, hwnd, point, processName, drag);
             return;
         }
         if (order >= 0)
-            TriggerRaised?.Invoke(new TriggerEvent(kind, s.UpPoint, s.SourceWindowHandle, processName, Environment.TickCount64));
+            TriggerRaised?.Invoke(new TriggerEvent(kind, point, hwnd, processName, Environment.TickCount64));
     }
 
-    private void RequestSelectionToolbar(RawMouseSnapshot snapshot)
+    internal static (long Window, ScreenPoint Anchor) GestureTarget(RawMouseSnapshot snapshot, bool drag) =>
+        drag && snapshot.DownWindowHandle != snapshot.SourceWindowHandle
+            ? (snapshot.DownWindowHandle, snapshot.DownPoint)
+            : (snapshot.SourceWindowHandle, snapshot.UpPoint);
+
+    private void RequestSelectionToolbar(RawMouseSnapshot snapshot, long hwnd, ScreenPoint point, string sourceProcess, bool drag)
     {
         // 版本号只在 UI 线程读写；后台取词未完成时，下一次按下或字幕选区都能使它失效。
         var gestureVersion = _toolbarGestureVersion;
-        var point = snapshot.UpPoint;
-        var hwnd = snapshot.SourceWindowHandle;
-        var sourceProcess = ForegroundInfo.ProcessNameOf(hwnd);
         _ = Task.Run(() =>
         {
             CapturedSelection captured;
-            try { captured = ReadSelectionAt(point, sourceProcess, hwnd); }
+            var start = drag ? snapshot.DownPoint : (ScreenPoint?)null;
+            try { captured = ReadSelectionAt(point, sourceProcess, hwnd, start); }
             catch
             {
-                // UIA 异常与空选区一样要保留原窗口，点击工具条时仍可走剪贴板兜底。
+                // 保留原窗口供工具条反馈。没有原控件标识时不能向当前焦点发送 Ctrl+C。
                 captured = CapturedSelection.Failed(point, sourceProcess, hwnd);
             }
             // 双击/三击按鼠标位置落工具条：CJK 等场景下选区可能覆盖整句，贴选区矩形会远离点击处。
-            if (snapshot.ClickCount >= 2) captured = captured with { AnchorAtCursor = true };
+            if (drag && snapshot.DownWindowHandle != snapshot.SourceWindowHandle && captured.Text.Length == 0) return;
+            if (snapshot.ClickCount >= 2 && !drag) captured = captured with { AnchorAtCursor = true };
+            else if (captured.Text.Length == 0 || captured.IsUnverifiedEditor) captured = captured with { DragStart = start };
             _dispatcher.BeginInvoke(() => PublishSelection(gestureVersion, captured));
         });
     }
 
     private void PublishSelection(long gestureVersion, CapturedSelection captured)
     {
-        if (_toolbarGestureVersion != gestureVersion) return;
+        if (_toolbarGestureVersion != gestureVersion || captured.SourceWindowHandle == 0) return;
         try
         {
             Diag("toolbar requested, captured=" + captured.Text.Length + "ch writable=" + captured.IsWritable);
@@ -183,40 +191,67 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
         try { System.IO.File.AppendAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ft-debug.log"), $"[{DateTime.Now:HH:mm:ss.fff}] {message}" + Environment.NewLine); } catch { }
     }
 
-    private static IReadOnlyList<ScreenRect> ToScreenRects(UiaSelection selection) =>
-        selection.Rects
+    internal static IReadOnlyList<ScreenRect> ToScreenRects(IEnumerable<System.Windows.Rect> rectangles) =>
+        rectangles
             .Where(r => !r.IsEmpty && r.Width > 0 && r.Height > 0)
             .Select(r => new ScreenRect((int)r.X, (int)r.Y, (int)r.Width, (int)r.Height))
             .ToList();
 
-    private CapturedSelection ReadSelectionAt(ScreenPoint point, string? sourceProcessName = null, long fallbackWindowHandle = 0)
+    private CapturedSelection ReadSelectionAt(ScreenPoint point, string? process, long hwnd,
+        ScreenPoint? dragStart = null, bool focused = false)
     {
-        var uia = _reader.ReadAt(point, sourceProcessName);
-        // 失败时保留源窗口：Chromium 的 TextPattern 返回空文本的页面
-        // (Qwen AI 等)仍然要能走到点击时的 Ctrl+C 兜底(v21)
-        if (uia is null || string.IsNullOrEmpty(uia.Text))
-            return CapturedSelection.Failed(point, sourceProcessName ?? string.Empty, fallbackWindowHandle);
-        var rects = ToScreenRects(uia);
-        // 无窗口元素(Chromium)没有 hwnd——由触发源的 GA_ROOT 补上
-        var sourceWindow = uia.SourceWindowHandle != 0 ? uia.SourceWindowHandle : fallbackWindowHandle;
-        return new CapturedSelection(
-            uia.Text, rects, point, CaptureMethod.UiAutomation,
-            !string.IsNullOrEmpty(sourceProcessName) ? sourceProcessName : ForegroundInfo.ProcessNameOf(sourceWindow),
-            sourceWindow, uia.RuntimeId, uia.IsWritable && uia.RuntimeId is { Length: > 0 });
+        // 拖到框外松手时，起点仍在原编辑区。保留抬手位置用于工具条和 PDF 版面计算。
+        var uia = _reader.ReadTarget(dragStart ?? point, process, hwnd, focused);
+        // 起点无法定位时不能改读松手位置的另一个控件，后续兜底会复核焦点。
+        return ToCapture(uia, point, process, hwnd, focused);
     }
 
-    public Task<CapturedSelection> ReadSelectionAsync(ScreenPoint point, CancellationToken cancellationToken)
+    private static CapturedSelection ToCapture(UiaSelection? uia, ScreenPoint point, string? process, long hwnd, bool focused)
     {
-        var uia = _reader.ReadAt(point);
-        if (uia is null || string.IsNullOrEmpty(uia.Text))
+        if (uia is { IsBlocked: true }) return CapturedSelection.Empty(point);
+        if (uia is null) return CapturedSelection.Failed(point, process ?? string.Empty, hwnd);
+        var anchor = point;
+        var rects = ToScreenRects(uia.Rects);
+        if (focused && rects.Count > 0) anchor = new ScreenPoint(rects[0].X, rects[0].Y);
+        return new CapturedSelection(uia.Text, rects, anchor, CaptureMethod.UiAutomation,
+            process ?? ForegroundInfo.ProcessNameOf(uia.SourceWindowHandle),
+            uia.SourceWindowHandle, uia.RuntimeId, uia.IsWritable)
         {
-            return Task.FromResult(CapturedSelection.Empty(point));
-        }
-        return Task.FromResult(new CapturedSelection(
-            uia.Text, ToScreenRects(uia), point, CaptureMethod.UiAutomation,
-            ForegroundInfo.ProcessNameOf(uia.SourceWindowHandle), uia.SourceWindowHandle,
-            uia.RuntimeId, uia.IsWritable && uia.RuntimeId is { Length: > 0 }));
+            IsUnverifiedEditor = uia.IsUnverifiedEditor,
+        };
     }
+
+    public Task<CapturedSelection> ReadSelectionAsync(ScreenPoint point, CancellationToken cancellationToken) =>
+        Task.Run(() => ReadSelectionAt(point, null, 0), cancellationToken);
+
+    public Task<CapturedSelection> ReadSelectionAsync(TriggerEvent trigger, CancellationToken cancellationToken) =>
+        Task.Run(() => ReadSelectionAt(trigger.Point, trigger.SourceProcessName, trigger.SourceWindowHandle,
+            focused: trigger.Kind == TriggerKind.Hotkey), cancellationToken);
+
+    /// <summary>工具条重读仍使用划词时的窗口与落点，不能误认当前鼠标下方的其他窗口。</summary>
+    public Task<CapturedSelection> RereadAsync(CapturedSelection source, CancellationToken cancellationToken) =>
+        Task.Run(() =>
+        {
+            if (source.SourceWindowHandle == 0) return source;
+            var current = ReadSelectionAt(source.Anchor, source.SourceProcessName, source.SourceWindowHandle, source.DragStart);
+            if (current.SourceWindowHandle == 0) return current;
+            if (!MatchesOriginal(source, current)) return source;
+            if (current.Text.Length == 0) return source;
+            return current with { AnchorAtCursor = source.AnchorAtCursor, DragStart = source.DragStart };
+        }, cancellationToken);
+
+    internal static bool MatchesOriginal(CapturedSelection source, CapturedSelection current)
+    {
+        if (source.SourceWindowHandle == 0 || current.SourceWindowHandle != source.SourceWindowHandle) return false;
+        if (source.SourceElementRuntimeId is not { Length: > 0 } expected
+            || current.SourceElementRuntimeId is not { } actual || !WriteBackService.RuntimeIdEquals(expected, actual))
+            return false;
+        if (source.Text.Length > 0 && !WriteBackService.SameText(source.Text, current.Text)) return false;
+        return WriteBackService.SameSelectionBounds(source.Rects, current.Rects);
+    }
+
+    public Task<CapturedSelection> ReadViaClipboardAsync(CapturedSelection source, CancellationToken cancellationToken) =>
+        ReadViaClipboardAsync(source, keepClipboard: false, cancellationToken);
 
     public Task<CapturedSelection> ReadViaClipboardAsync(
         long sourceWindowHandle, ScreenPoint anchor, CancellationToken cancellationToken)
@@ -229,47 +264,96 @@ public sealed class WindowsSelectionCapture : ISelectionCapture, IDisposable
     public async Task<CapturedSelection> ReadViaClipboardAsync(
         long sourceWindowHandle, ScreenPoint anchor, CancellationToken cancellationToken, bool keepClipboard)
     {
-        if (!_fallbackEnabled())
-            return CapturedSelection.Failed(anchor, ForegroundInfo.ProcessNameOf(sourceWindowHandle), sourceWindowHandle);
-        // 调用方(UI 线程)：先完整快照剪贴板(所有格式——只备份文本
-        // 会毁掉图片/文件内容，bugbot P1)，然后同步发出 Ctrl+C
+        if (sourceWindowHandle == 0) return CapturedSelection.Empty(anchor);
+        var source = await Task.Run(() => ReadSelectionAt(anchor, null, sourceWindowHandle), cancellationToken);
+        return await ReadViaClipboardAsync(source, keepClipboard, cancellationToken);
+    }
+
+    /// <summary>用这次工具条快照中的窗口和拖选端点取词。复制保留原文，取词失败返回空文本。</summary>
+    public async Task<CapturedSelection> ReadViaClipboardAsync(
+        CapturedSelection source, bool keepClipboard, CancellationToken cancellationToken)
+    {
+        var captured = await ReadSourceCopyAsync(source, keepClipboard, cancellationToken);
+        // 复制保留阅读器原文；仅翻译在释放剪贴板锁后整理 PDF 版面。
+        if (keepClipboard || captured.Text.Length == 0 || source.IsUnverifiedEditor) return captured;
+        return await BrowserPdfLayout.PrepareTranslationAsync(captured, source.DragStart, cancellationToken);
+    }
+
+    internal static bool CanCopyFrom(CapturedSelection source, CapturedSelection focus) =>
+        focus.Method == CaptureMethod.UiAutomation && MatchesOriginal(source, focus);
+
+    internal static CapturedSelection ResolveEditorCopy(CapturedSelection source, CapturedSelection copy,
+        CapturedSelection focused)
+    {
+        // 已发现来源矛盾时连原文也要拒绝。否则另一个输入框里的文字会被送去翻译。
+        if (copy.Method != CaptureMethod.ClipboardFallback || copy.SourceWindowHandle != source.SourceWindowHandle
+            || !CanCopyFrom(source, focused)
+            || focused.Text.Length > 0 && !WriteBackService.SameText(copy.Text, focused.Text))
+            return CapturedSelection.Empty(source.Anchor);
+
+        if (source.IsUnverifiedEditor && focused.CanWriteBack)
+            return focused with { Anchor = source.Anchor, AnchorAtCursor = source.AnchorAtCursor };
+        return copy with { IsUnverifiedEditor = source.IsUnverifiedEditor && focused.IsUnverifiedEditor };
+    }
+
+    private static Task<CapturedSelection> CopyFocusAsync(CapturedSelection source, CancellationToken cancellationToken) =>
+        Task.Run(() =>
+        {
+            var hwnd = source.SourceWindowHandle;
+            var process = ForegroundInfo.ProcessNameOf(hwnd);
+            var focus = UiaSelectionReader.ReadCopyFocus(hwnd, process);
+            return focus is null ? CapturedSelection.Empty(source.Anchor)
+                : ToCapture(focus, source.Anchor, process, hwnd, focused: true);
+        }, cancellationToken);
+
+    private async Task<CapturedSelection> ReadSourceCopyAsync(
+        CapturedSelection source, bool keepClipboard, CancellationToken cancellationToken)
+    {
+        var hwnd = source.SourceWindowHandle;
+        var rejected = CapturedSelection.Empty(source.Anchor);
+        if (!_fallbackEnabled() || hwnd == 0 || source.SourceElementRuntimeId is not { Length: > 0 }
+            || SelectionCoordinator.IsClipboardRisky(ForegroundInfo.ProcessNameOf(hwnd)))
+            return rejected;
+
         await ClipboardService.OperationGate.WaitAsync(cancellationToken);
         System.Windows.IDataObject? backup = null;
         ClipboardService.ClipboardCopy? clipboardCopy = null;
+        var keepValidatedCopy = false;
         try
         {
             var beforeSeq = ClipboardService.GetSequence();
             backup = ClipboardService.SnapshotClipboard();
-            // 排队时用户可能切换了前台。继续使用触发时记录的窗口，避免误复制到别处。
-            if (beforeSeq != ClipboardService.GetSequence() || !ClipboardService.SendCopyToSource(sourceWindowHandle))
-            {
-                return CapturedSelection.Failed(anchor, ForegroundInfo.ProcessNameOf(sourceWindowHandle), sourceWindowHandle);
-            }
-            // 用 Win32 在工作线程上轮询(不需要 STA)——以前的 Thread.Sleep 循环
-            // 跑在 UI 线程上，每次点击都把它冻住最多 1.5 秒(bugbot P1)
-            clipboardCopy = await Task.Run(() => ClipboardService.PollSourceCopy(1500, beforeSeq, sourceWindowHandle));
+            if (backup is null) return rejected;
+            var before = await CopyFocusAsync(source, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            return clipboardCopy?.Text is not { Length: > 0 } text
-                ? CapturedSelection.Failed(anchor, ForegroundInfo.ProcessNameOf(sourceWindowHandle), sourceWindowHandle)
-                : new CapturedSelection(
-                    // Ctrl+C 只能证明复制成功，没有可复核的元素和选区供写回使用。
-                    text, Array.Empty<ScreenRect>(), anchor, CaptureMethod.ClipboardFallback,
-                    ForegroundInfo.ProcessNameOf(sourceWindowHandle), sourceWindowHandle, null, IsWritable: false);
+            if (!_fallbackEnabled() || _isExcluded(before.SourceProcessName) || !CanCopyFrom(source, before)
+                || SelectionCoordinator.IsClipboardRisky(before.SourceProcessName) || beforeSeq != ClipboardService.GetSequence()
+                || !ClipboardService.SendCopyToSource(hwnd)) return rejected;
+
+            // 已经发送 Ctrl+C，取消时也要等副本出现才能安全恢复旧剪贴板。
+            clipboardCopy = await Task.Run(() => ClipboardService.PollSourceCopy(1500, beforeSeq, hwnd));
+            cancellationToken.ThrowIfCancellationRequested();
+            if (clipboardCopy?.Text is not { Length: > 0 } text) return rejected;
+            var after = await CopyFocusAsync(source, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!MatchesOriginal(before, after) || clipboardCopy.Sequence != ClipboardService.GetSequence()) return rejected;
+            var copy = new CapturedSelection(text, [], source.Anchor, CaptureMethod.ClipboardFallback,
+                before.SourceProcessName, hwnd, null, IsWritable: false);
+            var resolved = ResolveEditorCopy(source, copy, after);
+            keepValidatedCopy = keepClipboard && resolved.Text.Length > 0;
+            return keepValidatedCopy ? copy : resolved;
         }
         finally
         {
-            // 复制之后用户可能已经重新复制。只恢复本次观测到的来源剪贴板，且恢复前再次核验。
-            // 点「复制」且已拿到文本时保留选中的原文，不再恢复旧剪贴板。
             try
             {
-                if (!(keepClipboard && clipboardCopy?.Text is { Length: > 0 }))
-                    clipboardCopy?.RestoreIfCurrent(backup, sourceWindowHandle);
+                if (!keepValidatedCopy) clipboardCopy?.RestoreIfCurrent(backup, hwnd);
             }
             finally { ClipboardService.OperationGate.Release(); }
         }
     }
 
-    /// <summary>静态辅助方法，让剪贴板兜底能复用这个读取器(写回校验)。</summary>
+    /// <summary>与写回服务共用同一个选区读取器。</summary>
     public UiaSelectionReader Reader => _reader;
 
     public void Dispose()

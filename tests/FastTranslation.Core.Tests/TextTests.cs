@@ -29,6 +29,43 @@ public class TextNormalizationTests
 public class LanguagePolicyTests
 {
     [Theory]
+    [InlineData("42. 比较Nimbus VM2、CLS和Orchestra两类服务的区别。")]
+    [InlineData("SkyBridge 与 Portal")]
+    [InlineData("SDK 和 API")]
+    [InlineData("Nimbus 服务")]
+    [InlineData("简述PostgreSQL的用途")]
+    public async Task ChineseWithProductNamesUsesTheSameDirectionForRequestAndCard(string text)
+    {
+        using var provider = new FakeProvider();
+        var service = new TranslationService(provider);
+        var result = await service.TranslateAsync(text, new AppSettings { SourceLanguage = "auto", TargetLanguage = "auto" });
+
+        Assert.Equal(("Chinese", "English"), (result.SourceLanguage, result.TargetLanguage));
+        Assert.Equal("中文(简体)", SourceLanguageDetector.DisplaySource("auto", result.RequestText));
+        Assert.Equal(text, result.RequestText);
+    }
+
+    [Theory]
+    [InlineData("What is the meaning of 计算 in English?", "英语")]
+    [InlineData("What is 虚拟化?", "英语")]
+    [InlineData("mixed 中英 text", "自动检测")]
+    [InlineData("How do you translate 云计算与服务 into English?", "英语")]
+    public void ChineseFragmentDoesNotMakeAnEnglishSentenceChinese(string text, string label)
+    {
+        Assert.Equal(("en", "zh"), LanguagePolicy.Resolve("auto", "auto", text));
+        Assert.Equal(label, SourceLanguageDetector.DisplaySource("auto", text));
+    }
+
+    [Fact]
+    public void MixedLanguageDoesNotOverrideManualPreferencesOrSpeechDetection()
+    {
+        Assert.Equal(("auto", "ja"), LanguagePolicy.Resolve("auto", "ja", "SDK 和 API"));
+        Assert.Equal(("en", "zh"), LanguagePolicy.Resolve("en", "zh", "SDK 和 API"));
+        Assert.Equal("英语", SourceLanguageDetector.DisplaySource("en", "SDK 和 API"));
+        Assert.Equal("zh", SourceLanguageDetector.Detect("What is the meaning of 计算 in English?").Code);
+    }
+
+    [Theory]
     [InlineData("你好世界", "en")]
     [InlineData("hello world", "zh")]
     [InlineData("mixed 中英 text", "zh")]

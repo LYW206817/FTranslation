@@ -304,6 +304,8 @@ public partial class App : Application, IResultPresenter
         _reallyExiting = true;
         _ = _readAloud?.StopAllAsync();
         _toolbar?.Dispose();
+        if (_card is not null) _card.Dismissed -= HideSelectionWindows;
+        _writeBackCts?.Cancel();
         _card?.Dispose();
         _imageCoordinator?.Dispose();
         _ocrProvider?.Dispose();

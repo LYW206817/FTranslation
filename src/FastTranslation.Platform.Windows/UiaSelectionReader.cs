@@ -1,4 +1,5 @@
 using System.Windows.Automation;
+using System.Windows.Automation.Text;
 using FastTranslation.Core;
 
 namespace FastTranslation.Platform.Windows;
@@ -8,13 +9,18 @@ public sealed record UiaSelection(
     IReadOnlyList<System.Windows.Rect> Rects,
     long SourceWindowHandle,
     int[]? RuntimeId,
-    bool IsWritable);
+    bool IsWritable)
+{
+    internal bool IsUnverifiedEditor { get; init; }
+    internal bool IsBlocked { get; init; }
+    internal bool HasReadOnlyRange { get; init; }
+}
 
 /// <summary>
 /// T10：UIA 选区读取器。M0 的经验都固化在这里：
 /// - 一次遍历同时快照文本和矩形(Chromium 会重建自己的树，再次读取会返回 Empty)
-/// - 沿父链最多向上找 6 层 TextPattern；Chromium 比较懒——FromPoint 要重试几次
-/// - 400ms 预算，超时后调用方回退到剪贴板
+/// - 一般查找 6 层，发现可写文字节点后继续找真正接收键盘输入的宿主
+/// - 默认重试预算 400ms，未读到文字时仅允许对可核验的原控件使用剪贴板兜底
 /// </summary>
 public sealed class UiaSelectionReader
 {
@@ -27,88 +33,187 @@ public sealed class UiaSelectionReader
         _warmupRetries = warmupRetries;
     }
 
-    public UiaSelection? ReadAt(ScreenPoint point, string? sourceProcessName = null)
+    public UiaSelection? ReadAt(ScreenPoint point, string? sourceProcessName = null) =>
+        ReadTarget(point, sourceProcessName, 0, focused: false) is { Text.Length: > 0 } selection ? selection : null;
+
+    internal UiaSelection? ReadTarget(ScreenPoint point, string? process, long sourceWindow, bool focused)
     {
         var deadline = Environment.TickCount64 + _timeoutMs;
+        UiaSelection? editor = null;
+        UiaSelection? origin = null;
         for (var attempt = 0; attempt <= _warmupRetries; attempt++)
         {
             try
             {
-                var element = AutomationElement.FromPoint(new System.Windows.Point(point.X, point.Y));
-                for (var level = 0; level < 6 && element is not null; level++)
-                {
-                    if (element.TryGetCurrentPattern(TextPattern.Pattern, out var patternObj) &&
-                        patternObj is TextPattern pattern)
-                    {
-                        var selection = Snapshot(pattern, element, sourceProcessName);
-                        if (selection is not null) return selection;
-                    }
-                    element = TreeWalker.ControlViewWalker.GetParent(element);
-                }
+                if (focused && NativeMethods.GetForegroundWindow() != (nint)sourceWindow) return null;
+                var hit = focused ? AutomationElement.FocusedElement
+                    : AutomationElement.FromPoint(new System.Windows.Point(point.X, point.Y));
+                // 内置 PDF 能把高亮错报到另一行，不能从它的父级恢复写回。
+                if (hit is null || UiaEditor.IsProtected(hit)) return Blocked;
+                var hwnd = focused ? UiaEditor.RootWindow(hit)
+                    : UiaEditor.RootWindow(NativeExtensions.Win32WindowFromPoint(point));
+                if (sourceWindow != 0 && hwnd != sourceWindow) return Blocked;
+                var pdf = FindBrowserPdfBody(hit);
+                var anchor = ReadOnlyAnchor(pdf ?? hit, hwnd);
+                if (origin is not null && !SameElement(origin, anchor)) return Blocked;
+                origin ??= anchor;
+                if (pdf is not null) return anchor;
+                var selection = ReadElement(hit, process ?? ForegroundInfo.ProcessNameOf(hwnd), hwnd);
+                // 50ms 的 UIA 预热间隔也可能换框。先锁定首次命中和编辑宿主，不能采用后来出现的新控件。
+                if (editor is not null && selection is not null && !SameElement(editor, selection)) return Blocked;
+                if (selection is { Text.Length: > 0 } or { IsBlocked: true }) return selection;
+                editor ??= selection;
             }
-            // ElementNotAvailable 正是重试循环要对付的 Chromium 树重建瞬时错误——
-            // 让它继续往下走(bugbot P2：以前这里直接中断了循环)
-            catch { /* 瞬时 COM 错误：预算内继续重试 */ }
-
-            if (Environment.TickCount64 >= deadline) return null;
+            catch (Exception ex) when (UiaEditor.IsProviderError(ex)) { /* UIA 正在重建，预算内重试 */ }
+            if (attempt == _warmupRetries || Environment.TickCount64 >= deadline) break;
             Thread.Sleep(50);
+        }
+        return editor ?? (focused ? null : FocusedEditorAt(point, sourceWindow, process)) ?? origin;
+    }
+
+    private static readonly UiaSelection Blocked = new("", [], 0, null, false) { IsBlocked = true };
+
+    private static UiaSelection ReadOnlyAnchor(AutomationElement element, long hwnd) =>
+        new("", [], hwnd, TryRuntimeId(element), false);
+
+    private static int[]? TryRuntimeId(AutomationElement element)
+    {
+        try { return element.GetRuntimeId(); }
+        catch (Exception ex) when (UiaEditor.IsProviderError(ex)) { return null; }
+    }
+
+    internal static bool SameElement(UiaSelection original, UiaSelection current) =>
+        original.SourceWindowHandle != 0 && current.SourceWindowHandle == original.SourceWindowHandle
+        && original.RuntimeId is { Length: > 0 } first && current.RuntimeId is { } next
+        && WriteBackService.RuntimeIdEquals(first, next);
+
+    // 在剪贴板锁内使用。无法确认焦点归属或密码状态时不允许模拟复制。
+    internal static UiaSelection? ReadCopyFocus(long hwnd, string process)
+    {
+        try
+        {
+            if (hwnd == 0 || NativeMethods.GetForegroundWindow() != (nint)hwnd) return null;
+            var focus = AutomationElement.FocusedElement;
+            if (focus is null || UiaEditor.RootWindow(focus) != hwnd || UiaEditor.IsProtected(focus)) return null;
+            // PDF 只能用阅读器自己的副本，保留焦点标识以防复制期间切换标签页。
+            if (FindBrowserPdfBody(focus) is { } pdf) return ReadOnlyAnchor(pdf, hwnd);
+            return ReadElement(focus, process, hwnd) ?? ReadOnlyAnchor(focus, hwnd);
+        }
+        catch (Exception ex) when (UiaEditor.IsProviderError(ex)) { return null; }
+    }
+
+    private static UiaSelection? FocusedEditorAt(ScreenPoint point, long hwnd, string? process)
+    {
+        // 自绘控件可能把鼠标命中报告给外壳。仅在同一窗口、焦点编辑区覆盖划词起点时补读。
+        if (hwnd == 0 || NativeMethods.GetForegroundWindow() != (nint)hwnd) return null;
+        try
+        {
+            var focus = AutomationElement.FocusedElement;
+            if (focus is null || !focus.Current.BoundingRectangle.Contains(point.X, point.Y)
+                || UiaEditor.RootWindow(focus) != hwnd) return null;
+            if (UiaEditor.IsProtected(focus)) return Blocked;
+            if (FindBrowserPdfBody(focus) is not null) return null;
+            var found = ReadElement(focus, process ?? ForegroundInfo.ProcessNameOf(hwnd), hwnd);
+            if (found is { IsBlocked: true }) return found;
+            if (found is not ({ IsWritable: true } or { IsUnverifiedEditor: true })) return null;
+            return NativeMethods.GetForegroundWindow() == (nint)hwnd ? found : null;
+        }
+        catch (Exception ex) when (UiaEditor.IsProviderError(ex)) { return null; }
+    }
+
+    private static UiaSelection? ReadElement(AutomationElement hit, string process, long hwnd)
+    {
+        UiaSelection? leaf = null;
+        var element = hit;
+        var depth = 6;
+        for (var level = 0; level < depth && element is not null; level++)
+        {
+            if (element.Current.IsPassword) return Blocked;
+            // Word 的段落也是 Edit，却不能接收焦点。保留它读到的文字，沿父级找真正的文档。
+            var candidate = UiaEditor.CanReceiveInput(element);
+            if (element.TryGetCurrentPattern(TextPattern.Pattern, out var value) && value is TextPattern pattern)
+            {
+                var selection = Snapshot(pattern, element, process, hwnd);
+                if (candidate && selection is not null)
+                {
+                    return MergeSelection(leaf, selection);
+                }
+                if (selection is { Text.Length: > 0 }) leaf ??= selection;
+                if (leaf is { IsUnverifiedEditor: true }) depth = UiaEditor.MaxParentDepth;
+            }
+            else if (candidate && (element.Current.ControlType == ControlType.Edit || element.Current.ControlType == ControlType.Document))
+            {
+                var field = AttachSource(element, process, hwnd, "", [], null, false);
+                if (field is not null) return MergeSelection(leaf, field);
+            }
+            element = TreeWalker.ControlViewWalker.GetParent(element);
+        }
+        return leaf;
+    }
+
+    // 只有 ValuePattern 的编辑宿主也要保留内层已读到的文字和位置，不能凭此恢复写回。
+    internal static UiaSelection MergeSelection(UiaSelection? leaf, UiaSelection host)
+    {
+        if (leaf is { HasReadOnlyRange: true }) return leaf;
+        if (leaf is null || host.IsWritable && host.Text == leaf.Text) return host;
+        if (host.IsUnverifiedEditor) return host with { Text = leaf.Text, Rects = leaf.Rects };
+        return host.IsWritable ? leaf : leaf with { IsUnverifiedEditor = false };
+    }
+
+    internal static AutomationElement? FindBrowserPdfBody(AutomationElement? element)
+    {
+        if (element is null || element.Current.FrameworkId != "Chrome") return null;
+
+        var walker = TreeWalker.ControlViewWalker;
+        for (var level = 0; level < 6 && element is not null; level++, element = walker.GetParent(element))
+        {
+            if (element.Current.ControlType != ControlType.Document) continue;
+            // 同一位置可能命中正文里的文字，也可能只命中外层 RootWebArea。
+            // 只认相邻的两层文档，不能因为网页的标题或文件名含 PDF 就改走复制。
+            var hitWebArea = element.Current.AutomationId == "RootWebArea";
+            var body = hitWebArea ? walker.GetFirstChild(element) : element;
+            if (body is null || body.Current.ControlType != ControlType.Document) return null;
+            var host = hitWebArea ? element : walker.GetParent(element);
+            if (host is null || host.Current.AutomationId != "RootWebArea") return null;
+            var doc = body.Current;
+            return IsBrowserPdfDocument(doc.FrameworkId, doc.AutomationId, doc.Name, host.Current.Name) ? body : null;
         }
         return null;
     }
 
-    /// <summary>
-    /// 乐观的可写性判断(用户要求：不要白名单——一切都可翻译、可写)。
-    /// 唯一的硬性拒绝是密码字段；真正的可写性在点击时由
-    /// WriteBackService 的粘贴后校验来证明(粘贴到只读界面会无事发生，
-    /// 在那里降级为复制 + 提示)。
-    /// </summary>
-    internal static bool IsWritableHolder(AutomationElement holder, string processName)
-    {
-        try
-        {
-            var el = holder;
-            for (var i = 0; i < 6 && el is not null; i++)
-            {
-                if (el.Current.IsPassword) return false;
-                el = TreeWalker.ControlViewWalker.GetParent(el);
-            }
-        }
-        catch { }
-        return true;
-    }
+    internal static bool IsBrowserPdfDocument(string framework, string automationId, string name, string? parentWebArea)
+        => framework == "Chrome" && string.IsNullOrEmpty(automationId)
+            && (name.Contains("PDF", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(parentWebArea, "PDF Document", StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>
-    /// 粘贴的文本真的落进源窗口的文档里了吗？按窗口句柄判定，
-    /// 而不是按屏幕坐标——覆盖住锚点的另一个窗口(或我们自己的浮层)
-    /// 不能让校验失真。
-    /// </summary>
+    /// <summary>仅检查指定窗口的当前焦点控件，不遍历同窗的其他输入框。</summary>
     public bool TextContainsInWindow(long windowHandle, string substring)
     {
-        if (string.IsNullOrEmpty(substring) || windowHandle == 0) return false;
         try
         {
-            var rootElement = AutomationElement.FromHandle((IntPtr)windowHandle);
-            var docCond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document);
-            foreach (AutomationElement doc in rootElement.FindAll(TreeScope.Descendants, docCond))
-            {
-                if (doc.TryGetCurrentPattern(TextPattern.Pattern, out var po) && po is TextPattern tp)
-                {
-                    var text = tp.DocumentRange.GetText(200000) ?? string.Empty;
-                    if (text.Contains(substring, StringComparison.Ordinal)) return true;
-                }
-            }
-            // 单行输入框(地址栏、表单字段)在 Edit 元素上暴露的是 ValuePattern
-            var editCond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit);
-            foreach (AutomationElement edit in rootElement.FindAll(TreeScope.Descendants, editCond))
-            {
-                if (edit.TryGetCurrentPattern(ValuePattern.Pattern, out var vo) && vo is ValuePattern vp)
-                {
-                    if ((vp.Current.Value ?? string.Empty).Contains(substring, StringComparison.Ordinal)) return true;
-                }
-            }
+            var focus = AutomationElement.FocusedElement;
+            return windowHandle != 0 && focus is not null && UiaEditor.RootWindow(focus) == windowHandle
+                && !UiaEditor.IsProtected(focus) && ContainsWrittenText(focus, substring);
         }
-        catch { }
-        return false;
+        catch (Exception ex) when (UiaEditor.IsProviderError(ex)) { return false; }
+    }
+
+    // 从当前光标向前核对。若编辑器拒绝粘贴，不能把同一文档别处已有的译文误当作成功。
+    internal bool ContainsWrittenText(AutomationElement target, string text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        try
+        {
+            if (!target.TryGetCurrentPattern(TextPattern.Pattern, out var tp) || tp is not TextPattern pattern
+                || pattern.GetSelection() is not [var selection]) return false;
+            var aroundCaret = selection.Clone();
+            aroundCaret.MoveEndpointByRange(TextPatternRangeEndpoint.Start, selection, TextPatternRangeEndpoint.End);
+            aroundCaret.MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Character, -text.Length - 2);
+            var expected = WriteBackService.NormalizeForCompare(text);
+            return expected.Length > 0 && WriteBackService.NormalizeForCompare(aroundCaret.GetText(-1))
+                .EndsWith(expected, StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (UiaEditor.IsProviderError(ex)) { return false; }
     }
 
     /// <summary>
@@ -147,68 +252,56 @@ public sealed class UiaSelectionReader
         return false;
     }
 
-    private static UiaSelection? Snapshot(TextPattern pattern, AutomationElement element, string? sourceProcessName = null)
+    private static UiaSelection? Snapshot(TextPattern pattern, AutomationElement element, string process, long hwnd)
     {
-        // 获取范围时树可能被重建，交给 ReadAt 重试；拿到范围后则只读这一次快照。
-        var ranges = pattern.GetSelection();
-        if (ranges.Length == 0) return null;
-
+        TextPatternRange[] ranges;
         string text;
-        var rects = new List<System.Windows.Rect>();
         try
         {
+            ranges = pattern.GetSelection();
+            if (ranges.Length == 0)
+                return AttachSource(element, process, hwnd, "", [], UiaEditor.RangeReadOnly(pattern.DocumentRange), false);
             text = string.Join("\n", ranges.Select(r => r.GetText(-1)));
-            foreach (var r in ranges) rects.AddRange(r.GetBoundingRectangles());
-            // 某些页面(Qwen AI 等)上 Chromium 报告了选区矩形却给出空文本，
-            // 而这些页面还会吞掉 Ctrl+C，让剪贴板兜底也失效。
-            // 于是按几何重建文本：把选区矩形与可见行范围求交，
-            // 再按 x 方向的重叠切出每一行已知的文本。
-            if (string.IsNullOrEmpty(text) && rects.Count > 0)
-            {
-                // 宽 1-2px 的矩形只是光标(选区已经塌缩)——
-                // 拿它重建只会得到垃圾般的单字符
-                var real = rects.Where(r => r.Width > 4).ToList();
-                if (real.Count > 0) text = RebuildFromVisibleLines(pattern, real);
-            }
         }
-        catch
+        catch (Exception ex) when (UiaEditor.IsProviderError(ex))
         {
-            // 范围已失效，不能把读了一半的矩形与下一次读取的文本拼在一起。
-            return null;
+            // 控件仍在但尚未提供选区时保留编辑区身份，后续可用真实焦点选区复核。
+            return AttachSource(element, process, hwnd, "", [], null, false);
         }
-        if (string.IsNullOrEmpty(text)) return null; // 退化范围——没有选中任何内容
-
-        return AttachSource(element, sourceProcessName, text, rects);
+        var readOnly = UiaEditor.SelectionReadOnly(ranges.Select(UiaEditor.RangeReadOnly));
+        var rects = new List<System.Windows.Rect>();
+        var exact = ranges.Length == 1 && text.Length > 0;
+        try
+        {
+            foreach (var r in ranges) rects.AddRange(r.GetBoundingRectangles());
+        }
+        catch (Exception ex) when (UiaEditor.IsProviderError(ex))
+        {
+            // 坐标失效不能抹掉已取到的原文，也不能拼接一次不完整的快照。
+            return AttachSource(element, process, hwnd, text, [], readOnly, false);
+        }
+        if (text.Length == 0 && rects.Count > 0)
+        {
+            // 有些 Chromium 页面只给矩形。1–2 像素宽的光标不能用于重建文本。
+            var real = rects.Where(r => r.Width > 4).ToList();
+            if (real.Count > 0) text = RebuildFromVisibleLines(pattern, real);
+        }
+        return AttachSource(element, process, hwnd, text, rects, readOnly, exact);
     }
 
-    private static UiaSelection AttachSource(
-        AutomationElement element, string? sourceProcessName, string text, IReadOnlyList<System.Windows.Rect> rects)
+    private static UiaSelection? AttachSource(AutomationElement element, string process, long hwnd, string text,
+        IReadOnlyList<System.Windows.Rect> rects, bool? readOnly, bool exact)
     {
-        long hwnd = 0;
-        int[]? runtimeId = null;
-        bool writable = false;
-        try
+        var access = UiaEditor.Access(element, readOnly, process);
+        if (text.Length == 0 && access == EditorAccess.ReadOnly && !UiaEditor.CanReceiveInput(element)) return null;
+        var id = TryRuntimeId(element);
+        // 几何重建、多选和无控件标识的文本可以翻译，但不能据此推断将要被替换的范围。
+        var writable = access == EditorAccess.Writable && exact && id is { Length: > 0 } && hwnd != 0;
+        return new UiaSelection(text, rects, hwnd, id, writable)
         {
-            var current = element.Current;
-            // 归一到根窗口：GetForegroundWindow 按根窗口比较，而 UIA 的
-            // NativeWindowHandle 可能指向内部子窗口(写回校验依赖这一点)
-            var raw = current.NativeWindowHandle;
-            if (raw != IntPtr.Zero)
-            {
-                var root = NativeMethods.GetAncestor(raw, 2 /* GA_ROOT：顶层根窗口 */);
-                hwnd = (root != IntPtr.Zero ? root : raw).ToInt64();
-            }
-            // Chromium 元素是无窗口的(NativeWindowHandle=0)——进程名必须
-            // 取自触发源的窗口；元素自身有 hwnd 时再回退到它。
-            var effectiveProcess = !string.IsNullOrEmpty(sourceProcessName)
-                ? sourceProcessName
-                : ForegroundInfo.ProcessNameOf(hwnd);
-            writable = IsWritableHolder(element, effectiveProcess);
-            runtimeId = element.GetRuntimeId();
-        }
-        catch { /* 快照过程中元素消失了——上面拿到的矩形/文本仍然有效 */ }
-
-        return new UiaSelection(text, rects, hwnd, runtimeId, writable);
+            IsUnverifiedEditor = access != EditorAccess.ReadOnly && !writable,
+            HasReadOnlyRange = readOnly is true,
+        };
     }
 
     /// <summary>
@@ -265,8 +358,7 @@ public sealed class UiaSelectionReader
             if (pieces.Count == 0) return string.Empty;
             if (WindowsSelectionCapture.DebugEnabled)
             {
-                var dbg = $"line-rebuild: selRects=[{string.Join(';', selRects.Select(r => (int)r.X + "," + (int)r.Y + " " + (int)r.Width + "x" + (int)r.Height))}] pieces=[{string.Join(" | ", pieces.Select(p => (int)p.y + ":" + p.text))}]";
-                WindowsSelectionCapture.Diag(dbg);
+                WindowsSelectionCapture.Diag($"line-rebuild: rects={selRects.Count} pieces={pieces.Count}");
             }
             pieces.Sort((a, b) => a.y.CompareTo(b.y));
             return string.Join("\n", pieces.Select(p => p.text));

@@ -47,15 +47,42 @@ public static class LanguagePolicy
     public static string DetectTarget(string normalized, string userPreference)
     {
         if (userPreference != "auto") return userPreference;
-        var cjk = 0; var total = 0;
-        foreach (var ch in normalized)
+        return IsChineseDominant(normalized) ? LanguageCatalog.EnglishCode : LanguageCatalog.ChineseCode;
+    }
+
+    // 英文产品名按词计数，避免一个长标识符压过整句中文。仅对汉字与英文的混排调整方向。
+    internal static bool IsChineseDominant(string text)
+    {
+        var cjk = 0;
+        var letters = 0;
+        var words = 0;
+        var lastHan = -1;
+        var mixedOnly = true;
+        for (var i = 0; i < text.Length; i++)
         {
+            var ch = text[i];
             if (!char.IsLetter(ch)) continue;
-            total++;
-            if (IsCjk(ch)) cjk++;
+            letters++;
+            if (char.IsAsciiLetter(ch))
+            {
+                if (i == 0 || !char.IsAsciiLetterOrDigit(text[i - 1])) words++;
+                continue;
+            }
+            var isCjk = IsCjk(ch);
+            if (isCjk) cjk++;
+            if (isCjk && ch is not (>= '\u3040' and <= '\u30FF')) lastHan = i;
+            else mixedOnly = false;
         }
-        if (total == 0) return LanguageCatalog.ChineseCode;
-        return cjk * 2 >= total ? LanguageCatalog.EnglishCode : LanguageCatalog.ChineseCode;
+        if (cjk == 0) return false;
+        if (cjk * 2 >= letters) return true;
+        if (!mixedOnly || words == 0) return false;
+        // 英文短问句里也可能只嵌入一个中文术语。已有足够的外语特征词时仍按外语处理。
+        if (cjk >= 2) return cjk > words && (words == 1 || !SourceLanguageDetector.DetectLatin(text, forCard: true).IsConfident);
+
+        // “组件名 与 组件名”只有一个汉字，连接词两边都应有实际名称。
+        return words == 2 && text[lastHan] is '与' or '和' or '及' or '或'
+            && text.AsSpan(0, lastHan).TrimEnd() is [.., var left] && char.IsAsciiLetterOrDigit(left)
+            && text.AsSpan(lastHan + 1).TrimStart() is [var right, ..] && char.IsAsciiLetter(right);
     }
 
     public static bool IsCjk(char c) => c is >= '\u4E00' and <= '\u9FFF'

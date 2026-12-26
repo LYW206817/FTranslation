@@ -334,10 +334,10 @@
                   </Grid.ColumnDefinitions>
                   <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                     <TextBlock Text="写回" Style="{StaticResource SKey}"/>
-                    <TextBlock Text="启用替换原文，仅在可写文本框里生效。" Style="{StaticResource SDesc}"/>
+                    <TextBlock Text="在可编辑的输入框和文档中插入译文或替换原文。" Style="{StaticResource SDesc}"/>
                   </StackPanel>
                   <CheckBox x:Name="WriteBackCheck" Grid.Column="1" VerticalAlignment="Center"
-                            AutomationProperties.Name="启用替换原文"/>
+                            AutomationProperties.Name="启用插入译文和替换原文"/>
                 </Grid>
               </Border>
 

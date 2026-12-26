@@ -50,14 +50,14 @@ public sealed class WriteBackService : IWriteBack
         catch { return WriteBackOutcome.AbortedForeground; }
         Diag("replace: start");
 
-        if (!SelectionStillMatches(source))
+        if (OriginalRange(source) is null)
         {
             return WriteBackOutcome.AbortedValidation;
         }
 
         var outcome = await PasteOrTypeAsync(source, replacement, null, cancellationToken);
         if (outcome != WriteBackOutcome.Replaced) return outcome;
-        if (!await VerifyLandedAsync(source.SourceWindowHandle, replacement, cancellationToken))
+        if (!await VerifyLandedAsync(source, replacement, cancellationToken))
         {
             return WriteBackOutcome.Failed;
         }
@@ -112,7 +112,7 @@ public sealed class WriteBackService : IWriteBack
             return outcome;
         }
 
-        if (!await VerifyLandedAsync(source.SourceWindowHandle, text, cancellationToken))
+        if (!await VerifyLandedAsync(source, text, cancellationToken))
         {
             return WriteBackOutcome.Failed;
         }
@@ -165,28 +165,45 @@ public sealed class WriteBackService : IWriteBack
     }
 
     /// <summary>UIA 文本可能比粘贴晚几百毫秒——失败前先短暂重试。</summary>
-    private async Task<bool> VerifyLandedAsync(long windowHandle, string pastedText, CancellationToken ct)
+    private async Task<bool> VerifyLandedAsync(CapturedSelection source, string pastedText, CancellationToken ct)
     {
         for (var attempt = 0; attempt < 4; attempt++)
         {
             await Task.Delay(250, ct);
-            if (_reader.TextContainsInWindow(windowHandle, pastedText)) return true;
+            if (NativeMethods.GetForegroundWindow() != (nint)source.SourceWindowHandle) return false;
+            var target = FindFocusedTarget(source);
+            if (target is not null && _reader.ContainsWrittenText(target, pastedText)) return true;
         }
         return false;
     }
 
     private static bool CanVerifySource(CapturedSelection source) =>
-        source is { Method: CaptureMethod.UiAutomation, IsWritable: true, SourceElementRuntimeId.Length: > 0 };
+        source.CanWriteBack && !SelectionCoordinator.IsClipboardRisky(source.SourceProcessName);
 
-    private bool SelectionStillMatches(CapturedSelection source)
+    internal static bool SameText(string original, string current) =>
+        current.Length > 0 && string.Equals(NormalizeForCompare(original), NormalizeForCompare(current), StringComparison.Ordinal);
+
+    private static TextPatternRange? OriginalRange(CapturedSelection source)
     {
-        var current = _reader.ReadAt(source.Anchor);
-        // UIA 原来能读到的选区消失，常见原因是用户把选区折成了光标。
-        return current is { Text.Length: > 0, RuntimeId: { } actual }
-            && source.SourceElementRuntimeId is { } expected
-            && RuntimeIdEquals(expected, actual)
-            && string.Equals(NormalizeForCompare(source.Text), NormalizeForCompare(current.Text), StringComparison.Ordinal);
+        try
+        {
+            var range = ReadFocusedRange(source);
+            if (range is null || !SameText(source.Text, range.GetText(-1))) return null;
+            // 同一文档可能有多个同名词，不能只凭文字相同就覆盖另一处。
+            if (source.Rects.Count == 0) return range;
+            var rects = WindowsSelectionCapture.ToScreenRects(range.GetBoundingRectangles());
+            return SameSelectionBounds(source.Rects, rects) ? range : null;
+        }
+        catch (Exception ex) when (UiaEditor.IsProviderError(ex)) { return null; }
     }
+
+    internal static bool SameSelectionBounds(IReadOnlyList<ScreenRect> original, IReadOnlyList<ScreenRect> current) =>
+        original.Count == 0 || current.Count > 0 && SameLocation(original[0], current[0])
+            && SameLocation(original[^1], current[^1]);
+
+    private static bool SameLocation(ScreenRect original, ScreenRect current) =>
+        Math.Abs(original.X - current.X) <= 2 && Math.Abs(original.Y - current.Y) <= 2
+        && Math.Abs(original.Width - current.Width) <= 2 && Math.Abs(original.Height - current.Height) <= 2;
 
     private static AutomationElement? FindFocusedTarget(CapturedSelection source)
     {
@@ -195,13 +212,16 @@ public sealed class WriteBackService : IWriteBack
         {
             // 选区所在的控件可能失焦后仍保留高亮，锚点匹配不足以确认键盘事件的接收控件。
             var element = AutomationElement.FocusedElement;
+            if (element is null || UiaEditor.IsProtected(element)) return null;
             for (var level = 0; level < 6 && element is not null; level++)
             {
+                if (element.Current.IsPassword || !element.Current.IsEnabled) return null;
                 if (RuntimeIdEquals(expected, element.GetRuntimeId())) return element;
+                if (element.Current.ControlType == ControlType.Edit) return null;
                 element = TreeWalker.ControlViewWalker.GetParent(element);
             }
         }
-        catch (Exception error) when (error is COMException or ElementNotAvailableException or InvalidOperationException)
+        catch (Exception error) when (UiaEditor.IsProviderError(error))
         {
             Diag("write-back: focused UIA element unavailable");
         }
@@ -212,9 +232,8 @@ public sealed class WriteBackService : IWriteBack
     {
         try
         {
-            var range = ReadFocusedRange(source);
-            if (range is null || !string.Equals(NormalizeForCompare(source.Text), NormalizeForCompare(range.GetText(-1)),
-                StringComparison.Ordinal)) return null;
+            var range = OriginalRange(source);
+            if (range is null) return null;
             var end = range.Clone();
             end.MoveEndpointByRange(TextPatternRangeEndpoint.Start, range, TextPatternRangeEndpoint.End);
             return end;
@@ -231,7 +250,8 @@ public sealed class WriteBackService : IWriteBack
         var target = FindFocusedTarget(source);
         if (target is null || !target.TryGetCurrentPattern(TextPattern.Pattern, out var value)
             || value is not TextPattern pattern) return null;
-        return pattern.GetSelection() is [var selection] ? selection : null;
+        return pattern.GetSelection() is [var selection]
+            && UiaEditor.Access(target, UiaEditor.RangeReadOnly(selection), source.SourceProcessName) == EditorAccess.Writable ? selection : null;
     }
 
     private static bool TrySelectCaret(TextPatternRange expectedCaret)
@@ -253,8 +273,7 @@ public sealed class WriteBackService : IWriteBack
         if (NativeMethods.GetForegroundWindow() != (IntPtr)source.SourceWindowHandle) return WriteBackOutcome.AbortedForeground;
         if (expectedCaret is null)
         {
-            return FindFocusedTarget(source) is not null && SelectionStillMatches(source)
-                ? null : WriteBackOutcome.AbortedValidation;
+            return OriginalRange(source) is not null ? null : WriteBackOutcome.AbortedValidation;
         }
         try
         {

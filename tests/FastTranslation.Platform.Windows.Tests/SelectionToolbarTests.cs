@@ -1,6 +1,7 @@
 using System.Windows.Threading;
 using FastTranslation.Core;
 using Xunit;
+using static FastTranslation.Platform.Windows.Tests.OverlayTestThread;
 
 namespace FastTranslation.Platform.Windows.Tests;
 
@@ -58,8 +59,11 @@ public class SelectionToolbarTests
             Assert.False(toolbar.ContainsPhysical(new ScreenPoint(200, 180)));
         });
     }
+}
 
-    private static void RunInSta(Action action)
+internal static class OverlayTestThread
+{
+    internal static void RunInSta(Action action)
     {
         Exception? failure = null;
         var thread = new Thread(() =>

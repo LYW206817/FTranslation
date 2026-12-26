@@ -13,6 +13,7 @@ public partial class App
     private SelectionToolbar? _toolbar;
     private ResultCardWindow? _card;
     private WriteBackService? _writeBack;
+    private CancellationTokenSource? _writeBackCts;
     private bool _captureEnabled = true;
     private CapturedSelection _lastSelection = CapturedSelection.Empty(default);
     private TranslationResult? _lastResult;
@@ -33,6 +34,7 @@ public partial class App
         _card.ReplaceRequested += OnReplaceRequested;
         _card.InsertRequested += OnInsertRequested;
         _card.SaveRequested += OnSaveRequested;
+        _card.Dismissed += HideSelectionWindows;
 
         _capture = new WindowsSelectionCapture(
             Dispatcher,
@@ -40,7 +42,7 @@ public partial class App
             log: m => System.Diagnostics.Debug.WriteLine(m),
             isExcluded: processName => _settings.ExcludedProcesses
                 .Any(n => string.Equals(n, processName, StringComparison.OrdinalIgnoreCase)),
-            isHandledLocally: hwnd => hwnd != 0 && hwnd == SpeechWindowHandle());
+            isHandledLocally: hwnd => hwnd != 0 && (hwnd == SpeechWindowHandle() || _card.OwnsWindow(hwnd)));
         _writeBack = new WriteBackService(_capture.Reader);
         // 日志落到 %TEMP%\ft-uitest-errors.log：卡片上的「翻译失败,请重试」是兜底文案，
         // 没有这行日志就查不出到底哪一步抛了异常
@@ -51,6 +53,7 @@ public partial class App
             // v185：未登录不弹工具条——复制与翻译都算使用应用；登录墙期间静默忽略选区，
             // 热键与截图入口各自会引导到账号页。
             if (_account is not { IsSignedIn: true }) return;
+            CancelSelection();
             _card?.Hide();
             _toolbar?.ShowAt(captured);
         };
@@ -98,8 +101,20 @@ public partial class App
 
     private void HideSelectionWindows()
     {
+        _capture?.DiscardPendingToolbarRequest();
+        CancelSelection();
         _toolbar?.Hide();
         _card?.Hide();
+    }
+
+    private void CancelSelection()
+    {
+        _coordinator?.CancelPending();
+        var writing = _writeBackCts;
+        _writeBackCts = null;
+        writing?.Cancel();
+        _lastResult = null;
+        _lastSelection = CapturedSelection.Empty(default);
     }
 
     private long SpeechWindowHandle() => _speechWindow is { } window
@@ -109,8 +124,7 @@ public partial class App
     private void OnSpeechSelectionRequested(string text, ScreenPoint point)
     {
         if (!_captureEnabled || _account is not { IsSignedIn: true }) return;
-        _capture?.DiscardPendingToolbarRequest();
-        _card?.Hide();
+        HideSelectionWindows();
         _toolbar?.ShowAt(new CapturedSelection(text, [], point, CaptureMethod.LocalSelection,
             "FastTranslation", SpeechWindowHandle(), null, IsWritable: false));
     }
@@ -119,19 +133,21 @@ public partial class App
 
     private void OnToolbarTranslate(CapturedSelection capture) => _ = RunToolbarActionAsync(capture, copy: false);
 
-    private async Task RunToolbarActionAsync(CapturedSelection capture, bool copy)
+    private Task RunToolbarActionAsync(CapturedSelection capture, bool copy) =>
+        _coordinator!.HandleToolbarAsync(ct => PrepareToolbarActionAsync(capture, copy, ct));
+
+    private async Task<CapturedSelection?> PrepareToolbarActionAsync(CapturedSelection capture, bool copy,
+        CancellationToken cancellationToken)
     {
-        // 只在抬手时未读到选区才重读一次；UIA 可能阻塞约 550ms，必须跑在工作线程上。
+        // 有文字但编辑区尚未提供精确选区时，也给本次翻译一次恢复写回的机会。
         WindowsSelectionCapture.Diag(
             $"click action copy={copy} capturedLen={capture.Text.Length} hwnd=0x{capture.SourceWindowHandle:X} method={capture.Method}");
-        if (string.IsNullOrEmpty(capture.Text))
-        {
-            var anchor = capture.Anchor;
-            var reread = await Task.Run(() => _capture!.ReadSelectionAsync(anchor, CancellationToken.None));
-            if (!string.IsNullOrEmpty(reread.Text)) capture = reread;
-        }
+        if (capture.Text.Length == 0 || !copy && _settings.WriteBackEnabled && capture.IsUnverifiedEditor)
+            capture = await _capture!.RereadAsync(capture, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrEmpty(capture.Text)
             && _settings.ClipboardFallbackEnabled
+            && capture.SourceElementRuntimeId is { Length: > 0 }
             && capture.SourceWindowHandle != 0
             && !SelectionCoordinator.IsClipboardRisky(ProcessNameOf(capture.SourceWindowHandle)))
         {
@@ -141,38 +157,27 @@ public partial class App
             // 原本即使来源窗口已是前台也固定等 250ms，点「复制」比直接 Ctrl+C 慢；
             // 只在确实切换了前台时等待落稳，复制时保留 Ctrl+C 已写入的选区文本。
             if (WindowsSelectionCapture.SwitchSourceToForeground(capture.SourceWindowHandle))
-                await Task.Delay(200);
-            var fallback = await _capture!.ReadViaClipboardAsync(
-                capture.SourceWindowHandle, capture.Anchor, CancellationToken.None, keepClipboard: copy);
+                await Task.Delay(200, cancellationToken);
+            var fallback = await _capture!.ReadViaClipboardAsync(capture, copy, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (!string.IsNullOrEmpty(fallback.Text)) capture = fallback;
         }
 
-        if (copy)
+        if (capture.Text.Length == 0)
         {
-            if (string.IsNullOrEmpty(capture.Text))
-            {
-                // 之前这里静默返回，工具条消失却没任何反馈，用户会以为「复制失灵」。
-                ToastWindow.Show("没复制到，请重新选择后再试");
-                return;
-            }
-            // 剪贴板兜底的 Ctrl+C 已经把选区留在剪贴板，不再恢复后重写一次。
-            if (capture.Method == CaptureMethod.ClipboardFallback) return;
+            if (copy) ToastWindow.Show("没复制到，请重新选择后再试");
+            else if (capture.SourceWindowHandle == 0) ToastWindow.Show("未能确认原选区，请重新划选");
+            else ShowCaptureEmptyHint(SelectionCoordinator.EmptyReason(_settings, capture.SourceProcessName));
+            return null;
+        }
+        if (!copy) return capture;
+        // Ctrl+C 兜底成功后原文已经在剪贴板中。
+        if (capture.Method != CaptureMethod.ClipboardFallback)
+        {
             try { ClipboardService.SetText(capture.Text); }
             catch (COMException) { ToastWindow.Show("剪贴板被占用，请再试一次"); }
-            return;
         }
-        if (string.IsNullOrEmpty(capture.Text))
-        {
-            var reason = !_settings.ClipboardFallbackEnabled
-                ? CaptureEmptyReason.ClipboardDisabled
-                : capture.SourceWindowHandle == 0
-                    || SelectionCoordinator.IsClipboardRisky(ProcessNameOf(capture.SourceWindowHandle))
-                    ? CaptureEmptyReason.ClipboardRisky
-                    : CaptureEmptyReason.ClipboardNoText;
-            ShowCaptureEmptyHint(reason);
-            return;
-        }
-        await _coordinator!.TranslateCapturedAsync(capture);
+        return null;
     }
 
     /// <summary>
@@ -252,6 +257,7 @@ public partial class App
         //（IsClipboardRisky），让 Ctrl+C 杀掉正在运行的命令（bugbot P1）
         var fgProcess = ProcessNameOf(fgHandle);
         var point = Win32Facade.PrimaryScreenCenter();
+        HideSelectionWindows();
         _ = _coordinator!.HandleTriggerAsync(new TriggerEvent(
             TriggerKind.Hotkey, point, fgHandle, fgProcess, Environment.TickCount64));
     }
@@ -267,7 +273,7 @@ public partial class App
             }
             catch (COMException)
             {
-                _card?.ShowNotice("剪贴板被占用，请再试一次");
+                ToastWindow.Show("剪贴板被占用，请再试一次");
             }
         }
     }
@@ -278,30 +284,48 @@ public partial class App
 
     private async Task WriteBackAsync(bool replace)
     {
-        if (_lastResult is not { Succeeded: true } || string.IsNullOrEmpty(_lastSelection.Text)) return;
-        if (!_settings.WriteBackEnabled) return;
-        _card?.Hide();
+        if (_lastResult is not { Succeeded: true } result || !_lastSelection.CanWriteBack
+            || !_settings.WriteBackEnabled || _writeBackCts is not null) return;
+        var source = _lastSelection;
+        using var cts = _writeBackCts = new CancellationTokenSource();
         WriteBackOutcome outcome;
         try
         {
-            outcome = replace
-                ? await _writeBack!.ReplaceAsync(_lastSelection, _lastResult.TranslatedText, CancellationToken.None)
-                : await _writeBack!.InsertAsync(_lastSelection, _lastResult.TranslatedText, CancellationToken.None);
+            var activeCard = _card?.OwnsWindow(Win32Facade.GetForegroundWindowHandle()) == true;
+            if (activeCard && !_card!.ReturnFocusToSource(source)) outcome = WriteBackOutcome.AbortedForeground;
+            else
+            {
+                _card?.Hide();
+                if (activeCard) await Task.Delay(100, cts.Token);
+                outcome = replace
+                    ? await _writeBack!.ReplaceAsync(source, result.TranslatedText, cts.Token)
+                    : await _writeBack!.InsertAsync(source, result.TranslatedText, cts.Token);
+            }
         }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested) { return; }
         catch (Exception ex)
         {
-            // v143：这两个 async void 入口原来没有 catch，WriteBackService 在目标窗口消失、
-            // SendInput 失败等情况下抛出的异常会直接终结 UI 线程。写回失败只是这一次动作失败，
-            // 用卡片提示即可，进程必须活着。
             Trace($"writeback: {ex}");
-            _card?.ShowNotice(replace ? "替换没成功，稍后再试一次" : "插入没成功，稍后再试一次");
+            outcome = WriteBackOutcome.Failed;
+        }
+        finally
+        {
+            if (ReferenceEquals(_writeBackCts, cts)) _writeBackCts = null;
+        }
+        if (cts.IsCancellationRequested || !ReferenceEquals(result, _lastResult)) return;
+        if (outcome is WriteBackOutcome.Replaced or WriteBackOutcome.Inserted)
+        {
+            _card?.ShowWriteBackSuccess(outcome == WriteBackOutcome.Replaced);
             return;
         }
-        if (outcome is not (WriteBackOutcome.Replaced or WriteBackOutcome.Inserted))
+
+        var message = outcome switch
         {
-            // 非模态通知（曾经用 MessageBox 把应用冻住过一次）；不产生剪贴板副作用
-            _card?.ShowNotice(replace ? "当前内容不能替换诶，换一个试试" : "当前内容不能插入诶，换一个试试");
-        }
+            WriteBackOutcome.AbortedForeground => "原窗口已失去焦点，可复制译文",
+            WriteBackOutcome.AbortedValidation => "原选区已变化，请重新划选或复制译文",
+            _ => "未能确认写入结果，请检查原文或复制译文",
+        };
+        _card?.ShowWriteBackFailure(result, source, ResultDirection(result), message);
     }
 
     public void ShowLoading(string previewText, CapturedSelection source)
@@ -316,12 +340,12 @@ public partial class App
         _lastSelection = source;
         _lastResult = result;
         _toolbar?.Hide();
-        // 方向只用于显示：auto 时本地检测真实源语言，低置信回落「自动检测」，不谎报接口里的猜测值。
-        string? direction = result.Succeeded
-            ? $"{SourceLanguageDetector.DisplaySource(_settings.SourceLanguage, result.RequestText)} → {LanguageCatalog.DisplayNameForApiName(result.TargetLanguage)}"
-            : null;
-        _card?.ShowResult(result, source, direction);
+        _card?.ShowResult(result, source, ResultDirection(result), _settings.WriteBackEnabled);
     }
+
+    private string? ResultDirection(TranslationResult result) => result.Succeeded
+        ? $"{SourceLanguageDetector.DisplaySource(_settings.SourceLanguage, result.RequestText)} → {LanguageCatalog.DisplayNameForApiName(result.TargetLanguage)}"
+        : null;
 
     public void ShowTransientError(string message) => _card?.ShowResult(
         new TranslationResult(string.Empty, string.Empty, "auto", "auto", string.Empty, 0, false)
