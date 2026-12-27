@@ -14,23 +14,44 @@ from playwright.sync_api import expect, sync_playwright
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "site"
 URL = (SITE / "index.html").as_uri()
+STATIC = "https://static.ftranslation.cn/"
+IMAGE_URL = re.compile(re.escape(STATIC) + r"assets/img/[\w.-]+\?v=[0-9a-f]{12}")
 
 
 def check_resources():
     html = (SITE / "index.html").read_text(encoding="utf-8")
+    images = set()
     for file, base in [(SITE / "index.html", SITE), (SITE / "assets/site.css", SITE / "assets")]:
-        paths = re.findall(r'["\']((?:assets/|img/|favicon\.ico)[^?\s"\']*)\?v=([0-9a-f]+)', file.read_text(encoding="utf-8"))
-        assert paths, file
-        for path, digest in paths:
+        text = file.read_text(encoding="utf-8")
+        urls = IMAGE_URL.findall(text)
+        assert urls and len(urls) == text.count("img/"), file
+        for url in urls:
+            path = local_image(url)
+            assert url.endswith("?v=" + hashlib.sha256(path.read_bytes()).hexdigest()[:12]), url
+            images.add(path)
+        for path, digest in re.findall(r'["\']((?:assets/|favicon\.ico)[^?\s"\']*)\?v=([0-9a-f]+)', text):
             assert hashlib.sha256((base / path).read_bytes()).hexdigest()[:12] == digest, path
-    shots = re.findall(r'data-(?:electro|lake|violet)="(assets/img/main-[^?]+)\?v=', html)
+    assert len(images) == 39
+    shots = re.findall(r'data-(?:electro|lake|violet)="(assets/img/main-[^?]+)\?v=', html.replace(STATIC, ""))
     assert len(shots) == len(set(shots)) == 33
     for shot in shots:
         with Image.open(SITE / shot) as image:
             assert image.size == (1750, 1140), shot
     version = re.search(r"<Version>([^<]+)</Version>", (ROOT / "Directory.Build.props").read_text(encoding="utf-8"))[1]
-    assert f'https://ftranslation.cn/dl/FastTranslation-{version}-Setup.exe' in html
+    assert f'href="https://pkg.ftranslation.cn/dl/FastTranslation-{version}-Setup.exe"' in html
     assert f'v{version}' in html
+
+
+def local_image(url):
+    assert IMAGE_URL.fullmatch(url), url
+    return SITE / url.removeprefix(STATIC).split("?")[0]
+
+
+def use_local_images(page, remote):
+    """离线回归只用本地同名图片响应 CDN 请求，其他网络访问仍然报错。"""
+    page.route(IMAGE_URL, lambda route: route.fulfill(path=local_image(route.request.url)))
+    page.on("request", lambda r: remote.append(r.url)
+            if r.url.startswith(("http:", "https:")) and not IMAGE_URL.fullmatch(r.url) else None)
 
 
 def check_palettes(page):
@@ -82,7 +103,7 @@ def check_palettes(page):
 def check_page(page, width, height, scripted=True):
     errors, remote = [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.on("request", lambda request: remote.append(request.url) if request.url.startswith(("http:", "https:")) else None)
+    use_local_images(page, remote)
     page.set_default_timeout(5000)
     page.goto(URL)
     q = page.locator
@@ -236,7 +257,7 @@ def check_motion(page):
     """使用普通动效，逐帧检查打开弹窗、切换后再次点击和焦点离开。"""
     errors, remote = [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.on("request", lambda request: remote.append(request.url) if request.url.startswith(("http:", "https:")) else None)
+    use_local_images(page, remote)
     page.set_default_timeout(5000)
     page.goto(URL)
     q = page.locator
