@@ -1,0 +1,292 @@
+"""实际发布通道。所有写入只由 release.py 的显式 publish 流程调用。"""
+from __future__ import annotations
+
+import base64
+import json
+import re
+import time
+import urllib.error
+import urllib.request
+
+from ft_release_local import (
+    ACCESS, CDN, LEGACY, PIN, PS, QA, ROOT, SITE, SOURCE, STATIC, TOOL, UPDATES,
+    Stop, digest, file_sha, git, json_bytes, require, run,
+)
+from ft_release_ssh import OLD, V2
+
+REPOS = (SOURCE, UPDATES)
+REFERRER = "https://example.org/"
+REVIEW_RE = r"[A-Za-z0-9][A-Za-z0-9._-]{0,126}"
+
+
+def encode(data):
+    return base64.b64encode(data).decode("ascii")
+
+
+def decode(text):
+    return base64.b64decode(text, validate=True)
+
+
+def hash_or_none(data):
+    return digest(data) if data is not None else None
+
+
+def check_host(host):
+    require(re.fullmatch(f"(?:{REVIEW_RE}@)?{REVIEW_RE}", host), "只接受已配置的 SSH 别名或 user@host")
+    return host
+
+
+def ssh_exchange(host, op, files):
+    """通过 stdin 发送固定程序和严格白名单数据。主机、文件名及内容均不拼进远端命令。"""
+    body = encode(json_bytes({"op": op, "files": files}))
+    src = (QA / "ft_release_ssh.py").read_bytes() + f"\nrespond('{body}')\n".encode()
+    response = run("ssh", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oConnectTimeout=12",
+                   "-oClearAllForwardings=yes", check_host(host), "python3 -I -", data=src, label=f"ECS {op}")
+    result = json.loads(response)
+    require(set(result) == set(files), "ECS 返回的文件范围异常")
+    return result
+
+
+def read_ecs(host, names):
+    response = ssh_exchange(host, "read", list(names))
+    return {n: decode(body) if body is not None else None for n, body in response.items()}
+
+
+def apply_ecs(host, op, before, after):
+    require(set(before) == set(after), "ECS 变更清单与审阅范围不符")
+    if before == after:
+        return
+    changes = {n: {"before": hash_or_none(before[n]), "body": encode(data)} for n, data in after.items()}
+    result = ssh_exchange(host, op, changes)
+    require(result == {n: digest(data) for n, data in after.items()}, "ECS 写后摘要校验失败")
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def http(url, *, method="GET", headers=None, status=200, limit=5 * 1024 * 1024, missing=False):
+    """所有 URL 来自固定模板，原样核对响应内容和状态，不跟随中转下载。"""
+    req = urllib.request.Request(url, headers={"Accept-Encoding": "identity", **(headers or {})}, method=method)
+    try:
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=60) as response:
+            require(response.status == status, f"{url} HTTP {response.status}，预期 {status}")
+            body = response.read(limit + 1)
+            require(len(body) <= limit, f"响应长度超限 {url}")
+            return response.headers, body
+    except urllib.error.HTTPError as exc:
+        if missing and exc.code == 404:
+            return None, None
+        raise Stop(f"{url} HTTP {exc.code}") from exc
+    except (urllib.error.URLError, OSError) as exc:
+        raise Stop(f"无法读取 {url}，停止本次操作") from exc
+
+
+def poll_bytes(url, before, desired, seconds):
+    deadline = time.monotonic() + seconds
+    while True:
+        _, current = http(url, limit=65536)
+        if current == desired:
+            return
+        require(current == before, f"{url} 返回第三种内容，停止")
+        left = deadline - time.monotonic()
+        require(left > 0, f"{url} 尚未切换，请回查并续跑，不要再次覆盖")
+        time.sleep(min(10, left))
+
+
+def check_download(candidate):
+    url = CDN + candidate.name
+    size = candidate.state["package"]["size"]
+    header, _ = http(url, method="HEAD")
+    require(header.get("Content-Length") == str(size), "CDN 安装包长度不符")
+    with candidate.setup.open("rb") as f:
+        sample = f.read(32)
+    for ref in ({}, {"Referer": REFERRER}):
+        header, data = http(url, headers={"Range": "bytes=0-31", **ref}, status=206, limit=32)
+        require(header.get("Content-Range") == f"bytes 0-31/{size}" and data == sample, "CDN 分段或分享下载不符")
+    _, body = http(url, limit=size)
+    require(len(body) == size and digest(body) == candidate.state["package"]["sha256"], "CDN 安装包完整摘要不符")
+
+
+def check_site(files):
+    for path, data in files.items():
+        url = SITE if path == "index.html" else SITE + path + "?v=" + digest(data)[:12]
+        headers, body = http(url)
+        require(body == data, f"官网内容不同 {path}")
+        if path == "index.html":
+            policy = headers.get("Content-Security-Policy", "")
+            require(STATIC.rstrip("/") in policy, "官网 CSP 未放行图片 CDN")
+
+
+def oss_file(path, candidate=None):
+    result = run(*PS, ACCESS, "-Action", "Verify", "-File", path, missing=True,
+                 timeout=420, label="读取 OSS " + path.name)
+    if result is not None:
+        return
+    parts = ["-Action", "Upload", "-File", path]
+    if candidate:
+        parts += ["-AppDll", candidate.dll, "-Manifest", candidate.signed, "-OtherManifest", candidate.other]
+    run(*PS, ACCESS, *parts, timeout=600, label="OSS 新建并回读 " + path.name)
+
+
+def check_images(images, upload=False):
+    for key, sha in images.items():
+        url = STATIC + key + "?v=" + sha[:12]
+        _, data = http(url, headers={"Referer": SITE}, missing=upload)
+        if data is None:
+            path = ROOT / "site" / key
+            require(file_sha(path) == sha, f"本地图像已变化 {key}")
+            oss_file(path)
+            _, data = http(url, headers={"Referer": SITE})
+        require(digest(data) == sha, f"CDN 图片不同，禁止覆盖同名对象 {key}")
+    print(f"官网图片 {len(images)} 个摘要一致")
+
+
+def api(path, method="GET", body=None, missing=False):
+    raw = run("gh", "api", "--hostname", "github.com", "--method", method, path,
+              *(("--input", "-") if body is not None else ()), data=json_bytes(body) if body is not None else None,
+              label=f"GitHub {method} {path}", missing=missing)
+    return json.loads(raw) if raw else None
+
+
+def ref(repo, name="heads/main", missing=False):
+    data = api(f"repos/{repo}/git/ref/{name}", missing=missing)
+    if data is None and missing:
+        return None
+    require(data["ref"] == "refs/" + name and data["object"]["type"] == "commit"
+            and re.fullmatch("[0-9a-f]{40}", data["object"]["sha"]), "GitHub 引用目标不明确")
+    return data["object"]["sha"]
+
+
+def content(path):
+    require(path in (OLD, V2), "只允许读取更新仓的两个清单")
+    obj = api(f"repos/{UPDATES}/contents/{path}?ref=main")
+    require(obj["path"] == path and obj["type"] == "file" and obj["encoding"] == "base64", "更新仓文件类型不符合预期")
+    data = decode("".join(obj["content"].splitlines()))
+    require(len(data) == obj["size"] and 0 < len(data) <= 65536, "更新仓清单大小异常")
+    return obj["sha"], data
+
+
+def write_pages(candidate, sha, reviewed):
+    # 始终带上审阅过的 blob SHA，不从报错响应中抓取新 SHA 强行重试。
+    require(digest(reviewed) == candidate.state["manifest"], "待写入的 Pages 清单与已审阅版本不符")
+    api(f"repos/{UPDATES}/contents/{V2}", "PUT", {
+        "branch": "main", "sha": sha, "content": encode(reviewed),
+        "message": f"chore(更新): 发布 Fast Translation {candidate.v} 的 v2 清单",
+    })
+
+
+def assert_pages_commit(previous, current):
+    info = api(f"repos/{UPDATES}/commits/{current}")
+    require([p["sha"] for p in info["parents"]] == [previous]
+            and [(x["filename"], x["status"]) for x in info["files"]] == [(V2, "modified")],
+            "更新仓 main 有其他变更，停止切换")
+
+
+def frozen(host):
+    old_sha, old_gh = content(OLD)
+    local = read_ecs(host, [OLD])[OLD]
+    require(local is not None, "ECS 原有清单缺失")
+    return {"repo": encode(old_gh), "blob": old_sha, "ecs": encode(local),
+            "self": encode(http(LEGACY[0], limit=65536)[1]), "pages": encode(http(LEGACY[1], limit=65536)[1])}
+
+
+def latest(repo):
+    return api(f"repos/{repo}/releases/latest")
+
+
+def check_repo_identity():
+    require(api("user")["login"] == SOURCE.split("/")[0], "当前 gh 账号与既定发布账号不一致")
+    for repo in REPOS:
+        meta = api(f"repos/{repo}")
+        require(meta["full_name"] == repo and meta["default_branch"] == "main" and meta["permissions"]["push"],
+                f"{repo} 默认分支或账号权限异常")
+
+
+def push_source(candidate, previous):
+    current = ref(SOURCE)
+    target = candidate.state["final"]
+    if current != target:
+        require(current == previous, "远程 main 在审阅后被其他人推进")
+        git("merge-base", "--is-ancestor", previous, candidate.state["source"])
+        run("git", "-c", "push.followTags=false", "push", "--no-follow-tags", "origin",
+            f"{target}:refs/heads/main", timeout=300, label="主仓 master 快进推送到 main")
+    require(ref(SOURCE) == target, "主仓推送结果未确认")
+
+
+def release_for(repo, tag):
+    # 匿名的 by-tag 接口看不到草稿。用已认证列表查找，候选须是比 latest 更新的版本。
+    rows = api(f"repos/{repo}/releases?per_page=100")
+    matches = [item for item in rows if item["tag_name"] == tag]
+    require(len(matches) <= 1, f"{repo} 同一标签存在多个 Release，停止")
+    return matches[0] if matches else None
+
+
+def release_fields(candidate, target):
+    p = candidate.state
+    return {"tag_name": "v" + candidate.v, "name": "Fast Translation " + candidate.v, "target_commitish": target,
+            "prerelease": False, "body": (
+                f"{p['notes']}\n\n[Windows 安装包]({CDN}{candidate.name}) · {p['package']['size']:,} 字节\n\n"
+                f"SHA-256  {p['package']['sha256']}\n\nP-256 SPKI SHA-256  {p['pin']}")}
+
+
+def validate_release(repo, item, expected, candidate, *, allow_empty=False):
+    for field, value in expected.items():
+        actual = item[field]
+        if field == "body":
+            actual = actual.replace("\r\n", "\n")
+        require(actual == value, f"{repo} 已有 Release 的 {field} 与计划不同")
+    assets = item["assets"]
+    if allow_empty and not assets and item["draft"]:
+        return
+    require(len(assets) == 1 and assets[0]["name"] == candidate.name and assets[0]["state"] == "uploaded"
+            and assets[0]["size"] == candidate.state["package"]["size"]
+            and assets[0]["digest"] == "sha256:" + candidate.state["package"]["sha256"],
+            f"{repo} Release 附件不完整或摘要不同，不删除、不覆盖")
+
+
+def stage_release(repo, target, candidate):
+    expected = release_fields(candidate, target)
+    tag = expected["tag_name"]
+    found = release_for(repo, tag)
+    tag_target = ref(repo, "tags/" + tag, missing=True)
+    require(tag_target in (None, target), f"{repo} 的标签指向不同提交")
+    if found is None:
+        require(tag_target is None, f"{repo} 标签已存在但未看到对应 Release")
+        found = api(f"repos/{repo}/releases", "POST", {**expected, "draft": True})
+    validate_release(repo, found, expected, candidate, allow_empty=True)
+    if not found["assets"]:
+        candidate.check_artifacts()
+        run("gh", "release", "upload", tag, candidate.setup, "--repo", "github.com/" + repo, timeout=600,
+            label=f"给 {repo} 草稿上传同一个安装包")
+        found = api(f"repos/{repo}/releases/{found['id']}")
+    validate_release(repo, found, expected, candidate)
+    return found["id"]
+
+
+def publish_releases(candidate, targets):
+    ids = {repo: stage_release(repo, targets[repo], candidate) for repo in REPOS}
+    # 两份附件均齐全才允许把任一草稿公开。断点恢复时已公开且匹配的版本只做校验。
+    for repo, release_id in ids.items():
+        path = f"repos/{repo}/releases/{release_id}"
+        item = api(path)
+        validate_release(repo, item, release_fields(candidate, targets[repo]), candidate)
+        if item["draft"]:
+            require(ref(repo) == targets[repo], f"{repo} main 已变化，不能公开草稿")
+            api(path, "PATCH", {"draft": False, "make_latest": "true"})
+        verify_release(repo, targets[repo], candidate)
+    return ids
+
+
+def verify_release(repo, target, candidate):
+    item = latest(repo)
+    validate_release(repo, item, release_fields(candidate, target), candidate)
+    require(not item["draft"] and ref(repo, "tags/v" + candidate.v) == target,
+            f"{repo} 最新公开 Release 的标签未指向已核对的提交")
+    return item["id"]
+
+
+def verify_signed(candidate):
+    run("dotnet", TOOL, "check-published", candidate.signed, candidate.dll, PIN,
+        label="双源字节和签名验证", show=True)
