@@ -46,7 +46,7 @@ internal sealed partial class StandardSpeechTranslation(DashScopeGateway upstrea
     private readonly Dictionary<int, StandardSpeechSentence> _drafts = [];
     private enum Attempt { Preview, Final, Recovery }
     private readonly record struct Translation(string Text, bool Retryable = false);
-    private sealed record Preview(StandardSpeechSentence Sentence, int Revision, string Phrase, Task<Translation> Result,
+    private sealed record Preview(StandardSpeechSentence Sentence, int Revision, StandardSpeechSentence.Phrase Phrase, Task<Translation> Result,
         CancellationTokenSource Lifetime, bool Cold);
     private sealed record Deferred(StandardSpeechSentence Line, string Previous, TimeSpan AudioSent);
     private Deferred? _deferred;
@@ -56,6 +56,7 @@ internal sealed partial class StandardSpeechTranslation(DashScopeGateway upstrea
 
     internal string Target { get; private set; } = "";
     internal StandardSpeechPause Pause { get; } = new();
+    internal CancellationToken StopDeadline { get; set; }
 
     internal bool SelectTarget(string? code)
     {
@@ -79,42 +80,20 @@ internal sealed partial class StandardSpeechTranslation(DashScopeGateway upstrea
         if (!final)
         {
             // v269：请求在途时只留最新两帧的比较依据，不积压旧草稿。完成后重新计算未译部分。
-            if (_preview is null) TryPreview(line, end, audioSent, ct);
+            if (_preview is null && _finals.Count(p => p.Result?.IsCompleted != true) < MaxConcurrentTranslations)
+            {
+                _deferred = null;
+                TryPreview(line, end, audioSent, ct);
+            }
             else _deferred = new(line, previous, audioSent);
             return;
         }
 
-        // 等已发出的短句回执后再计算尾段，避免在同一终稿里重复翻译已确认的部分。
-        _deferred = null; // 终稿直接补尾，不再派发待处理的草稿。
+        // 终稿只冻结原文。等同句短译完成后再取剩余部分，期间继续接收和下发新原文。
+        if (_deferred?.Line == line) _deferred = null;
         _finalIds.Add(id);
         _drafts.Remove(id);
-        // v263：终稿可能紧跟首个草稿到达。不能让冷启动余量挤占尾句的收尾时间。
-        if (_preview is { Cold: true } cold) cold.Lifetime.CancelAfter(TranslationTimeout);
-        await CompletePreviewAsync(client, ct).ConfigureAwait(false);
-        line.TrimMismatchedSuffix();
-        if (text.Length <= MaxSentenceChars && line.HasPendingText)
-        {
-            var tail = text[line.TranslatedThrough..].Trim();
-            var result = await TranslateAsync(tail, Attempt.Final, ct).ConfigureAwait(false);
-            ct.ThrowIfCancellationRequested();
-            // 只发一次终稿。已确认的译文不再请求，失败的尾段在独立任务中补齐。
-            if (result.Retryable && TryRecover(line, tail, ct)) return;
-            line.Append(text.Length, result.Text);
-        }
-        await line.SendAsync(client, true, ct).ConfigureAwait(false);
-    }
-
-    private async Task CompletePreviewAsync(WebSocket client, CancellationToken ct)
-    {
-        if (_preview is not { } pending) return;
-        _preview = null;
-        var deferred = _deferred;
-        _deferred = null;
-        await ApplyPreviewAsync(client, pending, ct).ConfigureAwait(false);
-        if (deferred is null || ct.IsCancellationRequested) return;
-        // 译文到达时切点可能已变，不能用请求前的下标重译。仍按收到草稿时已送出的音频限速。
-        var line = deferred.Line;
-        TryPreview(line, line.FindStableTail(deferred.Previous), deferred.AudioSent, ct);
+        await EnqueueFinalAsync(client, line, ct).ConfigureAwait(false);
     }
 
     private static async Task ApplyPreviewAsync(WebSocket client, Preview pending, CancellationToken ct)
@@ -126,11 +105,11 @@ internal sealed partial class StandardSpeechTranslation(DashScopeGateway upstrea
         // v264：回包时可能已经删改过前段标点；按最新原文中的片段位置接续，不能沿用请求时的偏移。
         // 即使旧请求的文字恰好也是新片开头，也不能跨修订接回。
         if (!line.IsAligned || line.Revision != pending.Revision) return;
-        var length = StandardSpeechBreaks.MatchBoundary(line.Text.AsSpan(line.TranslatedThrough), pending.Phrase);
+        var length = pending.Phrase.Match(line.Text, line.TranslatedThrough, out _);
         if (length <= 0) return;
         if (string.IsNullOrWhiteSpace(translation))
         {
-            line.RejectPreview(pending.Phrase);
+            line.RejectPreview(pending.Phrase.Raw);
             return;
         }
         line.Append(line.TranslatedThrough + length, translation);
@@ -152,10 +131,12 @@ internal sealed partial class StandardSpeechTranslation(DashScopeGateway upstrea
         if (!CanPreview(line, end, audioSent)) return;
         _lastPreviewAudio = audioSent;
         var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var part = line.Text[line.TranslatedThrough..end];
+        var part = line.Untranslated(end);
         var cold = !_hasRequestedTranslation;
         _preview = new Preview(line, line.Revision, part,
-            TranslateAsync(part.Trim(), Attempt.Preview, lifetime.Token), lifetime, cold);
+            TranslateAsync(part.Input, Attempt.Preview, lifetime.Token), lifetime, cold);
+        // 新短句可与上一句尾译同时请求。先到的短译必须等此前终稿发出才可回写。
+        _beforePreview = _finals.Count;
     }
 
     private bool CanPreview(StandardSpeechSentence line, int end, TimeSpan audioSent)
@@ -170,7 +151,7 @@ internal sealed partial class StandardSpeechTranslation(DashScopeGateway upstrea
 
     private async Task<Translation> TranslateAsync(string text, Attempt attempt, CancellationToken ct)
     {
-        if (text.Length == 0 || text.Length > MaxSentenceChars) return new("");
+        if (text.Length == 0 || text.Length > MaxSentenceChars || StopDeadline.IsCancellationRequested) return new("");
         var isPreview = attempt == Attempt.Preview;
         // 只接受 ASR 返回的稳定前缀和终稿尾段，不接受客户端提交文本绕过独立的文本额度。
         var request = JsonSerializer.Serialize(new
@@ -182,7 +163,7 @@ internal sealed partial class StandardSpeechTranslation(DashScopeGateway upstrea
         // v263：连接池冷启动可能用掉首条短译的大半预算。只给首次预览余量，不额外发预热请求。
         var first = !_hasRequestedTranslation;
         _hasRequestedTranslation = true;
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct, StopDeadline);
         var timeout = attempt == Attempt.Recovery ? RecoveryTimeout
             : first && isPreview ? FirstPreviewTimeout : TranslationTimeout;
         deadline.CancelAfter(timeout);
@@ -193,7 +174,7 @@ internal sealed partial class StandardSpeechTranslation(DashScopeGateway upstrea
         if (first || !hasTranslation || attempt == Attempt.Recovery)
             content.LogTiming(logger, response.StatusCode, attempt.ToString(), ct.IsCancellationRequested,
                 deadline.IsCancellationRequested, hasTranslation);
-        bool retryable = !hasTranslation && !ct.IsCancellationRequested &&
+        bool retryable = !hasTranslation && !ct.IsCancellationRequested && !StopDeadline.IsCancellationRequested &&
             (response.Succeeded || response.StatusCode is 408 or 500 or 502 or 503 or 504);
         if (!response.Succeeded && !response.OutcomeUnknown) return new("", retryable);
         if (!DashScopeGateway.TryReadUsage(response.Body, out var input, out var output))

@@ -16,6 +16,13 @@ public sealed partial class SpeechWindow
         // 继续采集前保留暂停画面。新一轮收到首个草稿后，不能拿暂停前的译文占位。
         if (line.SentenceId < _sentenceIdOffset) return previous ?? current;
         if (previous?.SentenceId < _sentenceIdOffset) previous = null;
+        // 合读后可能补到一个较早的编号。隔断时只撤掉借来的上下文，不把补译切回屏幕。
+        if (previous?.ConnectorContextId is int contextId)
+        {
+            int index = FindLine(previous.SentenceId);
+            if (index < 1 || _lines[index - 1].SentenceId != contextId)
+                previous = index >= 0 ? _lines[index] : null;
+        }
         if (line.IsFinal || !string.IsNullOrWhiteSpace(line.CurrentTarget))
             return WithConnectorContext(IncludeUnseen(current), previous);
 
@@ -28,8 +35,26 @@ public sealed partial class SpeechWindow
         var pair = StandardPair(current, previous);
         var hasDraft = draft.Secondary.Any(char.IsLetterOrDigit);
         if (pair is null) return hasDraft ? current : previous;
-        var preview = hasDraft ? StandardCaptionReading.Preview(draft.Secondary) : "";
-        return pair.NextSource == preview ? pair : pair with { NextSource = preview };
+        var preview = hasDraft ? PreviewText(current, previous, draft.Secondary) : "";
+        int? previewId = preview.Length > 0 ? line.SentenceId : null;
+        return pair.NextSource == preview && pair.PreviewSentenceId == previewId
+            ? pair : pair with { NextSource = preview, PreviewSentenceId = previewId };
+    }
+
+    private static string PreviewText(SpeechLineRow current, SpeechLineRow? previous, string draft)
+    {
+        var line = current.Line;
+        var prior = previous?.PreviewSentenceId == line.SentenceId ? previous.NextSource : "";
+        if (line.Cue.Source <= current.Cut.Source) return StandardCaptionReading.Preview(draft, prior);
+        var translated = line.Source.AsSpan(current.Cut.Source, line.Cue.Source - current.Cut.Source).TrimEnd();
+        if (!translated.EndsWith(",")) return StandardCaptionReading.Preview(draft, prior);
+
+        // 译文单独到达会把逗号前的内容升到上行。只在同一发言、前缀一致时对齐，
+        // 以免把已经逐字显示的尾词当成整块突现的残词撤下。
+        int comma = prior.LastIndexOf(',');
+        if (comma > 0 && translated.EndsWith(prior.AsSpan(0, comma + 1), StringComparison.Ordinal))
+            prior = prior[(comma + 1)..].TrimStart();
+        return StandardCaptionReading.Preview(draft, prior, followsComma: true);
     }
 
     // 极短的停顿有时把一个连接词单独定稿。只在两条相邻的双语终稿间保留一片
@@ -40,7 +65,10 @@ public sealed partial class SpeechWindow
             || !StandardCaptionReading.IsConnector(current.Source) || previous is null)
             return current;
         if (previous.Line == current.Line) return previous;
-        if (!previous.IsFinal || previous.Line.IsHistoryOnly || previous.SentenceId + 1 != current.SentenceId
+        // 空识别结果也会消耗编号，但不会进入字幕列表。只允许紧挨当前行的已读终稿，
+        // 中间有待译、补译或未翻译行时不能跨过去借用更早的上下文。
+        int index = FindLine(current.SentenceId);
+        if (index < 1 || _lines[index - 1].Line != previous.Line || !previous.IsFinal || previous.Line.IsHistoryOnly
             || previous.MovieSourceText.Length == 0 || previous.MovieTargetText.Length == 0
             || StandardCaptionReading.IsConnector(previous.Source) || _pagedCaption is not null
             || _presentedStandard?.Line != previous.Line || Environment.TickCount64 - _presentedAt > ConnectorContextMs)
@@ -48,6 +76,7 @@ public sealed partial class SpeechWindow
 
         return current with
         {
+            ConnectorContextId = previous.SentenceId,
             Movie = new(previous.MovieSourceText.TrimEnd() + "  " + current.MovieSourceText.TrimStart(),
                 previous.MovieTargetText.TrimEnd() + "  " + current.MovieTargetText.TrimStart())
         };
@@ -65,12 +94,19 @@ public sealed partial class SpeechWindow
         // 同一句从单语改判为待译时，不能倒退到更早的句子。
         if (previous?.SentenceId == line.SentenceId && previous.MovieTargetText.Length > 0)
             return previous;
-        var prior = _lines.Count >= 2 ? _lines[^2] : null;
-        if (prior is not null && prior.SentenceId >= _sentenceIdOffset && !prior.Line.IsHistoryOnly
-            && !string.IsNullOrWhiteSpace(prior.MovieTargetText))
+        // 原文可能已经领先数句。取最近有译文的一对，底行始终预览最新发言。
+        // 首句还只有原文时，较早编号的译文仍可上屏；显示过译文后不倒退。
+        int minimum = previous is { MovieTargetText.Length: > 0 } ? previous.SentenceId : _sentenceIdOffset;
+        for (int i = _lines.Count - 2; i >= 0; i--)
         {
+            var prior = _lines[i];
+            if (prior.SentenceId < minimum) break;
+            if (prior.Line.IsHistoryOnly) continue;
+            // 已经明确缺译的终稿也是阅读边界，不能越过它重新捞出更早的译文。
+            if (prior.IsUntranslated) return null;
+            if (string.IsNullOrWhiteSpace(prior.MovieTargetText)) continue;
             if (previous?.Line == prior.Line) return previous;
-            return _presentedStandard?.SentenceId == prior.SentenceId ? IncludeUnseen(prior) : prior;
+            return WithConnectorContext(IncludeUnseen(prior), previous);
         }
         return string.IsNullOrWhiteSpace(previous?.MovieTargetText) ? null : previous;
     }

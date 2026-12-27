@@ -12,6 +12,9 @@ public sealed class SpeechCoordinatorTests
     /// <summary>定时器永不触发，用于区分主动送音和等下一拍的行为。</summary>
     private sealed class SilentTimeProvider : TimeProvider
     {
+        public long ElapsedMilliseconds { get; set; }
+        public override long GetTimestamp() => base.GetTimestamp() + ElapsedMilliseconds * TimestampFrequency / 1000;
+
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
             => new SilentTimer();
     }
@@ -151,6 +154,80 @@ public sealed class SpeechCoordinatorTests
         transport.Emit(new SpeechTransportEvent(SpeechTransportKind.Caption, 1, "重连后第一句", IsFinal: true));
         Assert.Equal(2, subtitles.Snapshot().Count);
         Assert.Equal(2, subtitles.Snapshot()[1].SentenceId);
+    }
+
+    [Fact]
+    public async Task A_failed_network_probe_at_start_reports_a_safe_error_without_sending_audio()
+    {
+        var transport = new FakeTransport { OnConnect = _ => throw new HttpRequestException("probe details") };
+        using var subtitles = new SpeechTranscriptService(Options());
+        await using var coordinator = new SpeechTranslationCoordinator(transport, subtitles, SilentTime);
+        var failures = new List<string>();
+        coordinator.Failed += failures.Add;
+        await coordinator.StartAsync(Options());
+        Assert.Equal(SpeechCoordinatorState.Failed, coordinator.State);
+        Assert.DoesNotContain("probe details", Assert.Single(failures));
+        Assert.Empty(transport.SentAudio);
+    }
+
+    [Theory]
+    [InlineData("timeout")]
+    [InlineData("http")]
+    [InlineData("io")]
+    [InlineData("token-response")]
+    public async Task Failed_reconnect_after_an_audio_gap_does_not_stay_connecting(string cause)
+    {
+        var clock = new SilentTimeProvider();
+        var transport = new FakeTransport();
+        using var subtitles = new SpeechTranscriptService(Options());
+        await using var coordinator = new SpeechTranslationCoordinator(transport, subtitles, clock);
+        var failures = new List<string>();
+        coordinator.Failed += failures.Add;
+        await coordinator.StartAsync(Options());
+        transport.Emit(new(SpeechTransportKind.Caption, 1, "Before", IsFinal: true, Target: "之前"));
+        transport.Emit(new(SpeechTransportKind.Usage, Seconds: 10));
+        transport.FailNextSend = true;
+        Exception error = cause switch
+        {
+            "timeout" => new TaskCanceledException("probe details"),
+            "http" => new HttpRequestException("probe details"),
+            "io" => new IOException("probe details"),
+            _ => new System.Text.Json.JsonException("probe details")
+        };
+        transport.OnConnect = _ => throw error;
+        coordinator.PushAudio([1, 2]);
+        clock.ElapsedMilliseconds = 100;
+        await coordinator.DrainAudioForTestAsync();
+        Assert.Equal(SpeechCoordinatorState.Failed, coordinator.State);
+        Assert.DoesNotContain("probe details", Assert.Single(failures));
+        coordinator.PushAudio(new byte[1280]);
+        await coordinator.DrainAudioForTestAsync();
+        Assert.Equal(2, transport.ConnectCount);
+        Assert.Empty(transport.SentAudio);
+        Assert.Equal("之前", Assert.Single(subtitles.Snapshot()).Target);
+        Assert.Equal(10 * Options().QuotedCharsPerSecond, coordinator.SessionBillableChars);
+    }
+
+    [Fact]
+    public async Task Stop_during_reconnect_cancels_the_probe_without_failure_or_replay()
+    {
+        var clock = new SilentTimeProvider();
+        var transport = new FakeTransport { FailNextSend = true };
+        using var subtitles = new SpeechTranscriptService(Options());
+        await using var coordinator = new SpeechTranslationCoordinator(transport, subtitles, clock);
+        var failures = new List<string>();
+        coordinator.Failed += failures.Add;
+        await coordinator.StartAsync(Options());
+        transport.OnConnect = token => Task.Delay(Timeout.Infinite, token);
+        coordinator.PushAudio([1, 2]);
+        clock.ElapsedMilliseconds = 100;
+        var retry = coordinator.DrainAudioForTestAsync();
+        Assert.Equal(SpeechCoordinatorState.Connecting, coordinator.State);
+        await coordinator.StopAsync();
+        await retry.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.Equal(SpeechCoordinatorState.Idle, coordinator.State);
+        Assert.Empty(failures);
+        Assert.Empty(transport.SentAudio);
     }
 
     [Fact]
@@ -442,6 +519,7 @@ public sealed class SpeechCoordinatorTests
         public bool FailNextSend;
         public int ConnectCount;
         public string? ConnectFailure;
+        public Func<CancellationToken, Task>? OnConnect;
         public string? ConfirmedTarget;
         public int? ConfirmedRate;
         public bool StopCalled;
@@ -457,6 +535,7 @@ public sealed class SpeechCoordinatorTests
         public Task ConnectAsync(SpeechSessionOptions options, CancellationToken ct = default)
         {
             ConnectCount++;
+            if (OnConnect is not null) return OnConnect(ct);
             if (ConnectFailure is not null) throw new InvalidOperationException(ConnectFailure);
             if (AutoReady) Emit(new SpeechTransportEvent(SpeechTransportKind.Ready, TargetLanguage: ConfirmedTarget, CharsPerSecond: ConfirmedRate));
             return Task.CompletedTask;

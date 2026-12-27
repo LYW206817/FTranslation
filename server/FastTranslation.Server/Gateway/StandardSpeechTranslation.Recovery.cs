@@ -13,39 +13,57 @@ internal sealed partial class StandardSpeechTranslation
         CancellationTokenSource Lifetime);
 
     private Recovery? _recovery;
+    private CancellationTokenSource? _recoveryDeadline;
     private int _recoveries;
 
     private bool TryRecover(StandardSpeechSentence line, string tail, CancellationToken ct)
     {
-        if (_recovery is not null || _recoveries >= MaxRecoveriesPerSession || ct.IsCancellationRequested)
+        if (_recovery is not null || _recoveries >= MaxRecoveriesPerSession || ct.IsCancellationRequested
+            || _recoveryDeadline?.IsCancellationRequested == true)
             return false;
-        var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, _recoveryDeadline?.Token ?? default);
         _recoveries++;
         _recovery = new Recovery(line, TranslateAsync(tail, Attempt.Recovery, lifetime.Token), lifetime);
         return true;
     }
 
     // 只有识别下行循环写客户端。补译和短译独立完成，不能先等待某一路再处理另一路。
-    internal Task? Pending => (_preview?.Result, _recovery?.Result) switch
+    private Task? ActiveTranslation => _beforePreview == 0 && _preview is not null
+        ? _preview.Result : _finals.FirstOrDefault()?.Result;
+    internal Task? Pending => (ActiveTranslation, _otherTail, _recovery?.Result) switch
     {
-        (null, var recovery) => recovery,
-        (var preview, null) => preview,
-        (var preview, var recovery) => Task.WhenAny(preview, recovery)
+        (null, _, var recovery) => recovery,
+        (var head, null, null) => head,
+        (var head, null, var recovery) => Task.WhenAny(head, recovery),
+        (var head, var tail, null) => Task.WhenAny(head, tail),
+        (var head, var tail, var recovery) => Task.WhenAny(head, tail, recovery)
     };
 
     internal async Task CompleteReadyAsync(WebSocket client, CancellationToken ct)
     {
-        if (_preview?.Result.IsCompleted == true)
-            await CompletePreviewAsync(client, ct).ConfigureAwait(false);
+        if (ActiveTranslation?.IsCompleted == true)
+            await AdvanceTranslationAsync(client, ct).ConfigureAwait(false);
+        else if (_otherTail?.IsCompleted == true)
+            StartNextTranslation(ct);
         if (_recovery?.Result.IsCompleted == true)
             await CompleteRecoveryAsync(client, ct).ConfigureAwait(false);
     }
 
-    internal async Task FinishRecoveryAsync(WebSocket client, CancellationToken ct)
+    private async Task WaitForProgressAsync(WebSocket client, CancellationToken ct)
     {
-        // 上游已经确认结束，收尾不能重新等满一轮补译预算。
-        if (_recovery is not { } pending) return;
-        pending.Lifetime.CancelAfter(RecoveryFinishGrace);
+        ct.ThrowIfCancellationRequested();
+        await Pending!.ConfigureAwait(false);
+        await CompleteReadyAsync(client, ct).ConfigureAwait(false);
+    }
+
+    internal async Task FinishPendingAsync(WebSocket client, CancellationToken ct)
+    {
+        _deferred = null;
+        // 从上游结束时统一计时。排尾时新产生的补译也只能用剩余宽限。
+        _recoveryDeadline = new(RecoveryFinishGrace);
+        _recovery?.Lifetime.CancelAfter(RecoveryFinishGrace);
+        while (_finals.Count > 0)
+            await WaitForProgressAsync(client, ct).ConfigureAwait(false);
         await CompleteRecoveryAsync(client, ct).ConfigureAwait(false);
     }
 
@@ -65,9 +83,10 @@ internal sealed partial class StandardSpeechTranslation
     {
         var recovery = _recovery;
         _recovery = null;
+        using var deadline = _recoveryDeadline;
         using var lifetime = recovery?.Lifetime;
         lifetime?.Cancel();
-        try { await CancelPreviewAsync().ConfigureAwait(false); }
+        try { await Task.WhenAll(CancelPreviewAsync(), CancelFinalsAsync()).ConfigureAwait(false); }
         finally
         {
             if (recovery is not null) await recovery.Result.ConfigureAwait(false);

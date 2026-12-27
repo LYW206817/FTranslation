@@ -120,19 +120,30 @@ public sealed class SpeechTranslationCoordinator : IAsyncDisposable
         _partial = new byte[samples * sizeof(short)];
         _state = SpeechCoordinatorState.Connecting;
         _ready = CreateReadySource();
+        await ConnectAndStartAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task ConnectAndStartAsync(CancellationToken ct)
+    {
         try
         {
-            await _transport.ConnectAsync(options, ct).ConfigureAwait(false);
+            await _transport.ConnectAsync(_options, ct).ConfigureAwait(false);
         }
-        catch (InvalidOperationException ex)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // 关闭或暂停取消的是本轮会话，预检自己的超时则必须进入失败态。
+            return;
+        }
+        catch (InvalidOperationException ex) when (!_reconnected)
         {
             // 传输层主动抛的 InvalidOperationException 带业务文案(额度用完/服务未开),原样上屏
             OnFatal(ex.Message);
             return;
         }
-        catch (Exception ex) when (ex is WebSocketException or OperationCanceledException)
+        catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or HttpRequestException
+            or IOException or InvalidOperationException or TimeoutException)
         {
-            OnFatal("无法连接语音服务,请稍后再试。");
+            OnFatal(_reconnected ? "语音重连失败，请检查网络后重试。" : "无法连接语音服务,请稍后再试。");
             return;
         }
 
@@ -290,10 +301,8 @@ public sealed class SpeechTranslationCoordinator : IAsyncDisposable
         }
         catch (Exception)
         {
-            // v143：定时器回调是 `_ = DrainAudioCycle()`，异常没人观察，会话会永远停在
-            // Streaming 而字幕不再更新。传输层的断线有专门分支处理，这里兜住其余未预期异常，
-            // 在仍在推流时按致命错误收起并通知 UI。
-            if (_state == SpeechCoordinatorState.Streaming)
+            // 发送泵也负责重连。两种状态都要处理意外异常，否则泵已停而界面仍显示采集中。
+            if (_state is SpeechCoordinatorState.Streaming or SpeechCoordinatorState.Connecting)
             {
                 OnFatal("语音发送中断，请重新开始。");
             }
@@ -356,25 +365,8 @@ public sealed class SpeechTranslationCoordinator : IAsyncDisposable
         _sentenceIdOffset = null;
         _state = SpeechCoordinatorState.Connecting;
         _ready = CreateReadySource();
-        var token = _ending.Token;
-        try
-        {
-            await _transport.ConnectAsync(_options, token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-            // 用户在重连期间结束了会话，不能重新启动音频泵。
-            return;
-        }
-        catch (Exception ex) when (ex is WebSocketException or InvalidOperationException)
-        {
-            OnFatal("语音重连失败,请检查网络后重试。");
-            return;
-        }
-        if (!await WaitReadyAsync(token).ConfigureAwait(false))
-            return;
-        EnterStreaming();
-        // 泵重启后第一拍会把 _inflight 与缓冲里最近 2 秒按原序重放。
+        // 预检和握手与首连共用同一条失败路径，避免发送泵停在 Connecting 且不再上报错误。
+        await ConnectAndStartAsync(_ending.Token).ConfigureAwait(false);
     }
 
     private void OnFatal(string message)

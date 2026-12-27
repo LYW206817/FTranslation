@@ -493,7 +493,9 @@ public sealed partial class SpeechWindow : Window
         public bool IsUntranslated => Line.IsUntranslated && Movie.Primary.Length == 0;
         public IEnumerable<CaptionText> History => Line.HistoryText(Cut);
         public string NextSource { get; init; } = "";
-        public string MovieSourceText => Movie.Secondary;
+        internal int? PreviewSentenceId { get; init; }
+        internal int? ConnectorContextId { get; init; }
+        public string MovieSourceText => StandardCaptionReading.PairedSource(Line, Cut, Movie);
         public string MovieTargetText => Movie.Primary;
         public Visibility MovieSourceVisibility =>
             string.IsNullOrWhiteSpace(MovieSourceText) ? Visibility.Collapsed : Visibility.Visible;

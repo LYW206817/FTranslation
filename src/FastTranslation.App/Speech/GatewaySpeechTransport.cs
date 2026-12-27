@@ -16,7 +16,7 @@ namespace FastTranslation.App.Speech;
 public sealed class GatewaySpeechTransport : ISpeechTransport
 {
     private const int MaxMessageBytes = 128 * 1024;
-    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan ConnectionStepTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan TailTimeout = TimeSpan.FromSeconds(4);
     private readonly Func<Task<string?>> _accessToken;
     private readonly Uri _gatewayBaseUri;
@@ -45,22 +45,25 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
     {
         // v222：重连预检期间旧接收循环仍可能交回字幕，先撤掉它的身份，再释放旧连接。
         Interlocked.Exchange(ref _socket, null)?.Dispose();
-        var token = await _accessToken().ConfigureAwait(false)
+        var token = await _accessToken().WaitAsync(ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException("speech requires sign-in");
         var asr = SpeechUri(options.Mode);
         var probeUri = new UriBuilder(asr) { Scheme = asr.Scheme == "wss" ? "https" : "http" }.Uri;
         // 预检自己限时 10 秒:共享 HttpClient 的 Timeout 是 45 秒,不能让它拖着开始会话
         using var probeTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        probeTimeout.CancelAfter(ProbeTimeout);
+        probeTimeout.CancelAfter(ConnectionStepTimeout);
         await ProbeAsync(probeUri, token, options.Mode, probeTimeout.Token).ConfigureAwait(false);
 
+        // ready 的等待从 start 发出后才开始，升级握手也需要独立的截止时间。
+        using var openTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        openTimeout.CancelAfter(ConnectionStepTimeout);
         var socket = new ClientWebSocket();
         socket.Options.SetRequestHeader("Authorization", "Bearer " + token);
         socket.Options.SetRequestHeader("X-FT-Device", _deviceFingerprint);
         socket.Options.SetRequestHeader(SpeechTermsProtocol.Header, SpeechTermsProtocol.HeaderValue);
         try
         {
-            await socket.ConnectAsync(asr, ct).ConfigureAwait(false);
+            await socket.ConnectAsync(asr, openTimeout.Token).ConfigureAwait(false);
         }
         catch
         {
@@ -71,12 +74,16 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
         _socket = socket;
         _receiving = PumpAsync(socket);
         var start = JsonSerializer.Serialize(new { type = "start", sampleRate = options.SourceRate, targetLanguage = options.LiveTargetLanguage });
-        await SendTextAsync(socket, start, ct).ConfigureAwait(false);
+        await SendTextAsync(socket, start, openTimeout.Token).ConfigureAwait(false);
     }
 
     public async Task SendAudioAsync(ReadOnlyMemory<byte> pcm, CancellationToken ct = default)
     {
         var socket = _socket ?? throw new InvalidOperationException("speech transport is not connected");
+        // 收到 Close 后仍可能写入成功，但已经没有接收者能取回字幕。
+        // 由下一包真实 PCM（包括设备给出的零值样本）触发原有的一次重连，无包时不主动建连。
+        if (socket.State != WebSocketState.Open || _receiving.IsCompleted)
+            throw new WebSocketException(WebSocketError.ConnectionClosedPrematurely);
         await socket.SendAsync(pcm, WebSocketMessageType.Binary, true, ct).ConfigureAwait(false);
     }
 

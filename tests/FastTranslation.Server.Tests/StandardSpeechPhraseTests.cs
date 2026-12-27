@@ -22,10 +22,12 @@ public sealed partial class LiveTranslationTests
         Assert.Equal(0, line.Update(joined + " on our", false, head.Length));
         Assert.Equal(0, line.FindStableTail(joined));
         const string corrected = head + " A new planet in our sky";
-        Assert.Equal(head.Length, line.Update(corrected, false, head.Length));
+        int cut = line.Update(corrected, false, head.Length);
+        Assert.Equal("We picked the hill,", line.Untranslated(cut).Input);
+        Assert.True(line.IsFastBoundary(cut));
         Assert.Equal(corrected, line.DraftText);
-        line.Append(head.Length, "我们选了山丘，或者");
-        Assert.Equal(head.Length, line.TranslatedThrough);
+        line.Append(cut, "我们选了山丘，");
+        Assert.Equal("A new planet in our sky", line.Untranslated(corrected.Length).Input);
     }
 
     [Theory]
@@ -131,18 +133,21 @@ public sealed partial class LiveTranslationTests
         await CaptionAsync(socket, 1, full, translated, false);
         translated += "translated";
         var caption = await CaptionAsync(socket, 1, full, translated, false);
-        var expected = separate ? old : first;
+        bool filtered = separate && fragment == "the or";
+        var expected = separate && !filtered ? old : first;
         Assert.Equal(expected.Length, caption.GetProperty("sourceStart").GetInt32());
         await model.SendTextAsync(RecognitionFrame(full, true));
         await CaptionAsync(socket, 1, full, translated, false);
         await CaptionAsync(socket, 1, full, translated + "translated", true);
         await FinishPreviewSessionAsync(socket, model);
         var calls = factory.Upstream.Calls.Select(x => ReadPhrase(x.Body));
-        Assert.Equal([expected[prefix.Length..], full[expected.Length..].Trim()], calls.Skip(separate ? 1 : 0));
+        var rest = filtered ? old.Length : expected.Length;
+        Assert.Equal([expected[prefix.Length..], full[rest..].Trim()], calls.Skip(separate ? 1 : 0));
     }
 
     [Theory]
     [InlineData("the or", "bit", " A new season", true)]
+    [InlineData("the or", "bit", " A B test", true)]
     [InlineData("the or", "bit", " a quiet train", false)]
     [InlineData("the or", "bit", " Alice", false)]
     [InlineData("we or", "bit", " A new season", false)]
@@ -154,8 +159,9 @@ public sealed partial class LiveTranslationTests
         var old = head + " " + fragment;
         var draft = old + attached + " appeared";
         Assert.Equal(head.Length, StandardSpeechBreaks.Find(draft, old + correction, 0));
-        Assert.Equal(interrupt ? old.Length : head.Length,
-            StandardSpeechBreaks.Find(draft, old + correction, 0, old.Length));
+        int end = StandardSpeechBreaks.Find(draft, old + correction, 0, old.Length, out int movedFrom);
+        Assert.Equal(head.Length, end);
+        Assert.Equal(interrupt ? old.Length : 0, movedFrom);
     }
 
     [Theory]
@@ -165,6 +171,31 @@ public sealed partial class LiveTranslationTests
     [InlineData("They built a small house with", " which materials?")]
     [InlineData("They scheduled the meeting for 12", ".45 today")]
     [InlineData("The local guide is Dr", ". Green")]
+    [InlineData("The guest speaker is Prof", ". Smith from Denver.")]
+    [InlineData("We asked Mr J", ". Smith for help.")]
+    [InlineData("The second train leaves at 14", ":30 today.")]
+    [InlineData("The second train leaves at 14", ": 30 today.")]
+    [InlineData("The website is example", ".com today.")]
+    [InlineData("Do the new visitors", ". Have a ticket?")]
+    [InlineData("We left the book on", ". The desk")]
+    [InlineData("The last train stops", ".")]
+    [InlineData("The recipe takes twentyminutes", ". The")]
+    [InlineData("Planning a city tour", ": W")]
+    [InlineData("The author joined Orion Inc", ". Last year")]
+    [InlineData("Learn how to sail", "... later.")]
+    [InlineData("They went to the park", ". with someone")]
+    [InlineData("Inside the house", ", including the garden")]
+    [InlineData("The class meets at", ": What time?")]
+    [InlineData("This is the result", ":")]
+    [InlineData("The score is seven", ": three.")]
+    [InlineData("In a small town", ",")]
+    [InlineData("In an old", ", a")]
+    [InlineData("In the past", ", an")]
+    [InlineData("On the far shore", ", the")]
+    [InlineData("We spoke to Lieut", ". Taylor this morning.")]
+    [InlineData("We spoke to capt", ". Taylor this morning.")]
+    [InlineData("We spoke to lieut", ". Taylor this morning.")]
+    [InlineData("We contacted prof", ". Smith from Denver.")]
     public void Standard_opening_does_not_commit_an_incomplete_phrase(string previous, string change)
     {
         Assert.Equal(0, StandardSpeechBreaks.Find(previous, previous + change, 0));
@@ -174,6 +205,9 @@ public sealed partial class LiveTranslationTests
     [InlineData("When we travel together", ", are we ready to leave?", "When we travel together")]
     [InlineData("Do they practice their new skills", " without reading the notes?", "Do they practice their new skills")]
     [InlineData("Do the staff still work at the station every single day", "? We are moving.", "Do the staff still work at the station every single day")]
+    [InlineData("Practical Geography 42", ": What makes a mountain?", "Practical Geography 42")]
+    [InlineData("The town is quiet", ". Everyone is sleeping.", "The town is quiet")]
+    [InlineData("We watched the kite", ". It was red.", "We watched the kite")]
     public async Task Standard_translates_stable_opening_without_waiting_an_extra_frame(
         string previous, string added, string phrase)
     {
@@ -186,13 +220,46 @@ public sealed partial class LiveTranslationTests
         await DraftAsync(socket, model, current);
         var first = await CaptionAsync(socket, 1, current, "translated", false);
         Assert.Equal(phrase, ReadPhrase(Assert.Single(factory.Upstream.Calls).Body));
-        var tail = added.TrimStart(',', '?', ' ');
+        var tail = added.TrimStart(',', '?', '.', ':', ' ');
         Assert.Equal(tail, current[first.GetProperty("sourceStart").GetInt32()..].Trim());
         await model.SendTextAsync(RecognitionFrame(current, true));
         await CaptionAsync(socket, 1, current, "translated", false);
         await CaptionAsync(socket, 1, current, "translatedtranslated", true);
         await FinishPreviewSessionAsync(socket, model);
         Assert.Equal([phrase, tail], factory.Upstream.Calls.Select(c => ReadPhrase(c.Body)));
+    }
+
+    [Theory]
+    [InlineData("We spoke to Capt", ". John Smith", ". John Smith")]
+    [InlineData("In an old", ", a", ", abandoned house, we found a map.")]
+    public async Task Standard_ambiguous_opening_waits_and_translates_the_whole_final_once(
+        string opening, string draft, string suffix)
+    {
+        using var factory = new LiveFactory();
+        using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
+        using var model = factory.StandardSocket;
+        using var socket = await OpenStandardAsync(factory, http, model);
+        await DraftAsync(socket, model, opening);
+        await DraftAsync(socket, model, opening + draft);
+        var full = opening + suffix;
+        await model.SendTextAsync(RecognitionFrame(full, true));
+        await CaptionAsync(socket, 1, full, "", false);
+        await CaptionAsync(socket, 1, full, "translated", true);
+        await FinishPreviewSessionAsync(socket, model);
+        Assert.Equal(full, ReadPhrase(Assert.Single(factory.Upstream.Calls).Body));
+    }
+
+    [Fact]
+    public void Standard_unconfirmed_comma_preserves_the_next_frames_timed_interruption()
+    {
+        var line = new StandardSpeechSentence(1, "zh");
+        const string opening = "In a small town";
+        const string interrupted = opening + ", the or";
+        Assert.Equal(0, line.Update(opening, false, 0));
+        Assert.Equal(0, line.Update(interrupted + " a new route", false, 0));
+        int end = line.Update(interrupted + " A new route opened.", false, interrupted.Length);
+        Assert.Equal(opening.Length + 1, end);
+        Assert.True(line.IsFastBoundary(end));
     }
 
     [Theory]
@@ -752,9 +819,11 @@ public sealed partial class LiveTranslationTests
         await CaptionAsync(socket, 1, prefix, "领证。", false);
 
         await SendSpeechSampleAsync(socket, model, 16000);
+        await ConfirmAudioProgressAsync(socket, model);
         await DraftAsync(socket, model, prefix + " We", "领证。");
         // 500 ms 时仍合并；再送 200 ms 原始音频，不靠等待墙钟或等终稿放行。
         await SendSpeechSampleAsync(socket, model, 6400);
+        await ConfirmAudioProgressAsync(socket, model);
         var draft = prefix + " We are";
         await DraftAsync(socket, model, draft, "领证。");
         await CaptionAsync(socket, 1, draft, "领证。展开地图。", false);

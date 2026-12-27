@@ -49,6 +49,8 @@ public sealed class DashScopeSpeechGateway
     {
         // 硬顶从进入中继开始计算，不能因等待 start 或上游握手而延长可用时长。
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(requestAborted);
+        using var tailBudget = standard is null ? null : new CancellationTokenSource();
+        if (standard is not null) standard.StopDeadline = tailBudget!.Token;
         timeout.CancelAfter(TimeSpan.FromSeconds(sessionSeconds));
         var usage = new SessionUsage(_options, store, database, userId, deviceId, quotaId, speechSource,
             sessionSeconds, standard is not null);
@@ -74,7 +76,7 @@ public sealed class DashScopeSpeechGateway
         finally
         {
             // 上游最后一条 usage 可能晚于 stop，且关流不能抢在超时提示之前。
-            var confirmed = await recognition.FinishAsync().ConfigureAwait(false);
+            var confirmed = await recognition.FinishAsync(tailBudget).ConfigureAwait(false);
             // 限时收尾失败时，仍在等待的句级翻译必须停在本连接，不能再写下一轮字幕。
             if (!confirmed) timeout.Cancel();
             result = usage.Complete();
@@ -174,7 +176,7 @@ public sealed class DashScopeSpeechGateway
             return SendFinishTaskAsync(upstream, ct);
         }
 
-        internal async Task<bool> FinishAsync()
+        internal async Task<bool> FinishAsync(CancellationTokenSource? tailBudget)
         {
             if (_upstream is null) return false;
             if (!_finishSent)
@@ -195,7 +197,10 @@ public sealed class DashScopeSpeechGateway
                 // v262：点结束时可能还欠一次稳定短句和一次尾段补译。仅标准模式留出这一次等待，
                 // 总时限仍短于客户端的收尾超时，旧识别通道不延长。
                 var grace = standard is null ? PumpGrace : PumpGrace + StandardSpeechTranslation.TranslationTimeout;
-                return _pump is not null && await _pump.WaitAsync(grace).ConfigureAwait(false) && _finishSent;
+                // 连续短答积压时，先停翻译请求，留出 200ms 写出已确认原文，不能误报尾句完整。
+                tailBudget?.CancelAfter(grace - TimeSpan.FromMilliseconds(200));
+                return _pump is not null && await _pump.WaitAsync(grace).ConfigureAwait(false)
+                    && _finishSent && standard?.TailTruncated != true;
             }
             catch (Exception ex) when (ex is TimeoutException or WebSocketException or IOException
                 or OperationCanceledException or JsonException or InvalidOperationException or FormatException)
@@ -303,6 +308,37 @@ public sealed class DashScopeSpeechGateway
         }
     }
 
+    private static async Task<WebSocketReceiveResult?> ReadUpstreamAsync(WebSocket client, WebSocket upstream,
+        StandardSpeechTranslation? standard, byte[] buffer, CancellationToken ct)
+    {
+        var reading = ReadFrameAsync(upstream, buffer, standard is not null, ct);
+        // 译文和识别帧只由下行循环写出。即使上游正停顿或分片未到齐，也能及时显示译文。
+        while (standard?.Pending is { } pending && await Task.WhenAny(pending, reading).ConfigureAwait(false) == pending)
+            await standard.CompleteReadyAsync(client, ct).ConfigureAwait(false);
+        return await reading.ConfigureAwait(false);
+    }
+
+    private static async Task<WebSocketReceiveResult?> ReadFrameAsync(WebSocket upstream, byte[] buffer,
+        bool standard, CancellationToken ct)
+    {
+        try
+        {
+            var frame = await upstream.ReceiveAsync(new ArraySegment<byte>(buffer), ct).ConfigureAwait(false);
+            return frame.MessageType == WebSocketMessageType.Close ? null : frame;
+        }
+        catch (Exception ex) when (standard && ex is WebSocketException or IOException)
+        {
+            // 识别连接异常关闭与收到 Close 一样，只保全此前收到的完整终稿。
+            return null;
+        }
+    }
+
+    private static JsonDocument? ReadEvent(MemoryStream buffer, bool standard)
+    {
+        try { return JsonDocument.Parse(buffer.GetBuffer().AsMemory(0, (int)buffer.Length)); }
+        catch (JsonException) when (standard) { return null; }
+    }
+
     private static async Task<bool> PumpUpstreamAsync(WebSocket client, WebSocket upstream, SessionUsage usage,
         StandardSpeechTranslation? standard, int rate, CancellationToken ct)
     {
@@ -313,36 +349,35 @@ public sealed class DashScopeSpeechGateway
         {
             while (upstream.State == WebSocketState.Open && !ct.IsCancellationRequested)
             {
-                var reading = upstream.ReceiveAsync(new ArraySegment<byte>(buffer), ct);
-                // v262：短句 MT 不得卡住原文。完成通知和识别帧由同一处串行写客户端，
-                // 即使上游正停顿，也不必等下一帧语音才显示已返回的译文。
-                // v269：短译完成可能紧接着派发下一片，仍复用同一次读取，不等识别器再说一句。
-                while (standard?.Pending is { } pending && await Task.WhenAny(pending, reading).ConfigureAwait(false) == pending)
-                    await standard.CompleteReadyAsync(client, ct).ConfigureAwait(false);
-                var received = await reading.ConfigureAwait(false);
-                if (received.MessageType == WebSocketMessageType.Close) return false;
+                var received = await ReadUpstreamAsync(client, upstream, standard, buffer, ct).ConfigureAwait(false);
+                if (received is null) break;
                 if (received.MessageType != WebSocketMessageType.Text) continue;
 
                 textBuffer.Write(buffer, 0, received.Count);
                 while (!received.EndOfMessage)
                 {
-                    received = await upstream.ReceiveAsync(new ArraySegment<byte>(buffer), ct).ConfigureAwait(false);
-                    if (received.MessageType != WebSocketMessageType.Text) break;
+                    received = await ReadUpstreamAsync(client, upstream, standard, buffer, ct).ConfigureAwait(false);
+                    if (received?.MessageType != WebSocketMessageType.Text) break;
                     textBuffer.Write(buffer, 0, received.Count);
                 }
+                if (received is null) break;
 
-                using var json = JsonDocument.Parse(textBuffer.GetBuffer().AsMemory(0, (int)textBuffer.Length));
+                using var json = ReadEvent(textBuffer, standard is not null);
+                if (json is null) break;
                 textBuffer.SetLength(0);
                 var root = json.RootElement;
                 if (root.Field("header").Field("event") is not { ValueKind: JsonValueKind.String } evt) continue;
-                if (evt.GetString() == "task-finished")
+                if (evt.GetString() is "task-finished" or "task-failed")
                 {
-                    if (standard is not null) await standard.FinishRecoveryAsync(client, ct).ConfigureAwait(false);
-                    return true;
+                    if (standard is not null) await standard.FinishPendingAsync(client, ct).ConfigureAwait(false);
+                    if (evt.GetString() == "task-finished") return true;
                 }
                 if (!await ForwardEventAsync(client, root, evt.GetString(), usage, standard, rate, ct).ConfigureAwait(false))
                     return false;
             }
+            // 上游主动关闭不代表客户端离开。保全已确认的原文和尾译，仍不发送正常结束确认。
+            if (standard is not null && client.State == WebSocketState.Open && !ct.IsCancellationRequested)
+                await standard.FinishPendingAsync(client, ct).ConfigureAwait(false);
         }
         catch (Exception) when (ct.IsCancellationRequested)
         {
@@ -376,8 +411,7 @@ public sealed class DashScopeSpeechGateway
                         await standard.SendCaptionAsync(client, id, text, done, usage.AudioSent, pausedWord, ct).ConfigureAwait(false);
                     }
                     if (progress is { } seconds)
-                        await SendTextAsync(client, JsonSerializer.Serialize(new { type = "usage", seconds }), ct)
-                            .ConfigureAwait(false);
+                        await standard.ReportProgressAsync(client, seconds, ct).ConfigureAwait(false);
                     break;
                 }
                 if (TryReadSentence(root, out var sentenceId, out var sentenceText, out var final))
