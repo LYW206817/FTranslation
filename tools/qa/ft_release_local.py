@@ -105,7 +105,8 @@ def write_once(path, data):
 
 def environment():
     # gh 用本机凭据管理器，OSS 桥接脚本只给 ossutil 注入专用密钥。
-    drop = {"GITHUB_TOKEN", "GH_TOKEN", "GITHUB RELEASE", "GH_DEBUG", "GH_HOST",
+    # 让 Windows PowerShell 自行发现内置模块，避免从 PowerShell 7 继承不兼容的模块路径。
+    drop = {"PSMODULEPATH", "GITHUB_TOKEN", "GH_TOKEN", "GITHUB RELEASE", "GH_DEBUG", "GH_HOST",
             "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_REPO", "GH_CONFIG_DIR",
             "OSS_ACCESS_KEY_ID", "OSS_ACCESS_KEY_SECRET", "OSS_SESSION_TOKEN", "GH_FORCE_TTY"}
     env = {k: v for k, v in os.environ.items() if k.upper() not in drop}

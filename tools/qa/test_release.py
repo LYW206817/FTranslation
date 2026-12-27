@@ -302,7 +302,7 @@ class WorkflowTests(unittest.TestCase):
             put(local.SIGN_HOME / filename, b"synthetic only")
         return self.args[:-4]
 
-    def prepare(self, guest=True):
+    def prepare(self, guest=False):
         release.main(self.args)
         if guest:
             proof = local.read_json(self.work / "guest.template.json")
@@ -353,7 +353,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual((self.fake.updates / remote.V2).read_bytes(), self.fake.before)
 
     def test_cross_project_tokens_do_not_reach_subprocesses(self):
-        names = ("GH_TOKEN", "GITHUB_TOKEN", "GITHUB RELEASE", "OSS_ACCESS_KEY_ID", "OSS_ACCESS_KEY_SECRET")
+        names = ("PSModulePath", "GH_TOKEN", "GITHUB_TOKEN", "GITHUB RELEASE", "OSS_ACCESS_KEY_ID", "OSS_ACCESS_KEY_SECRET")
         with patch.dict(local.os.environ, dict.fromkeys(names, "synthetic"), clear=True):
             environment = local.environment()
             self.assertFalse(set(names).intersection(environment))
@@ -503,11 +503,20 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("sign", self.fake.events)
         self.assertFalse((self.work / "version.json").exists())
 
-    def test_missing_guest_evidence_stops_before_push(self):
-        args = self.prepare(guest=False)
-        with self.assertRaisesRegex(Stop, "guest.json"):
+    def test_regular_publish_leaves_client_update_to_user(self):
+        release.main(self.prepare())
+        self.assertIn("manifest", self.fake.events)
+        self.assertFalse((self.work / "guest.json").exists())
+        self.assertIsNone(local.read_json(self.work / "result.json")["guest"])
+        self.assertIn("未附安装实测报告", (self.work / "result.md").read_text("utf-8"))
+
+    def test_explicit_install_report_is_bound_on_resume(self):
+        args = self.prepare(guest=True)
+        release.main(args)
+        self.assertTrue(local.read_json(self.work / "result.json")["guest"]["report"])
+        (self.work / "guest.json").unlink()
+        with self.assertRaises(Stop):
             release.main(args)
-        self.assertNotIn("push", self.fake.events)
 
     def test_review_digest_and_artifacts_frozen(self):
         args = self.prepare()
@@ -632,7 +641,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.fake.events, [])
 
     def test_guest_record_must_belong_to_this_package(self):
-        args = self.prepare()
+        args = self.prepare(guest=True)
         proof = local.read_json(self.work / "guest.json")
         for item in (dict(proof, setupSha256="0" * 64), dict(proof, report="../notes.txt"),
                      dict(proof, checks=dict(proof["checks"], cancel_keeps_old=False))):

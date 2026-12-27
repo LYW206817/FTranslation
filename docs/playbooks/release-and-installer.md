@@ -14,7 +14,7 @@
 
 给协作者的交接示例
 
-> 先读 AGENTS.md 和本手册，运行 `python -B tools/qa/release.py`。报出当前分支、源码版本、变更范围和阻塞项。获得本轮本地准备授权后使用默认的 Windows 自动签名。若签名身份核验失败、缺少真实 Windows 验收证据或外部授权，停在对应阶段。续跑沿用原候选、签名方式和审阅摘要。交付时列出实测结果、未验项、已写入渠道和报告路径。
+> 先读 AGENTS.md 和本手册，运行 `python -B tools/qa/release.py`。报出当前分支、源码版本、变更范围和阻塞项。获得本轮本地准备授权后使用默认的 Windows 自动签名。常规发布不运行安装包，不关闭、升级或卸载用户的客户端。把自动更新留给用户本人。签名身份核验失败或缺少外部授权时停在对应阶段。续跑沿用原候选、签名方式和审阅摘要。交付时列出实测结果、未验项、已写入渠道和报告路径。
 
 | 命令 | 实际作用 |
 | --- | --- |
@@ -22,19 +22,19 @@
 | `signer-check` | 只在需要核验正式签名身份时执行。本机解锁密钥并比对公钥指纹，不签名、不打包、不联网。 |
 | `prepare` | 只在干净的 `master` 上限定提交版本文件，执行正式测试、一次打包、摘要回填、自动签署 v2 清单和双源预检。可加 `--host` 顺接只读审阅。 |
 | `review` | 只读访问 GitHub、私有 OSS、官网、Pages 和 ECS，在本地保存切换前基线和审阅摘要。首次审阅与后续续跑共用这份基线。 |
-| `publish` | 唯一的生产写入入口。审核摘要、Windows 验收证据和六项授权均满足后才逐步发布。原命令可续跑。 |
+| `publish` | 唯一的生产写入入口。审核摘要和六项授权均满足后才逐步发布。原命令可续跑。 |
 | `verify` | 只读复核已发布候选的公开结果。不会修复或补写失败的渠道。 |
 
 ### 1. 先预览
 
-使用 Python 3.12 或更高版本、Git、Windows PowerShell、.NET 10 SDK、Inno Setup 6、GitHub CLI、OpenSSH、Chrome、Python Playwright 和 Pillow。确认当前用户已备好下文的发版凭据。大构建前核对磁盘空间和可复用的本机 Windows 验收环境；不要求启动虚拟机或 Windows Sandbox。
+使用 Python 3.12 或更高版本、Git、Windows PowerShell、.NET 10 SDK、Inno Setup 6、GitHub CLI、OpenSSH、Chrome、Python Playwright 和 Pillow。确认当前用户已备好下文的发版凭据。大构建前核对磁盘空间。日常发版无需测试安装目录或虚拟机。
 
 ```powershell
 python -B tools/qa/release.py
 python -B tools/qa/test_release.py -v
 ```
 
-第二条只在临时目录演练，Git、构建、签名和云端调用都使用合成数据。它不产生合格的实际 Windows 验收证据。只要求评估、预览或演练时到此为止。
+第二条只在临时目录演练，Git、构建、签名和云端调用都使用合成数据。只要求评估、预览或演练时到此为止。
 
 ### 2. 已获本地准备授权后
 
@@ -65,9 +65,9 @@ python -B tools/qa/release.py @prepare
 | 换用已批准的外部签名器 | 从第一次准备就同时指定 `--signer` 和 `--signer-sha256`。接口为 `signer.exe sign <signing.bin> <signature.b64>`，输出 ECDSA P-256、SHA-256、RFC 3279 DER 的 Base64。 |
 | 终端中断 | 沿用 `$work/state.json` 的 `source`、公开说明、协作工具名与签名方式。已有签名会重新验签。若工具已启动却没有签名文件，必须先核对中断原因，不会自动重签。 |
 
-签名方式与程序摘要随候选锁定。程序、仓库路径或公钥不匹配就停止，不会静默更换签名器。已签名的内容仍须通过本机 Windows 实际验收和独立的对外授权。不要把私钥、令牌、口令或解锁参数传给脚本。
+签名方式与程序摘要随候选锁定。程序、仓库路径或公钥不匹配就停止，不会静默更换签名器。公开前核对签名、生产基线和本次外部授权。不要把私钥、令牌、口令或解锁参数传给脚本。
 
-### 3. 审阅和 Windows 实际验收
+### 3. 审阅候选与渠道
 
 ```powershell
 python -B tools/qa/release.py review --version $v --host $ecs
@@ -75,7 +75,7 @@ python -B tools/qa/release.py review --version $v --host $ecs
 
 也可以在 `prepare` 命令末尾加 `--host $ecs`。ECS 须有 Python 3 和按需读写站点及 v2 文件的权限。SSH 主机密钥必须预先核准。核对 `review.json` 中的主仓原提交、更新仓原提交、目标主机和候选信息。用 `git log --oneline <原主仓提交>..HEAD` 逐项核对推送范围，检查 `before-site/` 与 `site/` 的差异。审阅摘要绑定了包、清单、站点、图片、本机 OSS 工具及切换前的基线，不能从另一版照抄。
 
-默认在获准的本机 Windows 上按下文执行真实安装、覆盖升级、取消、旧进程超时、浏览器与应用内下载策略、签名公钥及全量载荷验收。虚拟机和 Windows Sandbox 均为可选，不作为发版前置条件。使用专用测试安装目录及可恢复的旧版基线；涉及当前正常使用的安装、配置或数据时须事先取得授权，不得为通过验收覆盖或删除真实数据。比对 `payload-files.json`。记录实际测试环境、版本和结果；兼容现有发版工具，仍将报告留在 `$work/guest/`，复制 `guest.template.json` 为 `guest.json`，把 `report` 填成相对路径，如 `guest/验收.md`。只把有证据通过的 `checks` 项改为 `true`，其余保留 `false`。工具检查版本、安装包、载荷、公钥、检查项和报告文件，不替代实际操作或判断报告真伪。
+常规流程按提交范围准备唯一的正式安装包和更新签名，审阅通过后直接执行下方发布命令。自动核对构建结果、安装包、签名和渠道即可。不要启动安装包、关闭客户端、修改卸载登记、覆盖日常安装或代点更新。发布完成后由用户自行体验自动更新。
 
 ### 4. 取得本次六项外部授权后才执行
 
@@ -121,11 +121,11 @@ dotnet publish src/FastTranslation.App/FastTranslation.App.csproj -c Release -r 
 
 一次完整发版覆盖主仓 `main`、双仓 Release、私有 OSS 的新安装包、官网及双源 v2 签名清单。默认不上传 R2、不改历史包。发布前先审阅源提交与实际官网差异。脚本从版本提交构建正式包，随后仅回填 README 摘要和官网显示大小。记录中 `build` 是载荷来源，`final` 是主仓发布目标。**只打一次包**。两仓均先建草稿，待 CDN 可下载且附件一致后再公开，最后切换官网和两份清单。各渠道分别核验，中断后只能沿用同一版本、提交与摘要。
 
-各外部写操作须分别获授权。对最终安装包计算字节数和小写 SHA-256。如果选择使用 Authenticode，应先完成该签名再计算。v2 客户端强制验证项目 ECDSA P-256 清单签名，再校验安装包长度与 SHA-256。Windows 安全策略继续生效。浏览器手动下载可能带来源标记（MOTW）并出现未知发布者或 SmartScreen 提示。应用内下载由 HttpClient 写入本地，两条路径的来源标记、提示和拦截结果须分别在本机 Windows 实测。
+各外部写操作须分别获授权。对最终安装包计算字节数和小写 SHA-256。如果选择使用 Authenticode，应先完成该签名再计算。v2 客户端强制验证项目 ECDSA P-256 清单签名，再校验安装包长度与 SHA-256。Windows 安全策略继续生效。浏览器手动下载可能带来源标记（MOTW）并出现未知发布者或 SmartScreen 提示。应用内下载由 HttpClient 写入本地，单独安排下载策略测试时分别记录两条路径的来源标记、提示和拦截结果。
 
 1. 在本地准备纯 v2 草稿，根字段为 `schema`（`fasttranslation.update.v2`）、`payload`（`version/url/sha256/size/notes`）及空 `signature`。用 Core 同一规范化方法导出待签字节。仅在受控签名环境对字节作 ECDSA SHA-256 签名，返回 RFC 3279 DER 的 Base64，私钥留在签名环境。
-2. 合并签名，准备逐字节相同的两份 v2 清单。预检只读取文件，覆盖真实载荷 DLL 公钥、清单签名、最终包大小和哈希、该版本获准的下载 URL 和精确清单目的地。预检通过仍需实际 Windows 验收。
-3. 在本机 Windows 验证唯一的正式包，记录下文列明的安装与升级证据。按实际安装目录检查嵌入的正式 SPKI 指纹及部署清单全量载荷，排除有记录的 Inno 生成卸载文件。实际 Windows 测试和只读线上审阅都须在生产写入前完成。
+2. 合并签名，准备逐字节相同的两份 v2 清单。预检只读取文件，覆盖真实载荷 DLL 公钥、清单签名、最终包大小和哈希、该版本获准的下载 URL 和精确清单目的地。预检通过后按已授权的渠道发布。
+3. 核对唯一正式包、构建产物中的正式 SPKI 指纹与载荷清单，完成只读渠道审阅。常规发版直接进入下一步。
 4. 将已核对的提交快进推送至主仓 `main`。以禁止覆盖的方式将安装包上传到私有 OSS 的 `dl/FastTranslation-<ver>-Setup.exe`，已存在时只有整包大小和 SHA-256 相同才可复用。通过 `pkg.ftranslation.cn` 验证公网 HEAD、Range、整包摘要、无来源和外站分享。核对图片引用与实际内容。两仓各用本仓已核对的提交创建 Release 草稿，上传同一包。核对 `state=uploaded`、`digest`、正式标签和两仓的 `releases/latest`。准备官网和独立受信渠道的首装包及 SPKI 指纹核验材料。
 5. 备份两源和官网，官网和固定 Release 入口就绪后分别切换 Pages 和 ECS，各自实测后继续。唯一允许写入的清单目标是更新仓 `main:v2/version.json`（对应 `https://lyw206817.github.io/FTranslation-Updates/v2/version.json`）和 ECS `/var/www/fasttranslation-updates/v2/version.json`（对应 `https://ftranslation.cn/updates/v2/version.json`）。发布前回读旧主源 `https://ftranslation.cn/updates/version.json` 和旧 Pages `https://lyw206817.github.io/FTranslation-Updates/version.json`，逐源记录原始响应字节数与 SHA-256，并核对更新仓 `main:version.json` 的内容。每次生产清单写入前后（包括回退或停发）重复逐源回读，与各自的发布前基线比较。旧路径内容发生变化时，停止后续写入并记录差异。GitHub Contents 写入使用该 v2 文件的当前 blob SHA，Pages 的 600 秒仅作排查窗口。
 6. 发布后逐源回读比对 v2 字节与签名，分别回读两个旧源并对照各自基线，核对更新仓根清单未变。核对官网、两仓上架资产和下载对象摘要一致，记录结果。出现问题时分别回退两源到上一可用 v2 或停止两源，紧急时按授权停止坏包的下载对象和人工资产访问并保留原字节。已缓存或安装的副本需单独处置，已升级用户通过更高版本前滚。项目密钥丢失或疑似泄露先停发，再独立核验新锚并人工桥接。旧源和既有下载对象不可用于回写回退。
@@ -171,7 +171,11 @@ $package = @{ Setup=$setup; AppDll=$appDll; Manifest=$signedManifest; OtherManif
 # & ./tools/qa/publish-r2.ps1 -Action Verify @package
 ```
 
-### Windows 实际验收记录
+### 可选的 Windows 安装专项测试
+
+仅在单独要求安装专项测试时执行，常规发版无需提供 `guest.json`。测试使用专用环境。同一 Windows 账号的不同安装目录仍可能共用卸载登记和快捷方式，安装器也可能关闭同名进程。保护日常安装和用户数据。
+
+若单独完成整套测试，将报告保存在 `$work/guest/`，复制 `guest.template.json` 为 `guest.json`，填写相对报告路径和有证据的检查结果。若提供了记录，工具会核对版本、包、载荷、公钥、检查项与报告，续跑必须使用原记录。
 
 - 分别记录浏览器手动下载与应用内下载的文件来源标记、SmartScreen 或系统策略结果及用户看到的界面。遇到策略拒绝或用户取消时，记录是否启动 Setup，若未启动则注明无退出码。
 - 对已启动的 Setup，特别是静默更新失败、旧进程退出超时中止，记录退出码、实际界面或无界面、安装日志，以及旧进程和原目录是否保持。默认启动未生成 Setup 日志时，在获准的本机测试环境单独用相同场景与启动参数另加 `/LOG=<测试日志路径>` 复现，标注为补充诊断。
@@ -201,7 +205,7 @@ Start-Process -FilePath '.agents\design\FastTranslation-C4-Preview.exe' -WindowS
 ```
 
 - 预览默认跟随系统应用主题。按 F6 对比另一套配色，再按一次恢复。仅预览入口支持 `/UPGRADE` 模拟已有安装、`/NIGHT` 或 `/DAY` 指定配色、`/DPI=120` 等参数模拟布局。实际显示器缩放和系统主题须另行验证。
-- 选择目录后用原生控件验证路径和选项。预览停在实际安装前，进度、完成和启动选项只做界面演示。关闭时 Inno 可能返回取消码 2。拒绝静默预览，正式安装、覆盖升级、启动和卸载沿用 Windows 实际验收。
+- 选择目录后用原生控件验证路径和选项。预览停在实际安装前，进度、完成和启动选项只做界面演示。关闭时 Inno 可能返回取消码 2。拒绝静默预览，如需验证安装、覆盖升级、启动或卸载，请另行安排专项测试。
 
 ## 安装器(Inno Setup)已知边界
 
@@ -226,7 +230,7 @@ Start-Process -FilePath '.agents\design\FastTranslation-C4-Preview.exe' -WindowS
 - [ ] 已核准来源提交、公开说明和所有写入范围，`check-version.ps1` 核对过四处版本及包名。
 - [ ] 同一构建提交的 Release 构建零警告零错误，Debug 与 Release 全解决方案测试逐程序集通过，官网离线回归通过。
 - [ ] 唯一正式包在 `publish/dist/`，已签双清单、包名、长度、SHA-256、DLL 内嵌公钥和发布目标通过预检。
-- [ ] Windows 验收记录与实际候选匹配。官网差异、旧清单、原 v2 清单与站点文件已在本机留档。
+- [ ] 官网差异、旧清单、原 v2 清单与站点文件已在本机留档。
 - [ ] CDN 的公开下载、分段、来源及整包摘要通过，两仓 Release 标签与目标提交匹配，附件已上传且摘要一致。
 - [ ] 官网图片及按钮正确，公网两份 v2 清单与本地已验签文件字节相同，旧入口无变化。
 - [ ] 已保存结果与回退依据，按实际结论更新 IMPL 和月志。凭据、备份、日志和真实数据未进入 Git。

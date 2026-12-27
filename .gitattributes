@@ -9,3 +9,10 @@
 # 部署资产必须保持 LF：scp 会原样拷贝工作树，而且
 # bash 会拒绝以 CRLF 结尾的 shebang 行。
 deploy/* text eol=lf
+
+# 官网资源按文件字节校验摘要，Windows 检出也保持 LF。
+site/**/*.css text eol=lf
+site/**/*.js text eol=lf
+site/**/*.svg text eol=lf
+site/*.html text eol=lf
+site/*.txt text eol=lf

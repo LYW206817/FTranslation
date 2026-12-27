@@ -65,10 +65,10 @@ def plan(args):
         print(f"自动签名 | Windows 本机程序摘要通过 {signer['sha256'][:12]}，未解锁密钥")
     except Stop as exc:
         blockers.append(str(exc))
-    print("本地准备 → 安装与升级验收 / 只读审阅 → push、OSS、双仓 Release、官网、Pages v2、ECS v2 → 复核")
+    print("本地准备 → 只读审阅 → push、OSS、双仓 Release、官网、Pages v2、ECS v2 → 复核")
     for issue in blockers:
         print("阻塞 |", issue)
-    print("仅预览。未执行签名器、核验在线凭据或 Windows 实际验收证据，未修改文件、Git 或线上资源。")
+    print("仅预览。未执行签名器或核验在线凭据，未修改文件、Git 或线上资源。")
 
 
 @contextmanager
@@ -96,7 +96,11 @@ def guest_template(c):
 
 
 def guest_receipt(c):
-    evidence = read_json(c.work / "guest.json")
+    """常规发布不安装。仅在单独提供安装报告时绑定证据，续跑仍校验已锁定的记录。"""
+    path = c.work / "guest.json"
+    if not path.exists():
+        return None
+    evidence = read_json(path)
     expected = guest_template(c)
     require(all(evidence.get(k) == v for k, v in expected.items() if k not in ("checks", "report")),
             "Windows 验收记录与当前版本、安装包、载荷或 SPKI 不匹配")
@@ -175,7 +179,7 @@ def review(c, host):
         write_once(c.work / f"frozen-{key}.json", channels.decode(snapshot["frozen"][key]))
         print("旧清单", key, snapshot["legacy"][key]["size"], "B", snapshot["legacy"][key]["sha256"])
     print(f"包 SHA-256 {c.state['package']['sha256']}\n审阅摘要 {review_id(snapshot)}\n备份目录 {c.work}")
-    print("未执行任何对外写入。请核对网站差异、主仓推送范围、公开说明和实际 Windows 验收记录。")
+    print("未执行任何对外写入。请核对网站差异、主仓推送范围、公开说明和渠道目标。")
 
 
 def report(work, result):
@@ -189,7 +193,8 @@ def report(work, result):
              f"- v2 签名方式 {result['signing']['mode']}，签名程序 SHA-256 为 {result['signing'].get('sha256', '手工签名不适用')}。",
              f"- [官网]({channels.SITE}) 已回读，{result['images']} 个图片摘要通过，下载 HEAD、Range 及整包校验通过。",
              f"- [ECS]({MANIFESTS[0]}) 与 [Pages]({MANIFESTS[1]}) 同一份已验签清单，SHA-256 为 {result['manifest']}",
-             f"- Windows 实际验收证据由验收人提供，报告 SHA-256 为 {result['guest']['report']}。"]
+             (f"- 另附 Windows 安装实测报告，SHA-256 为 {result['guest']['report']}。"
+              if result["guest"] else "- 常规发布未附安装实测报告，客户端更新由用户自行体验。")]
     for repo, release_id in result["releases"].items():
         lines.append(f"- [{repo}](https://github.com/{repo}/releases/tag/v{v}) Release {release_id}，标签、latest 和附件通过。")
     for config, tests in result["checks"].items():
@@ -310,7 +315,7 @@ class Delivery:
             if not (self.c.work / "result.md").exists():
                 report(self.c.work, finished)
             return
-        self.journal("开始或续跑，Windows 验收证据与候选一致")
+        self.journal("开始或续跑，已核对安装实测报告" if evidence else "开始或续跑，常规发布不执行本机安装")
         self.gate()
         clean_master(self.targets[SOURCE])
         channels.push_source(self.c, self.snapshot["source"])

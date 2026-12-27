@@ -59,7 +59,7 @@ try
                 if (stream.Length != published.SizeBytes || Convert.ToHexStringLower(SHA256.HashData(stream)) != published.Sha256)
                     throw new InvalidDataException("Final Setup size or SHA-256 does not match the signed manifest.");
             }
-            Console.WriteLine("PRECHECK-PASS. DistributionReady=false. Isolated guest validation and publication approval are separate.");
+            Console.WriteLine("PRECHECK-PASS. DistributionReady=false. Publication requires separate approval.");
             break;
 
         case ["check-published", var expectedManifest, var expectedAssembly, var expectedPin]:
