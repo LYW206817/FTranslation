@@ -32,14 +32,17 @@ public sealed class TranslationService
 
     /// <summary>划词与手动输入共用一条交互文本通道。</summary>
     public Task<TranslationResult> TranslateAsync(string text, AppSettings settings, CancellationToken external = default) =>
-        TranslateAsync(text, settings, TranslationWorkload.Text, external);
+        TranslateAsync(text, settings, TranslationWorkload.Text, preserveLines: false, external);
+
+    internal Task<TranslationResult> TranslateSelectionAsync(string text, AppSettings settings, CancellationToken cancellationToken) =>
+        TranslateAsync(text, settings, TranslationWorkload.Text, preserveLines: true, cancellationToken);
 
     /// <summary>截图识别出的文字沿用词库、缓存和登录策略，由截图调用方控制取消。</summary>
     public Task<TranslationResult> TranslateScreenshotAsync(string text, AppSettings settings, CancellationToken external = default) =>
-        TranslateAsync(text, settings, TranslationWorkload.Screenshot, external);
+        TranslateAsync(text, settings, TranslationWorkload.Screenshot, preserveLines: false, external);
 
     private Task<TranslationResult> TranslateAsync(string text, AppSettings settings, TranslationWorkload workload,
-        CancellationToken external)
+        bool preserveLines, CancellationToken external)
     {
         Task<TranslationResult> Reject(TranslationError error, string? from = null, string? to = null) =>
             Task.FromResult(new TranslationResult(text, string.Empty, from ?? settings.SourceLanguage,
@@ -48,7 +51,8 @@ public sealed class TranslationService
         if (_canTranslate is { } canTranslate && !canTranslate())
             return Reject(TranslationError.SignInRequired());
 
-        var normalized = TextNormalization.Normalize(text);
+        // 划词长文整篇翻译，保留段落边界参与请求和缓存键，避免与单行文本串用结果。
+        var normalized = preserveLines ? NormalizeParagraphs(text) : TextNormalization.Normalize(text);
         if (!TextNormalization.IsMeaningful(normalized))
             return Reject(new TranslationError(TranslationErrorCode.InvalidResponse, "没有可翻译的文本"));
         if (normalized.Length > TranslationRequest.MaxInputLength)
@@ -82,6 +86,15 @@ public sealed class TranslationService
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(external);
         ReplaceInteractive(workload, cancellation);
         return RunAsync(request, cacheKey, cancellation);
+    }
+
+    private static string NormalizeParagraphs(string text)
+    {
+        // 与结果卡阅读区统一换行规则，再判断单行，避免 Unicode 分隔符被当成普通空白或丢弃。
+        var canonical = text.ReplaceLineEndings("\n");
+        if (!canonical.Contains('\n')) return TextNormalization.Normalize(canonical);
+        var lines = canonical.Split('\n').Select(TextNormalization.Normalize);
+        return System.Text.RegularExpressions.Regex.Replace(string.Join('\n', lines).Trim(), "\n{3,}", "\n\n");
     }
 
     private TranslationResult? LookupDictionary(string normalized, string source, string target)

@@ -306,6 +306,44 @@ public class SelectionCoordinatorTests
     }
 
     [Fact]
+    public async Task ParagraphSelection_KeepsBreaksInOneRequestAndDoesNotShareFlattenedCache()
+    {
+        var presenter = new FakePresenter();
+        var provider = new FakeProvider();
+        var service = new TranslationService(provider);
+        using var coordinator = new SelectionCoordinator(new FakeCapture(), presenter, service, AppSettings.Default);
+        var source = new CapturedSelection("first   line  \r\n\r\n  \r\n next line", [], default, CaptureMethod.UiAutomation,
+            "editor", 17, [2], true);
+        await coordinator.TranslateCapturedAsync(source);
+        await coordinator.TranslateCapturedAsync(source with { Text = "first line next line" });
+        await coordinator.TranslateCapturedAsync(source);
+        Assert.Equal(["loading", "card:译:first line\n\nnext line", "loading", "card:译:first line next line",
+            "loading", "card:译:first line\n\nnext line"], presenter.Shown);
+        Assert.Equal(2, provider.Calls);
+    }
+
+    [Theory]
+    [InlineData("\u2028")]
+    [InlineData("\u2029")]
+    [InlineData("\u0085")]
+    [InlineData("\f")]
+    public async Task UnicodeSelectionBreaks_ShareLineFeedCacheButNotSingleLineCache(string separator)
+    {
+        var presenter = new FakePresenter();
+        var provider = new FakeProvider();
+        var service = new TranslationService(provider);
+        using var coordinator = new SelectionCoordinator(new FakeCapture(), presenter, service, AppSettings.Default);
+        var source = new CapturedSelection("first second", [], default, CaptureMethod.UiAutomation,
+            "editor", 17, [2], true);
+        await coordinator.TranslateCapturedAsync(source);
+        await coordinator.TranslateCapturedAsync(source with { Text = $"first{separator}second" });
+        await coordinator.TranslateCapturedAsync(source with { Text = "first\nsecond" });
+        Assert.Equal(["loading", "card:译:first second", "loading", "card:译:first\nsecond",
+            "loading", "card:译:first\nsecond"], presenter.Shown);
+        Assert.Equal(2, provider.Calls);
+    }
+
+    [Fact]
     public async Task EmptyCapture_Notifies_WhenFallbackDisabled()
     {
         var capture = new FakeCapture();

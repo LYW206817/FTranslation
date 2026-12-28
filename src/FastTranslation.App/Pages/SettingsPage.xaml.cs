@@ -215,6 +215,13 @@ public partial class SettingsPage : UserControl
         ExclusionHint.Visibility = Visibility.Collapsed;
     }
 
+    internal void RefreshTargetLanguage(string previous)
+    {
+        // 划词切换语言时仅同步未改过的下拉框，保留用户正在编辑的设置草稿。
+        if (TargetCombo.SelectedItem is ComboBoxItem { Tag: string current } && current == previous)
+            SelectTag(TargetCombo, _settings.TargetLanguage);
+    }
+
     private void TargetCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         // 没有额外处理；到「保存」时才落盘

@@ -35,6 +35,12 @@ public partial class MainWindow
     /// <summary>FT_UITEST 探针与侧栏共用同一首页，即使探针在页面显示前读控件。</summary>
     public MainPage PageHome => (MainPage)Build(MainPageId.Home);
 
+    internal void RefreshTargetLanguage(string previous)
+    {
+        if (_pages.GetValueOrDefault(MainPageId.Home) is MainPage home) home.RefreshTargetLanguage();
+        CachedSettings?.RefreshTargetLanguage(previous);
+    }
+
     /// <summary>工具条也可以先于语音页启动会话，懒加载时要补上锁定状态。</summary>
     public void SetSpeechTargetLocked(bool locked)
     {
@@ -315,7 +321,10 @@ public partial class MainWindow
             case NotesPage notes: notes.Reload(); break;
             case ReviewPage review: review.Reload(); break;
             case DocumentPage document: document.Reload(); break;
-            case MainPage home: home.RefreshKeyStatus(); break;
+            case MainPage home:
+                home.RefreshTargetLanguage();
+                home.RefreshKeyStatus();
+                break;
         }
     }
 }

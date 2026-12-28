@@ -202,6 +202,22 @@ public class TranslationServiceDictionaryTests
         ["banks"], ["四级"]);
 
     [Fact]
+    public async Task SelectionDictionaryLanguagesResolveLikeOnlineResultsOnCacheHitsAndMisses()
+    {
+        using var provider = new FakeProvider();
+        var service = new TranslationService(provider, new FakeLexicon(Bank()));
+        foreach (var fromCache in new[] { false, true })
+        {
+            var result = await service.TranslateSelectionAsync("bank", Settings(), CancellationToken.None);
+            Assert.NotNull(result.Dictionary);
+            Assert.Equal(fromCache, result.FromCache);
+            Assert.Equal("英语", LanguageCatalog.DisplayNameForApiName(result.SourceLanguage));
+            Assert.Equal("中文(简体)", LanguageCatalog.DisplayNameForApiName(result.TargetLanguage));
+        }
+        Assert.Equal(0, provider.Calls);
+    }
+
+    [Fact]
     public async Task Single_word_hits_the_lexicon_without_calling_the_provider()
     {
         var provider = new FakeProvider();

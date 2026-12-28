@@ -7,6 +7,88 @@ namespace FastTranslation.Platform.Windows.Tests;
 public class WriteBackValidationTests
 {
     [Theory]
+    [InlineData("第一行\r\n第二行", false)]
+    [InlineData("a\nb", false)]
+    [InlineData("a\tb", false)]
+    [InlineData("text\0", false)]
+    [InlineData("正常输入🙂", true)]
+    public void BrowserTypingUsesVerifiedHostEvenWhenFocusCannotBeReadAgain(string text, bool allowed)
+    {
+        var host = new BrowserEditRange("before", "source", "after");
+        Assert.Equal(allowed, WriteBackService.CanTypeUnicode(host, text));
+        Assert.True(WriteBackService.CanTypeUnicode(null, text));
+    }
+
+    [Fact]
+    public void BrowserSnapshotRequiresCompleteUnchangedContent()
+    {
+        Assert.Null(BrowserEditRange.FromParts("first second", "first ", "second", " extra"));
+        Assert.Null(BrowserEditRange.FromParts("first second", "", "second", ""));
+        var atLimit = new string('a', BrowserEditRange.MaxEditorLength - 1);
+        Assert.NotNull(BrowserEditRange.FromParts(atLimit + "b", atLimit, "b", ""));
+        Assert.Null(BrowserEditRange.FromParts(atLimit + "bc", atLimit, "b", "c"));
+    }
+
+    [Fact]
+    public void BrowserWriteCapacityIsCheckedBeforeTheFirstBatch()
+    {
+        var editor = new BrowserEditRange(new string('a', 65000), new string('b', 60), new string('c', 440));
+        Assert.False(editor.FitsWrite(new string('x', 200), insert: true));
+        Assert.False(editor.FitsWrite(new string('x', 200), insert: false));
+        var remaining = new string('x', 34) + "🙂";
+        Assert.True(editor.FitsWrite(remaining, insert: true));
+        Assert.False(editor.FitsWrite(remaining + "x", insert: true));
+        Assert.True(editor.FitsWrite(editor.Selected + remaining, insert: false));
+        Assert.False(editor.FitsWrite(editor.Selected + remaining + "x", insert: false));
+    }
+
+    [Fact]
+    public void MultiParagraphSelectionBelongsToTheFocusedEditableHost()
+    {
+        var first = new System.Windows.Rect(21, 40, 108, 24);
+        var second = new System.Windows.Rect(21, 64, 98, 24);
+        var leaf = new UiaSelection("first line", [first], 17, [1], false) { IsUnverifiedEditor = true };
+        var host = new UiaSelection("first line\nnext line", [first, second], 17, [2], true);
+        Assert.Same(host, UiaSelectionReader.MergeSelection(leaf, host, focusedBrowserEdit: true));
+        Assert.Same(host, UiaSelectionReader.MergeSelection(leaf with { Text = "next line", Rects = [second] },
+            host, focusedBrowserEdit: true));
+        Assert.False(UiaSelectionReader.MergeSelection(leaf, host).IsWritable);
+        Assert.False(UiaSelectionReader.MergeSelection(leaf with { HasReadOnlyRange = true }, host, true).IsWritable);
+        Assert.False(UiaSelectionReader.MergeSelection(leaf with { Text = "different" }, host, true).IsWritable);
+        Assert.False(UiaSelectionReader.MergeSelection(leaf with { Rects = [new(21, 120, 108, 24)] }, host, true).IsWritable);
+    }
+
+    [Fact]
+    public void BrowserCaretMustBeExactlyAfterTheSameOccurrenceInAnUnchangedEditor()
+    {
+        var selection = new BrowserEditRange("hello\n", "hello", " world");
+        Assert.True(selection.IsEnd(new("hello\nhello", "", " world")));
+        Assert.False(selection.IsEnd(new("hello", "", "\nhello world")));
+        Assert.False(selection.IsEnd(new("hello\nhello ", "", "world")));
+        Assert.False(selection.IsEnd(new("hello\nhello", " ", "world")));
+        Assert.False(selection.IsEnd(new("hello\nhello", "", " changed")));
+        Assert.False(selection.IsEnd(new("hello hello", "", " world")));
+        Assert.False(selection.IsEnd(new("", "", "hello\nhello world")));
+    }
+
+    [Fact]
+    public void BrowserWriteMustChangeTheRequestedSiteAndPreserveBothSides()
+    {
+        var selection = new BrowserEditRange("你好\n", "hello", " world");
+        Assert.True(selection.MatchesWrite("你好\n你好 world", "你好", insert: false));
+        Assert.True(selection.MatchesWrite("你好\nhello你好 world", "你好", insert: true));
+        Assert.False(selection.MatchesWrite("你好\nhello world", "你好", insert: false));
+        Assert.False(selection.MatchesWrite("你好\n你好 world", "你好", insert: true));
+        Assert.False(selection.MatchesWrite("你好\n你好", "你好", insert: false));
+        Assert.True(selection.MatchesWrite("你好\n第一段\n第二段 world", "第一段\r\n\r\n第二段", insert: false));
+        Assert.False(selection.MatchesWrite("你好\n第一段第二段 world", "第一段\n\n第二段", insert: false));
+        Assert.True(selection.CanContinueTyping(new("你好\nhello第一段", "", " world"), "第一段", insert: true));
+        Assert.True(selection.CanContinueTyping(new("你好\n第一段", "", " world"), "第一段", insert: false));
+        Assert.False(selection.CanContinueTyping(new("你好\n第一", "", "段 world"), "第一段", insert: false));
+        Assert.False(selection.CanContinueTyping(new("你好\n第一段", " ", "world"), "第一段", insert: false));
+    }
+
+    [Theory]
     [InlineData("hello world", "hello  world")]     // 空白折叠
     [InlineData("a\r\nb", "a b")]                  // 换行读回时变成空格
     [InlineData("  trim me  ", "trim me")]

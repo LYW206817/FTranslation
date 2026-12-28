@@ -106,9 +106,9 @@ public sealed class SelectionCoordinator : IDisposable
             }
 
             _presenter.ShowLoading(selection.Text, selection);
-            var result = await _translation.TranslateAsync(selection.Text, settings, cts.Token);
+            var result = await _translation.TranslateSelectionAsync(selection.Text, settings, cts.Token);
             if (cts.Token.IsCancellationRequested) return;
-            _presenter.ShowCard(result, selection);
+            _presenter.ShowCard(result with { RequestText = selection.Text }, selection);
         }
         catch (OperationCanceledException)
         {

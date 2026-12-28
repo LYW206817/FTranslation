@@ -126,7 +126,7 @@ public static class LanguageCatalog
     /// <summary>Qwen-MT 要求英文语言名；查不到时回落到语言码本身。</summary>
     public static string ToApiName(string code) => TryGet(code, out var info) ? info.ApiName : code;
 
-    /// <summary>结果卡显示用：把接口返回的英文语言名换回 zh-CN 标签；查不到时原样返回。</summary>
+    /// <summary>词典返回语言码，在线翻译返回英文语言名。结果卡统一显示本地名称，未知值原样保留。</summary>
     public static string DisplayNameForApiName(string apiName) =>
-        ByApiName.TryGetValue(apiName, out var info) ? info.DisplayName : apiName;
+        TryGet(apiName, out var info) || ByApiName.TryGetValue(apiName, out info) ? info.DisplayName : apiName;
 }

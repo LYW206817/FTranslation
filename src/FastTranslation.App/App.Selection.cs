@@ -34,6 +34,8 @@ public partial class App
         _card.ReplaceRequested += OnReplaceRequested;
         _card.InsertRequested += OnInsertRequested;
         _card.SaveRequested += OnSaveRequested;
+        _card.TargetLanguageRequested += OnCardLanguageRequested;
+        _card.RetryRequested += RetrySelection;
         _card.Dismissed += HideSelectionWindows;
 
         _capture = new WindowsSelectionCapture(
@@ -262,6 +264,23 @@ public partial class App
             TriggerKind.Hotkey, point, fgHandle, fgProcess, Environment.TickCount64));
     }
 
+    private void OnCardLanguageRequested(string code)
+    {
+        if (_coordinator is null || _lastSelection.Text.Length == 0 || code == _settings.TargetLanguage) return;
+        if (code != "auto" && !LanguageCatalog.TryGet(code, out _)) return;
+        var previous = _settings.TargetLanguage;
+        _settings.TargetLanguage = code;
+        _mainWindow?.RefreshTargetLanguage(previous);
+        if (!_settingsService.TrySave(_settings)) ToastWindow.Show("翻译方向仅本次生效，未能保存到本机。");
+        _ = _coordinator.TranslateCapturedAsync(_lastSelection);
+    }
+
+    private void RetrySelection()
+    {
+        if (_coordinator is not null && _lastResult is { Error: not null } && _lastSelection.Text.Length > 0)
+            _ = _coordinator.TranslateCapturedAsync(_lastSelection);
+    }
+
     private void OnCopyRequested()
     {
         if (_lastResult is { Succeeded: true })
@@ -269,7 +288,7 @@ public partial class App
             try
             {
                 ClipboardService.SetText(_lastResult.TranslatedText);
-                _card?.Hide();
+                _card?.ShowCopied();
             }
             catch (COMException)
             {
@@ -313,26 +332,27 @@ public partial class App
             if (ReferenceEquals(_writeBackCts, cts)) _writeBackCts = null;
         }
         if (cts.IsCancellationRequested || !ReferenceEquals(result, _lastResult)) return;
+        _card?.CompleteWriteBack(outcome, result, source, ResultDirection(result));
         if (outcome is WriteBackOutcome.Replaced or WriteBackOutcome.Inserted)
         {
-            _card?.ShowWriteBackSuccess(outcome == WriteBackOutcome.Replaced);
+            // 请求前已收起卡片。成功只结束本次会话，不再打断原输入框。
+            _lastResult = null;
+            _lastSelection = CapturedSelection.Empty(default);
             return;
         }
 
-        var message = outcome switch
-        {
-            WriteBackOutcome.AbortedForeground => "原窗口已失去焦点，可复制译文",
-            WriteBackOutcome.AbortedValidation => "原选区已变化，请重新划选或复制译文",
-            _ => "未能确认写入结果，请检查原文或复制译文",
-        };
-        _card?.ShowWriteBackFailure(result, source, ResultDirection(result), message);
+        // 切换译文语言也不能再向已失效的选区写入。
+        _lastSelection = source with { IsWritable = false, IsUnverifiedEditor = false };
     }
 
     public void ShowLoading(string previewText, CapturedSelection source)
     {
+        // 首次翻译和连续改方向都复用同一选区，只有成功结果才能提供复制、保存或写回。
+        _lastSelection = source;
         _lastResult = null;
         _toolbar?.Hide();
-        _card?.ShowLoading(previewText, source);
+        var target = LanguagePolicy.DetectTarget(TextNormalization.Normalize(previewText), _settings.TargetLanguage);
+        _card?.ShowLoading(previewText, source, FormatDirection(_settings.SourceLanguage, previewText, target));
     }
 
     public void ShowCard(TranslationResult result, CapturedSelection source)
@@ -343,14 +363,24 @@ public partial class App
         _card?.ShowResult(result, source, ResultDirection(result), _settings.WriteBackEnabled);
     }
 
-    private string? ResultDirection(TranslationResult result) => result.Succeeded
-        ? $"{SourceLanguageDetector.DisplaySource(_settings.SourceLanguage, result.RequestText)} → {LanguageCatalog.DisplayNameForApiName(result.TargetLanguage)}"
-        : null;
+    private string? ResultDirection(TranslationResult result)
+    {
+        if (!result.Succeeded) return null;
+        // 本地词典能确定单词的源语言，在线翻译的自动模式仍按原文置信度显示。
+        var source = result.Dictionary is null ? _settings.SourceLanguage : result.SourceLanguage;
+        return FormatDirection(source, result.RequestText, result.TargetLanguage);
+    }
 
-    public void ShowTransientError(string message) => _card?.ShowResult(
-        new TranslationResult(string.Empty, string.Empty, "auto", "auto", string.Empty, 0, false)
-        { Error = new TranslationError(TranslationErrorCode.Unknown, message) },
-        CapturedSelection.Empty(WindowsSelectionCapture.CurrentCursorPoint()));
+    private static string FormatDirection(string source, string text, string target) =>
+        $"{SourceLanguageDetector.DisplaySource(source, text)} → {LanguageCatalog.DisplayNameForApiName(target)}";
+
+    public void ShowTransientError(string message)
+    {
+        _lastResult = null;
+        _card?.ShowResult(new TranslationResult(string.Empty, string.Empty, "auto", "auto", string.Empty, 0, false)
+            { Error = new TranslationError(TranslationErrorCode.Unknown, message) },
+            CapturedSelection.Empty(WindowsSelectionCapture.CurrentCursorPoint()));
+    }
 
     public void HideCard() => _card?.Hide();
 }

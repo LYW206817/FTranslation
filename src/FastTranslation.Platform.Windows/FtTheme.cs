@@ -12,6 +12,9 @@ internal static class FtTheme
     internal static class Keys
     {
         internal const string Brand = "FtBrandBrush";
+        internal const string BrandText = "FtBrandTextBrush";
+        internal const string MarkBlue = "FtMarkBlueBrush";
+        internal const string MarkMint = "FtMarkMintBrush";
         internal const string BrandHover = "FtBrandHoverBrush";
         internal const string BrandPressed = "FtBrandPressedBrush";
         internal const string BrandFill = "FtBrandFillBrush";
@@ -64,6 +67,9 @@ internal static class FtTheme
     {
         var p = ThemePalette.Active;
         Set(resources, Keys.Brand, p.Brand);
+        Set(resources, Keys.BrandText, p.BrandText);
+        Set(resources, Keys.MarkBlue, ThemePalette.MarkBlue);
+        Set(resources, Keys.MarkMint, ThemePalette.MarkMint);
         Set(resources, Keys.BrandHover, p.BrandHover);
         Set(resources, Keys.BrandPressed, p.BrandPressed);
         Set(resources, Keys.BrandFill, p.BrandFill);

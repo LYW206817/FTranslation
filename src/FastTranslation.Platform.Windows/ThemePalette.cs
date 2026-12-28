@@ -115,6 +115,10 @@ public static class ThemePalette
     public const string LakeSetting = "lake";
     public const string VioletSetting = "violet";
 
+    // 图标与双曲线沿用品牌标识，独立于用户选择的操作强调色。
+    internal static string MarkBlue => Current == AppTheme.Dark ? "#749DFF" : "#2961EE";
+    internal static string MarkMint => Current == AppTheme.Dark ? "#43E3BD" : "#00A78F";
+
 
     // v83：品牌蓝换成偏 azure 的电光蓝。原先的 #2562FF 是钴蓝，与强调色里的湖蓝、
     // 紫罗兰放在一起时色相区分不够。白字压 #3B6BF0 是 4.62:1（旧值 4.92:1），

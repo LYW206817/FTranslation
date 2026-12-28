@@ -22,9 +22,7 @@ public partial class MainPage : UserControl
     private readonly ISecretStore _secrets;
     private readonly AccountCoordinator _account;
     private CancellationTokenSource? _translateCts;
-    private string? _lastSource;      // 产出当前结果的那一对原文，按原样保存
-    private string? _lastTarget;
-    private FastTranslation.Core.Lexicon.DictionaryEntry? _lastDictionary;
+    private TranslationResult? _lastResult;
     private long _resultGeneration;
 
     /// <summary>「配置 Key」需要设置页，但页面不能自己切换页面。</summary>
@@ -58,14 +56,15 @@ public partial class MainPage : UserControl
         {
             TargetCombo.Items.Add(new ComboBoxItem { Content = lang.DisplayName, Tag = lang.Code });
         }
-        SelectTag(string.IsNullOrEmpty(_settings().TargetLanguage) ? "auto" : _settings().TargetLanguage);
+        RefreshTargetLanguage();
         ModelLabel.Text = _settings().Model;
         HotkeyHint.Text = "划词热键 " + _settings().Hotkey;
         RefreshKeyStatus();
     }
 
-    private void SelectTag(string tag)
+    internal void RefreshTargetLanguage()
     {
+        var tag = _settings().TargetLanguage;
         for (var i = 0; i < TargetCombo.Items.Count; i++)
         {
             if (TargetCombo.Items[i] is ComboBoxItem item && (string)item.Tag == tag)
@@ -143,9 +142,8 @@ public partial class MainPage : UserControl
             SaveButton.IsEnabled = true;
             ClearResultButton.IsEnabled = true;
             UpdateClearAvailability();
-            _lastSource = text;
-            _lastTarget = result.TranslatedText;
-            _lastDictionary = result.Dictionary;
+            // 划词和设置页都能改变下一次翻译的方向，保存仍须绑定当前译文和未经规范化的原文。
+            _lastResult = result with { RequestText = text };
         }
         catch (Exception)
         {
@@ -172,9 +170,7 @@ public partial class MainPage : UserControl
         SaveButton.IsEnabled = false;
         ClearResultButton.IsEnabled = true;
         UpdateClearAvailability();
-        _lastSource = null;
-        _lastTarget = null;
-        _lastDictionary = null;
+        _lastResult = null;
     }
 
     private void ShowTranslationError(string message)
@@ -217,9 +213,7 @@ public partial class MainPage : UserControl
     private void ResetResult()
     {
         _resultGeneration++;
-        _lastSource = null;
-        _lastTarget = null;
-        _lastDictionary = null;
+        _lastResult = null;
         ReadResult.SetText(null);
         ResultBlock.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimaryBrush");
         ResultBlock.Text = ResultPlaceholder;
@@ -248,7 +242,7 @@ public partial class MainPage : UserControl
 
     private async void SaveButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!SaveButton.IsEnabled || _lastSource is null || _lastTarget is null) return;
+        if (!SaveButton.IsEnabled || _lastResult is not { } result) return;
         var resultGeneration = _resultGeneration;
         var accountGeneration = _account.SessionGeneration;
         SaveButton.IsEnabled = false;
@@ -256,18 +250,17 @@ public partial class MainPage : UserControl
         SaveButton.Content = "保存中…";
         try
         {
-            var settings = _settings();
             // 首页不指定分类，交给服务端判断；来源就是本程序，不额外记录。
             var saved = await _account.SaveNoteAsync(
                 kind: null,
-                sourceText: _lastSource,
-                targetText: _lastTarget,
-                sourceLang: LanguageOrAuto(settings.SourceLanguage),
-                targetLang: LanguageOrAuto(settings.TargetLanguage),
-                model: settings.Model,
+                sourceText: result.RequestText,
+                targetText: result.TranslatedText,
+                sourceLang: LanguageOrAuto(result.SourceLanguage),
+                targetLang: LanguageOrAuto(result.TargetLanguage),
+                model: result.Model,
                 originApp: string.Empty,
                 cancellationToken: CancellationToken.None,
-                dictionary: _lastDictionary);
+                dictionary: result.Dictionary);
 
             // 切账号后不能提示前一个账号的结果；只切了译文时仍可提示保存成功。
             var sameResult = resultGeneration == _resultGeneration;

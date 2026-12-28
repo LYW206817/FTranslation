@@ -121,7 +121,7 @@ public sealed class UiaSelectionReader
         catch (Exception ex) when (UiaEditor.IsProviderError(ex)) { return null; }
     }
 
-    private static UiaSelection? ReadElement(AutomationElement hit, string process, long hwnd)
+    internal static UiaSelection? ReadElement(AutomationElement hit, string process, long hwnd)
     {
         UiaSelection? leaf = null;
         var element = hit;
@@ -136,7 +136,7 @@ public sealed class UiaSelectionReader
                 var selection = Snapshot(pattern, element, process, hwnd);
                 if (candidate && selection is not null)
                 {
-                    return MergeSelection(leaf, selection);
+                    return MergeSelection(leaf, selection, leaf is not null && BrowserEditRange.IsFocusedEdit(element));
                 }
                 if (selection is { Text.Length: > 0 }) leaf ??= selection;
                 if (leaf is { IsUnverifiedEditor: true }) depth = UiaEditor.MaxParentDepth;
@@ -152,10 +152,15 @@ public sealed class UiaSelectionReader
     }
 
     // 只有 ValuePattern 的编辑宿主也要保留内层已读到的文字和位置，不能凭此恢复写回。
-    internal static UiaSelection MergeSelection(UiaSelection? leaf, UiaSelection host)
+    internal static UiaSelection MergeSelection(UiaSelection? leaf, UiaSelection host, bool focusedBrowserEdit = false)
     {
         if (leaf is { HasReadOnlyRange: true }) return leaf;
         if (leaf is null || host.IsWritable && host.Text == leaf.Text) return host;
+        // Chromium 的内层 Text 只能返回当前节点的一段。必须同时命中宿主选区的文字和位置。
+        if (focusedBrowserEdit && host.IsWritable && leaf.IsUnverifiedEditor && leaf.Text.Length > 0
+            && host.SourceWindowHandle == leaf.SourceWindowHandle && host.Text.Contains(leaf.Text, StringComparison.Ordinal)
+            && leaf.Rects.Count > 0 && leaf.Rects.All(part => host.Rects.Any(rect => rect.IntersectsWith(part))))
+            return host;
         if (host.IsUnverifiedEditor) return host with { Text = leaf.Text, Rects = leaf.Rects };
         return host.IsWritable ? leaf : leaf with { IsUnverifiedEditor = false };
     }
