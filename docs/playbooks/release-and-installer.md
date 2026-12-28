@@ -205,12 +205,14 @@ Start-Process -FilePath '.agents\design\FastTranslation-C4-Preview.exe' -WindowS
 ```
 
 - 预览默认跟随系统应用主题。按 F6 对比另一套配色，再按一次恢复。仅预览入口支持 `/UPGRADE` 模拟已有安装、`/NIGHT` 或 `/DAY` 指定配色、`/DPI=120` 等参数模拟布局。实际显示器缩放和系统主题须另行验证。
+- 用 `Start-Process -FilePath '.agents\design\FastTranslation-C4-Preview.exe' -ArgumentList '/UPDATEUI' -WindowStyle Normal` 单独预览[安装更新页](../../installer/WizardUpdate.iss)。进度循环演示，不会安装或重启应用。
 - 选择目录后用原生控件验证路径和选项。预览停在实际安装前，进度、完成和启动选项只做界面演示。关闭时 Inno 可能返回取消码 2。拒绝静默预览，如需验证安装、覆盖升级、启动或卸载，请另行安排专项测试。
 
 ## 安装器(Inno Setup)已知边界
 
 - `DisableDirPage=no` 是刻意的:默认值 `auto` 会在同 AppId 已安装时**自动隐藏**「选择目标位置」页。
-- C4 将目录、桌面快捷方式和开机自启放在同一页。安装使用 Inno 目录校验、任务、实际进度和运行列表。静默、高对比度和带 `/TASKS=`、`/MERGETASKS=`、`/LOADINF=` 的调用保留原生流程。异常或需要重启时保留 Inno 的系统提示。
+- C4 将目录、桌面快捷方式和开机自启放在同一页。安装使用 Inno 目录校验、任务、实际进度和运行列表。应用内更新使用 `/SILENT` 和有效的 `/UPDATEPID=`，只在安装阶段显示刻度环，隐藏正在解压的文件名。其他静默安装、`/VERYSILENT`、高对比度和带 `/TASKS=`、`/MERGETASKS=`、`/LOADINF=` 的调用保留原生流程。
+- 发现和下载更新由当前运行的[桌面版本](../../src/FastTranslation.App/UpdateWindow.xaml)绘制，安装进度由下载的新安装包绘制。旧版本第一次升级时仍会显示旧版下载窗口。
 - `WizardStyle=modern dynamic polar hidebevels` 决定原生外观。C4 主界面还会读取当前用户的 `AppsUseLightTheme`，窗口打开时也能切换。Inno 的 `TColor` 按 `$BBGGRR` 排列。
 - `TNewButton` **没有 Color 成员**,`StyleElements := []` 也改不动按钮底色/文字色(主题自绘);只能改 `Font.Size` / `Font.Style`。
 - `TPanel` / `TNewStaticText` 改色**必须先 `StyleElements := []`**,并且同时补 `Color := 背景色`(否则铺白块);装饰控件一律 `Parent := WizardForm`(挂 `MainPanel` 完全不渲染)。

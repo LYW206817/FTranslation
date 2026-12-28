@@ -56,6 +56,10 @@ end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
+  if UpdateActive and (CurPageID = wpSelectDir) then begin
+    Result := False;
+    Exit;
+  end;
   Result := (CurPageID = wpWelcome) or (CurPageID = wpSelectDir) or
     (CurPageID = wpSelectTasks);
   if (CurPageID = wpReady) and ((C4Page = wpFinished) or not C4Active) then
@@ -64,5 +68,5 @@ end;
 
 procedure CancelButtonClick(CurPageID: Integer; var Cancel, Confirm: Boolean);
 begin
-  Confirm := (C4Page = wpInstalling);
+  Confirm := (C4Page = wpInstalling) and not UpdateActive;
 end;

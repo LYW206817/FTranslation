@@ -41,14 +41,24 @@ public class ThemeResourceKeysTests
             .Concat(GeneratedKeys);
         var known = declared.Concat(injected).ToHashSet(StringComparer.Ordinal);
 
-        var referenced = xamlFiles
-            .SelectMany(file => Regex.Matches(File.ReadAllText(file), "\\{DynamicResource ([A-Za-z0-9]+)\\}")
-                .Select(m => m.Groups[1].Value))
-            .Distinct(StringComparer.Ordinal)
-            .Where(key => !known.Contains(key))
-            .ToArray();
+        var missing = xamlFiles.SelectMany(file => MissingResourceKeys(file, known)).ToArray();
 
-        Assert.Empty(referenced);
+        Assert.Empty(missing);
+    }
+
+    private static IEnumerable<string> MissingResourceKeys(string xaml, HashSet<string> shared)
+    {
+        var windowName = Path.GetFileNameWithoutExtension(xaml);
+        // 更新窗等窗口在自己的 Resources 中随主题注入画刷，其他 XAML 不能借用这些键。
+        var injected = Directory.EnumerateFiles(Path.GetDirectoryName(xaml)!, $"{windowName}.*.cs")
+            .SelectMany(file => Regex.Matches(File.ReadAllText(file), """\bResources\["([A-Za-z0-9]+)"\]\s*=""")
+                .Select(match => match.Groups[1].Value))
+            .ToHashSet(StringComparer.Ordinal);
+        return Regex.Matches(File.ReadAllText(xaml), "\\{DynamicResource ([A-Za-z0-9]+)\\}")
+            .Select(match => match.Groups[1].Value)
+            .Distinct(StringComparer.Ordinal)
+            .Where(key => !shared.Contains(key) && !injected.Contains(key))
+            .Select(key => $"{Path.GetFileName(xaml)}: {key}");
     }
 
     /// <summary>从测试输出目录往上找到仓库根(含 FastTranslation.slnx 的那层)。</summary>

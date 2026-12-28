@@ -127,6 +127,10 @@ begin
     Glyph(C, W, H, #59579, 11, Color);
   end
   else begin
+    if UpdateActive then begin
+      Rounded(C, W, H, 9, Tone($FBF8F5, $352516), Tone($F0DFD1, $65452C));
+      if Button <> Hot then Color := Ink;
+    end;
     Typeface(C.Font, 'Microsoft YaHei UI', 14, Color, False);
     Centered(C, W, H, Button.Caption, 0);
   end;

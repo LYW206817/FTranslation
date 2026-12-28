@@ -1,48 +1,72 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Net.Http;
 using System.Windows;
+using System.Windows.Input;
+using System.Windows.Threading;
 using FastTranslation.Core;
 using FastTranslation.Platform.Windows;
+using Microsoft.Win32;
 
 namespace FastTranslation.App;
 
-/// <summary>
-/// 更新器与用户交流的唯一场所。下载就在这个对话框里进行，这样镜像失败或变慢时能显示
-/// 自己的进度，而不是躲在已关闭的窗口后面干等。
-/// </summary>
+/// <summary>只在已安装副本中为通过发布者验证的版本提供原地更新。</summary>
 public partial class UpdateWindow : Window
 {
+    private const double BytesPerMb = 1024 * 1024;
     private readonly UpdateManifest _manifest;
-    private bool _canInstallInApp;
+    private readonly bool _canInstallInApp;
+    private readonly DispatcherTimer _meter = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private readonly Stopwatch _sample = new();
     private CancellationTokenSource? _download;
+    private string? _verifiedPath;
+    private double _fraction;
+    private double _previousMb;
 
-    /// <param name="selfInstallable">
-    /// 解压出来的便携版传 false：安装程序会把第二个应用装进
-    /// %LOCALAPPDATA%\Programs，而不是替换当前这一份，因此这种副本
-    /// 只提供下载页面。
-    /// </param>
     public UpdateWindow(UpdateManifest manifest, ReleaseVersion currentVersion, bool selfInstallable)
     {
         InitializeComponent();
-        WindowChrome.Apply(this);
         _manifest = manifest;
         _canInstallInApp = selfInstallable;
-
-        Headline.Text = $"发现新版本 {manifest.Version}";
-        Subline.Text = selfInstallable
-            ? $"当前版本 {currentVersion}。更新会关闭程序、安装新版本，然后自动重新打开。"
-            : $"当前版本 {currentVersion}。请从官方下载页获取新版本。";
-        NotesText.Text = !selfInstallable || string.IsNullOrWhiteSpace(manifest.Notes) ? "版本说明请查看官方下载页。" : manifest.Notes;
-        StatusText.Text = selfInstallable ? $"安装包 {manifest.SizeBytes / 1024 / 1024.0:F1} MB" : string.Empty;
+        VersionText.Text = manifest.Version.ToString();
+        ProductVersion.Text = $"Fast Translation {manifest.Version}";
+        Subline.Text = $"当前版本 {currentVersion}" + (selfInstallable ? $"   ·   {manifest.SizeBytes / BytesPerMb:F1} MB" : "");
+        NotesText.Text = selfInstallable && !string.IsNullOrWhiteSpace(manifest.Notes)
+            ? manifest.Notes : "版本说明请查看官方下载页。";
+        StatusText.Text = selfInstallable ? "应用会在安装时关闭，完成后自动打开。" : "请从官方下载页获取新版本。";
         if (!selfInstallable)
         {
-            UseManualDownload();
+            ApplyButton.Content = "打开下载页";
+            LaterButton.Content = "关闭";
         }
-        Closed += (_, _) => _download?.Cancel();
+        _meter.Tick += Meter_Tick;
+        Loaded += Window_Loaded;
+        Closed += Window_Closed;
     }
 
-    /// <summary>下载成功后校验过的安装包路径；用户放弃时为 null。</summary>
+    /// <summary>仅在校验完成且用户未取消时交给更新协调器。</summary>
     public string? DownloadedPath { get; private set; }
+
+    private void Window_Loaded(object sender, RoutedEventArgs e)
+    {
+        SystemEvents.UserPreferenceChanged += System_UserPreferenceChanged;
+        ApplySystemColors();
+        ApplyButton.Focus();
+    }
+
+    private void Window_Closed(object? sender, EventArgs e)
+    {
+        SystemEvents.UserPreferenceChanged -= System_UserPreferenceChanged;
+        _meter.Stop();
+        _download?.Cancel();
+        _download = null;
+    }
+
+    private void System_UserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.Color or UserPreferenceCategory.VisualStyle)
+            Dispatcher.InvokeAsync(ApplySystemColors);
+    }
 
     private async void Apply_Click(object sender, RoutedEventArgs e)
     {
@@ -51,65 +75,140 @@ public partial class UpdateWindow : Window
             OpenDownloadPage();
             return;
         }
+        if (_download != null) return;
 
-        ApplyButton.IsEnabled = false;
-        LaterButton.IsEnabled = false;
-        Progress.Visibility = Visibility.Visible;
-        StatusText.Text = "正在下载…";
-        _download = new CancellationTokenSource();
-
+        using var source = new CancellationTokenSource();
+        _download = source;
+        BeginDownload();
         var progress = new Progress<double>(value =>
         {
-            Progress.Value = value;
-            StatusText.Text = $"正在下载… {value * 100:F0}%";
+            if (_download == source) _fraction = Math.Clamp(value, 0, 1);
         });
 
-        // 单独的客户端：各镜像按主机不同，卡死的 socket 不能复用
+        // 每轮使用单独的连接池，不复用上一次失败的连接。
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("FastTranslation-Updater");
-
         try
         {
-            var result = await UpdateInstaller.DownloadAsync(http, _manifest, progress, _download.Token);
-            if (result.Success && result.Path is { Length: > 0 } path)
+            var result = await UpdateInstaller.DownloadAsync(http, _manifest, progress, source.Token);
+            if (source.IsCancellationRequested) return;
+            if (!result.Success || result.Path is not { Length: > 0 } path)
             {
-                _download.Token.ThrowIfCancellationRequested();
-                UpdateLog.Write($"downloaded {_manifest.Version} -> {path} from {result.Detail}");
-                DownloadedPath = path;
-                DialogResult = true;
+                UpdateLog.Write($"download failed for {_manifest.Version}: {result.Detail}");
+                ShowRetry();
                 return;
             }
 
-            UpdateLog.Write($"download failed for {_manifest.Version}: {result.Detail}");
-            StatusText.Text = "下载失败。可能是网络不通，稍后再试，或到下载页手动获取。";
-            ApplyButton.IsEnabled = true;
-            LaterButton.IsEnabled = true;
+            UpdateLog.Write($"downloaded {_manifest.Version} -> {path} from {result.Detail}");
+            _verifiedPath = path;
+            ShowProgress(1, "已就绪");
+            if (Confirm.Visibility != Visibility.Visible) AcceptUpdate();
         }
-        catch (OperationCanceledException)
-        {
-            StatusText.Text = "已取消。";
-        }
+        catch (OperationCanceledException) when (source.IsCancellationRequested) { }
         catch (Exception ex)
         {
             UpdateLog.Write($"download threw: {ex}");
-            StatusText.Text = "下载出错，稍后再试。";
-            ApplyButton.IsEnabled = true;
-            LaterButton.IsEnabled = true;
+            if (!source.IsCancellationRequested) ShowRetry();
         }
         finally
         {
-            Progress.Visibility = Visibility.Collapsed;
+            _meter.Stop();
+            _download = null;
         }
     }
 
-    private void UseManualDownload()
+    private void BeginDownload()
     {
-        _canInstallInApp = false;
-        ApplyButton.Content = "打开下载页";
-        ApplyButton.IsEnabled = true;
-        LaterButton.Content = "关闭";
-        LaterButton.IsEnabled = true;
+        Offer.Visibility = Visibility.Collapsed;
+        Downloading.Visibility = Visibility.Visible;
+        SetDialMode(true);
+        CancelButton.Focus();
+        _previousMb = _fraction = 0;
+        ShowProgress(0, "连接中…");
+        _sample.Restart();
+        _meter.Start();
     }
+
+    private void Meter_Tick(object? sender, EventArgs e)
+    {
+        double mb = _manifest.SizeBytes * _fraction / BytesPerMb;
+        double delta = mb - _previousMb;
+        double rate = Math.Max(0, delta) / Math.Max(0.001, _sample.Elapsed.TotalSeconds);
+        _previousMb = mb;
+        _sample.Restart();
+        ShowProgress(_fraction, _fraction >= 1 ? "正在检查…" : $"{rate:F1} MB/s");
+    }
+
+    private void ShowProgress(double fraction, string speed)
+    {
+        Title = Headline.Text = fraction >= 1 ? "下载完成" : "正在下载更新";
+        double size = _manifest.SizeBytes / BytesPerMb;
+        Amount.Text = $"{size * fraction:F1} / {size:F1} MB";
+        Speed.Text = speed;
+        Percentage.Text = $"{(int)(fraction * 100)}%";
+        DrawProgress(fraction);
+    }
+
+    private void ShowRetry()
+    {
+        HideConfirmation();
+        SetDialMode(false);
+        Downloading.Visibility = Visibility.Collapsed;
+        Offer.Visibility = Visibility.Visible;
+        Title = "更新未完成";
+        StatusText.Text = "未能完成下载，请检查网络后重试。";
+        ApplyButton.Content = "重新下载";
+        ApplyButton.Focus();
+    }
+
+    private void AcceptUpdate()
+    {
+        DownloadedPath = _verifiedPath;
+        DialogResult = true;
+    }
+
+    private void Window_Closing(object? sender, CancelEventArgs e)
+    {
+        if (DownloadedPath != null || (_download == null && _verifiedPath == null)) return;
+        e.Cancel = true;
+        Page.IsEnabled = false;
+        Confirm.Visibility = Visibility.Visible;
+        KeepButton.Focus();
+    }
+
+    private void HideConfirmation()
+    {
+        Confirm.Visibility = Visibility.Collapsed;
+        Page.IsEnabled = true;
+    }
+
+    private void Keep_Click(object sender, RoutedEventArgs e)
+    {
+        HideConfirmation();
+        // 用户确认期间可能已经校验完成。明确继续后才允许关闭应用并交接安装。
+        if (_verifiedPath != null) AcceptUpdate();
+        else CancelButton.Focus();
+    }
+
+    private void Abandon_Click(object sender, RoutedEventArgs e)
+    {
+        _verifiedPath = null;
+        _download?.Cancel();
+        _download = null;
+        Close();
+    }
+
+    private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape) return;
+        e.Handled = true;
+        if (Confirm.Visibility == Visibility.Visible) Keep_Click(sender, e);
+        else Close();
+    }
+
+    private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void Later_Click(object sender, RoutedEventArgs e) => Close();
 
     private void OpenDownloadPage()
     {
@@ -126,6 +225,4 @@ public partial class UpdateWindow : Window
         }
         DialogResult = false;
     }
-
-    private void Later_Click(object sender, RoutedEventArgs e) => DialogResult = false;
 }

@@ -7,7 +7,7 @@ const
   TaskHistoryKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8B1F2C34-7A6D-4E58-9C21-5F3D8E7A1B60}_is1';
 
 var
-  C4Active, Night, IsUpgrade, FieldFocused: Boolean;
+  C4Active, UpdateActive, Night, IsUpgrade, FieldFocused: Boolean;
   C4Page, C4Dpi, Percent, ClockTicks: Integer;
   Pulse, DragProc: LongWord;
   Surface: TPanel;
@@ -156,7 +156,6 @@ end;
 
 #include "WizardDrawing.iss"
 
-#ifdef C4Preview
 function CmdLineParamExists(Name: String): Boolean;
 var
   I: Integer;
@@ -166,7 +165,6 @@ begin
     if CompareText(ParamStr(I), Name) = 0 then Exit;
   Result := False;
 end;
-#endif
 
 function ReadNight: Boolean;
 var
@@ -209,6 +207,8 @@ begin
   else if C4Page = wpFinished then PrimaryClick(Sender)
   else if WizardForm.CancelButton.Enabled then WizardForm.Close;
 end;
+
+#include "WizardUpdate.iss"
 
 procedure BrowseClick(Sender: TObject);
 begin
@@ -374,16 +374,22 @@ procedure CurInstallProgressChanged(CurProgress, MaxProgress: Integer);
 var
   Value: Integer;
 begin
-  if not C4Active or (C4Page <> wpInstalling) or (MaxProgress <= 0) then Exit;
+  if not (C4Active or UpdateActive) or (C4Page <> wpInstalling) or (MaxProgress <= 0) then Exit;
   Value := (Int64(CurProgress) * 100) div MaxProgress;
   if (Value < 0) or (Value > 100) or (Value = Percent) then Exit;
   Percent := Value;
+  if UpdateActive then begin
+    PaintUpdateProgress;
+    Exit;
+  end;
   if Value >= 99 then Detail.Caption := '正在完成安装…';
   PaintProgress;
 end;
 
 function HoverAt(P: TPoint; B: TBitmapButton): Boolean;
 begin
+  Result := False;
+  if B = nil then Exit;
   Result := B.Enabled and B.Visible and
     (P.X >= B.Left) and (P.Y >= B.Top) and
     (P.X < B.Left+B.Width) and (P.Y < B.Top+B.Height);
@@ -413,23 +419,28 @@ procedure Tick(Window: HWND; Msg: Cardinal; ID: LongWord; Time: Cardinal);
 var
   Dark: Boolean;
 begin
-  if not C4Active or (ID <> Pulse) or not Surface.Visible then Exit;
+  if not (C4Active or UpdateActive) or (ID <> Pulse) or not Surface.Visible then Exit;
   ClockTicks := (ClockTicks + 1) mod 10;
   if ClockTicks = 0 then begin
-    if Field.Visible and (WizardForm.DirEdit.Text <> WizardForm.DirEdit.Hint) then
+    if C4Active and Field.Visible and (WizardForm.DirEdit.Text <> WizardForm.DirEdit.Hint) then
       WizardForm.DirEdit.Hint := WizardForm.DirEdit.Text;
     Dark := ReadNight;
     if Night <> Dark then begin
       Night := Dark;
-      ApplyTheme;
+      if UpdateActive then PaintUpdate else ApplyTheme;
     end;
   end;
-  if Field.Visible and (FieldFocused <> (WizardForm.DirEdit.Focused or Browse.Focused)) then
+  if C4Active and Field.Visible and (FieldFocused <> (WizardForm.DirEdit.Focused or Browse.Focused)) then
     PaintField;
+  if UpdateActive then begin
+    Secondary.Visible := WizardForm.CancelButton.Enabled;
+    Dismiss.Enabled := Secondary.Visible;
+  end;
   UpdateHover;
 #ifdef C4Preview
   if (C4Page = wpInstalling) and IsWindowEnabled(WizardForm.Handle) then begin
     if Percent < 100 then CurInstallProgressChanged(Percent+1, 100)
+    else if UpdateActive then CurInstallProgressChanged(0, 100)
     else ShowC4Page(wpFinished);
   end;
 #endif
@@ -449,7 +460,7 @@ begin
   Result := False;
 end;
 
-procedure FitToScreen;
+procedure FitToScreen(W, H: Integer);
 var
   Work: TRect;
   Limit: Integer;
@@ -460,23 +471,21 @@ begin
   if (Limit >= 96) and (Limit <= 288) then C4Dpi := Limit;
 #endif
   if not GetWorkArea(48, 0, Work, 0) then Exit;  { SPI_GETWORKAREA }
-  Limit := (Work.Right - Work.Left - 16) * 96 div C4Width;
+  Limit := (Work.Right - Work.Left - 16) * 96 div W;
   if Limit < C4Dpi then C4Dpi := Limit;
-  Limit := (Work.Bottom - Work.Top - 16) * 96 div C4Height;
+  Limit := (Work.Bottom - Work.Top - 16) * 96 div H;
   if Limit < C4Dpi then C4Dpi := Limit;
 end;
 
-procedure InitializeWizard;
+procedure CreateSurface(W, H: Integer);
 var
   RoundCorners: Integer;
 begin
-  C4Active := not WizardSilent and not HighContrastActive and not HasTaskOverrides;
-  if not C4Active then Exit;
-  FitToScreen;
+  FitToScreen(W, H);
   Night := ReadNight;
   WizardForm.BorderStyle := bsNone;
-  WizardForm.ClientWidth := Px(C4Width);
-  WizardForm.ClientHeight := Px(C4Height);
+  WizardForm.ClientWidth := Px(W);
+  WizardForm.ClientHeight := Px(H);
   RoundCorners := 2;
   SetCorners(WizardForm.Handle, 33, RoundCorners, 4);
   Surface := TPanel.Create(WizardForm);
@@ -484,17 +493,37 @@ begin
   Surface.StyleElements := [];
   Surface.ParentBackground := False;
   Surface.BevelOuter := bvNone;
-  PositionC4(Surface, 0, 0, C4Width, C4Height);
-  CreateControls;
-  ApplyTheme;
+  PositionC4(Surface, 0, 0, W, H);
+  if UpdateActive then begin
+    CreateUpdateControls;
+    PaintUpdate;
+  end else begin
+    CreateControls;
+    ApplyTheme;
+  end;
   DragProc := CreateCallback(@DragHeader);
   RegisterDrag(Surface.Handle, DragProc, 1, 0);
   Pulse := StartPulse(WizardForm.Handle, 43271, 65, CreateCallback(@Tick));
 end;
 
+procedure InitializeWizard;
+begin
+  { 应用内更新等到进入安装页再接管，准备失败、等待旧进程等仍由 Inno 处理。 }
+#ifdef C4Preview
+  UpdateActive := CmdLineParamExists('/UPDATEUI');
+#else
+  UpdateActive := WizardSilent and (UpdatePid <> 0) and not CmdLineParamExists('/VERYSILENT');
+#endif
+  if UpdateActive then WizardForm.FilenameLabel.Visible := False;
+  UpdateActive := UpdateActive and not HighContrastActive and not HasTaskOverrides;
+  C4Active := not UpdateActive and not WizardSilent and not HighContrastActive and not HasTaskOverrides;
+  if C4Active then CreateSurface(C4Width, C4Height);
+end;
+
 procedure DeinitializeSetup;
 begin
   C4Active := False;
+  UpdateActive := False;
   if Pulse <> 0 then StopPulse(WizardForm.Handle, Pulse);
   if DragProc <> 0 then UnregisterDrag(Surface.Handle, DragProc, 1);
 end;
@@ -507,6 +536,12 @@ end;
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := False;
+#ifdef C4Preview
+  if UpdateActive then begin
+    Result := PageID = wpWelcome;
+    Exit;
+  end;
+#endif
   if not C4Active then Exit;
   if PageID = wpWelcome then Result := True;
   { Inno 到达任务页时才生成任务。保留目录页原生检查和 [Tasks] 的实际执行。 }
@@ -525,7 +560,26 @@ end;
 procedure CurPageChanged(CurPageID: Integer);
 var
   UseC4: Boolean;
+  CenterX, CenterY: Integer;
 begin
+  if UpdateActive then begin
+#ifdef C4Preview
+    if CurPageID <> wpSelectDir then Exit;
+#else
+    if CurPageID <> wpInstalling then Exit;
+#endif
+    if Surface = nil then begin
+      C4Page := wpInstalling;
+      CenterX := WizardForm.Left + WizardForm.Width div 2;
+      CenterY := WizardForm.Top + WizardForm.Height div 2;
+      WizardForm.OuterNotebook.Visible := False;
+      CreateSurface(UpdateSizeX, UpdateSizeY);
+      WizardForm.Left := CenterX - WizardForm.Width div 2;
+      WizardForm.Top := CenterY - WizardForm.Height div 2;
+      Surface.BringToFront;
+    end;
+    Exit;
+  end;
   if not C4Active or (CurPageID = wpWelcome) then Exit;
 #ifdef C4Preview
   if CurPageID = wpReady then begin

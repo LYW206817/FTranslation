@@ -16,6 +16,8 @@
     </Resource>
     <Resource Include="Speech\LakeDawn.png" />
     <Resource Include="Speech\LakeNight.png" />
+    <Resource Include="..\..\assets\installer\update-light.png" Link="update-light.png" />
+    <Resource Include="..\..\assets\installer\update-dark.png" Link="update-dark.png" />
   </ItemGroup>
   <ItemGroup>
     <!-- 本地词典（ECDICT 裁剪，MIT）。由 tools/dictionary/build-ecdict.py 生成；
