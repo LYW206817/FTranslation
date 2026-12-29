@@ -15,7 +15,7 @@ public static class StartupRegistration
     public static string Command()
     {
         var path = Environment.ProcessPath;
-        return string.IsNullOrEmpty(path) ? string.Empty : $"\"{path}\"";
+        return string.IsNullOrEmpty(path) ? string.Empty : $"\"{path}\" --autostart";
     }
 
     public static bool IsEnabled()

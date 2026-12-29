@@ -81,15 +81,18 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: deskto
 [Run]
 ; 静默升级时也会执行（没有 skipifsilent）：应用把安装交给我们后退出，
 ; 否则就没有别的东西能把它重新拉起来。
-Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall
+Filename: "{app}\{#AppExeName}"; Parameters: "{code:LaunchSource}"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall
 
 [Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; \
+    ValueName: "FastTranslation"; Flags: deletevalue; Check: ShouldRemoveAutoStart
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; \
-    ValueName: "FastTranslation"; ValueData: """{app}\{#AppExeName}"""; Flags: uninsdeletevalue; Tasks: autostart
+    ValueName: "FastTranslation"; ValueData: """{app}\{#AppExeName}"" --autostart"; Flags: uninsdeletevalue; Check: ShouldRegisterAutoStart
 
 [Code]
 const
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall';
+  StartupKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
 
 var
   UpdatePid: Cardinal;
@@ -160,6 +163,8 @@ begin
     Log(Format('taskkill returned %d (128 = no such process)', [rc]));
 end;
 
+#include "ReleaseNotes.iss"
+
 { 卸载 1.0.x 的 MSI。否则两个包会在同一目录里拥有重叠的文件，
   之后 MSI 修复会删掉它认为属于自己的那份（v29 事故）。 }
 procedure UninstallLegacyMsi();
@@ -183,12 +188,45 @@ begin
       if Copy(names[j], 1, 1) <> '{' then Continue;
       if not RegQueryStringValue(root, UninstallKey + '\' + names[j], 'UninstallString', uninstallString) then Continue;
       if Pos('msiexec', Lowercase(uninstallString)) = 0 then Continue;
+      RememberLegacyMsi(root, names[j], uninstallString);
       Log('uninstalling legacy MSI ' + names[j]);
       Exec('msiexec.exe', '/x ' + names[j] + ' /qn /norestart', '', SW_HIDE, ewWaitUntilTerminated, rc);
     end;
   end;
 end;
 
+{ 用户可能在设置里改变过自启。只接管旧目录或本次安装目录的标准命令，
+  其他路径、自定义参数或无法读取的登记一律不改。 }
+function StartupMatches(const Command, Directory: String): Boolean;
+var
+  Exe: String;
+begin
+  Result := False;
+  if Directory = '' then Exit;
+  Exe := '"' + AddBackslash(Directory) + '{#AppExeName}"';
+  Result := (CompareText(Command, Exe) = 0) or (CompareText(Command, Exe + ' --autostart') = 0);
+end;
+
+function AutoStartEnabled: Boolean;
+var
+  Command: String;
+begin
+  Result := RegQueryStringValue(HKCU64, StartupKey, 'FastTranslation', Command) and
+    (StartupMatches(Command, WizardForm.PrevAppDir) or StartupMatches(Command, WizardDirValue));
+end;
+
+function ShouldRegisterAutoStart: Boolean;
+begin
+  Result := WizardIsTaskSelected('autostart') and
+    (not RegValueExists(HKCU64, StartupKey, 'FastTranslation') or AutoStartEnabled);
+end;
+
+function ShouldRemoveAutoStart: Boolean;
+begin
+  Result := not WizardIsTaskSelected('autostart') and AutoStartEnabled;
+end;
+
+#include "Distribution.iss"
 #include "WizardC4.iss"
 
 { 旧 MSI 必须在新文件落地之前清掉：两个包会抢占同样的路径。
@@ -199,10 +237,12 @@ var
 begin
   Result := '';
   NeedsRestart := False;
+  BeginStatistics(WizardIsTaskSelected('statistics'));
   if C4Active then ShowC4Page(wpPreparing);
   if not WaitForUpdateProcess() then
   begin
     Result := '未能确认旧版 Fast Translation 已退出，已停止安装。关闭旧版程序后再试。';
+    PreparationFailed := True;
     Log(Result);
     Exit;
   end;

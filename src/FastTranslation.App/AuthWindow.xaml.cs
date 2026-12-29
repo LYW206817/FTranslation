@@ -17,6 +17,7 @@ public sealed partial class AuthWindow : Window
     public AuthWindow(AccountCoordinator account, AuthPanelMode initialMode = AuthPanelMode.Login)
     {
         InitializeComponent();
+        App.ObserveFirstRender(this);
         WindowChrome.Apply(this);
 
         // 小屏 / 高 DPI 笔记本（如 1920x1080@150%）工作区高约 672 DIP，限制最大宽高避免被任务栏遮住。

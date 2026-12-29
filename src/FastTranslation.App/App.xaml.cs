@@ -49,6 +49,7 @@ public partial class App : Application, IResultPresenter
         _ = Task.Run(RunGatewayProbeLoopAsync);
         StartUpdatesAndPrewarm();
         if (TryOpenUiProbe()) return;
+        InitializeDistribution(e.Args);
 
         // v186：未登录先弹独立登录/注册弹窗，不显示主界面；已登录直接进首页。
         _heartbeat = new AccountHeartbeat(_account, accountClient);
@@ -371,6 +372,7 @@ public partial class App : Application, IResultPresenter
 
     protected override void OnExit(ExitEventArgs e)
     {
+        StopDistribution();
         _heartbeat?.Dispose();
         if (_systemEventsSubscribed)
         {

@@ -145,6 +145,7 @@ public partial class MainWindow
 
     private void RefreshTitlePalette()
     {
+        _announcement?.RefreshArtwork();
         foreach (var button in new[] { LakeAccent, BlueAccent, VioletAccent })
         {
             var accent = ThemePalette.ResolveAccent(button.Tag as string);

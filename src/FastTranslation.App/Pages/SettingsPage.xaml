@@ -417,6 +417,22 @@
                     <ColumnDefinition Width="Auto"/>
                   </Grid.ColumnDefinitions>
                   <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                    <TextBlock Text="匿名使用统计" Style="{StaticResource SKey}"/>
+                    <TextBlock x:Name="StatisticsDescription" Style="{StaticResource SDesc}" TextWrapping="Wrap"
+                               Text="发送安装、更新、启动方式与版本统计，不含账号、设备名称和翻译内容。关闭并保存时清除待发送记录。"/>
+                  </StackPanel>
+                  <CheckBox x:Name="StatisticsCheck" Grid.Column="1" VerticalAlignment="Center"
+                            AutomationProperties.Name="允许匿名安装、更新与启动统计"/>
+                </Grid>
+              </Border>
+
+              <Border Style="{StaticResource SRow}">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                     <TextBlock Text="低内存模式" Style="{StaticResource SKey}"/>
                     <TextBlock Text="软件渲染，降低常驻内存，但界面重绘会变慢；默认关闭，下次启动生效。"
                                Style="{StaticResource SDesc}"/>
@@ -468,23 +484,22 @@
          人们唯一会想错的那件事。 ===== -->
     <Border Grid.Row="1" BorderBrush="{DynamicResource HairBrush}" BorderThickness="0,1,0,0"
             Padding="24,11,24,12">
-      <Grid MaxWidth="1440" HorizontalAlignment="Center">
+      <Grid MaxWidth="1440" HorizontalAlignment="Stretch">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*"/>
-          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="3*" MaxWidth="552"/>
           <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
         <TextBlock Grid.Column="0" Text="这些设置只存在这台机器上，不随账号同步。"
                    FontSize="11" VerticalAlignment="Center" TextWrapping="Wrap"
                    Foreground="{DynamicResource TextMutedBrush}"/>
-        <!-- v150：保存成功的完整回执。宽度写死而不是随内容收缩：
-             提示出现/收起时，右侧按钮不能跟着横移。 -->
-        <TextBlock x:Name="SaveHint" Grid.Column="1" Width="520" Margin="16,0,16,0"
+        <!-- 回执按可用宽度预留整列，窄屏给本机设置说明留位，回执显隐不挪动按钮。 -->
+        <TextBlock x:Name="SaveHint" Grid.Column="1" Margin="16,0,16,0"
                    FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"
                    TextWrapping="Wrap" Visibility="Hidden"
                    Foreground="{DynamicResource BrandTextBrush}"
                    Text="设置已保存：模型、目标语言、主题与强调色、热键、取词与写回、开机自启、API Key 已立即生效；服务地址与低内存模式下次启动生效。"/>
-        <StackPanel Grid.Column="2" Orientation="Horizontal">
+        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
           <Button x:Name="CancelButton" Content="取消" Click="Cancel_Click"/>
           <Button x:Name="SaveButton" Content="保存" Style="{StaticResource PrimaryButton}" Margin="0" Click="Save_Click"/>
         </StackPanel>

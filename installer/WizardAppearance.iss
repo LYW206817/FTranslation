@@ -24,6 +24,7 @@ zh.CreateDesktopIcon=创建桌面快捷方式
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "autostart"; Description: "开机时自动启动 {#AppName}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "statistics"; Description: "允许匿名统计安装、升级及启动情况（可在设置中关闭）"; GroupDescription: "可选统计"; Flags: unchecked
 
 [Files]
 ; 放在大载荷之前，SolidCompression 下首屏无需解压应用文件。

@@ -104,6 +104,9 @@ public partial class SettingsPage : UserControl
             BaseUrlBox.Text = _settings.OverrideBaseUrl;
             AccountUrlBox.Text = _settings.AccountBaseUrl;
             AutoStartCheck.IsChecked = StartupRegistration.IsEnabled();
+            StatisticsCheck.IsEnabled = App.Distribution is not null;
+            StatisticsCheck.IsChecked = App.Distribution?.Enabled == true;
+            if (!StatisticsCheck.IsEnabled) StatisticsDescription.Text = "仅正式安装版提供，本副本不发送统计。";
             // 低内存模式只决定下次启动用哪种 WPF 渲染，不影响当前进程
             SoftwareRenderingCheck.IsChecked = _settings.SoftwareRendering;
             // Key 在磁盘上由 DPAPI 加密，且从不回显：输入框为空表示「别动它」
@@ -291,6 +294,13 @@ public partial class SettingsPage : UserControl
         }
         // v149：保存后留在设置页；先应用外观再回填控件，确保界面与落盘设置一致。
         App.ApplyAppearance(_settings.Theme, _settings.Accent);
+        if (App.Distribution is { } statistics && statistics.Enabled != (StatisticsCheck.IsChecked == true)
+            && !statistics.TrySetEnabled(StatisticsCheck.IsChecked == true))
+        {
+            HotkeyError.Text = "匿名统计选项保存失败，请检查本机用户权限。";
+            HotkeyError.Visibility = Visibility.Visible;
+            return;
+        }
         if (autoStartFailed) return;
 
         ReloadFromSettings();

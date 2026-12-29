@@ -63,6 +63,7 @@ public partial class MainWindow : Window
         WindowsReadAloud? readAloud = null)
     {
         InitializeComponent();
+        App.ObserveFirstRender(this);
         WindowChrome.Apply(this);
         // WPF 首次居中可能把主屏的物理尺寸带到副屏。等句柄落屏后再按目标屏的 DPI 计算一次。
         var preferredSize = new Size(Width, Height);

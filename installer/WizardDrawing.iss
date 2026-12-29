@@ -247,9 +247,11 @@ begin
   WizardForm.DirEdit.Font.Color := Ink;
   DesktopText.Font.Color := Ink;
   StartupText.Font.Color := Ink;
+  StatisticsText.Font.Color := Ink;
   LaunchText.Font.Color := Ink;
   PaintCheck(DesktopChoice);
   PaintCheck(StartupChoice);
+  PaintCheck(StatisticsChoice);
   PaintCheck(LaunchChoice);
   PaintField;
   PaintFinish;

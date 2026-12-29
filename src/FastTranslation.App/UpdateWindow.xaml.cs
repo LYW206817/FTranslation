@@ -100,6 +100,7 @@ public partial class UpdateWindow : Window
             }
 
             UpdateLog.Write($"downloaded {_manifest.Version} -> {path} from {result.Detail}");
+            App.ReportVerifiedUpdate(_manifest.Version.ToString());
             _verifiedPath = path;
             ShowProgress(1, "已就绪");
             if (Confirm.Visibility != Visibility.Visible) AcceptUpdate();

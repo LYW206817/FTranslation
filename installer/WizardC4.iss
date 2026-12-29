@@ -14,8 +14,8 @@ var
   Art, Field, Bar, Gradient, SuccessMark, Shortcut: TBitmapImage;
   ProductName, VersionLine, InstallAt, SizeHint, WarningText,
     Headline, Detail, ProgressText: TLabel;
-  DesktopChoice, StartupChoice, LaunchChoice: TNewCheckBox;
-  DesktopText, StartupText, LaunchText: TLabel;
+  DesktopChoice, StartupChoice, LaunchChoice, StatisticsChoice: TNewCheckBox;
+  DesktopText, StartupText, LaunchText, StatisticsText: TLabel;
   Primary, Secondary, Browse, Minimize, Dismiss, Hot: TBitmapButton;
 
 #ifdef C4Preview
@@ -240,7 +240,12 @@ begin
     RegQueryStringValue(HKCU64, TaskHistoryKey, 'Inno Setup: Selected Tasks', Tasks);
 #endif
   DesktopChoice.Checked := PreviouslyChecked(Tasks, 'desktopicon');
+#ifndef C4Preview
+  StartupChoice.Checked := AutoStartEnabled;
+  StatisticsChoice.Checked := StatisticsEnabled;
+#else
   StartupChoice.Checked := PreviouslyChecked(Tasks, 'autostart');
+#endif
 end;
 
 procedure FocusPath(Sender: TObject);
@@ -267,7 +272,8 @@ begin
   Browse := NewButton('更改', 407, 213, 65, 29, @BrowseClick);
   DesktopChoice := NewChoice('创建桌面快捷方式', 46, 271, 160, DesktopText);
   StartupChoice := NewChoice('开机自动启动', 217, 271, 150, StartupText);
-  WarningText := NewText('安装时会关闭 Fast Translation，请先保存工作。', 46, 316, 432, 24, 13, False);
+  StatisticsChoice := NewChoice('允许匿名统计安装、升级及启动情况（设置中可关闭）', 46, 301, 440, StatisticsText);
+  WarningText := NewText('安装时会关闭 Fast Translation，请先保存工作。', 46, 335, 432, 24, 13, False);
   LoadChoices;
 end;
 
@@ -315,6 +321,8 @@ begin
   DesktopText.Visible := Show;
   StartupText.Visible := Show;
   StartupChoice.Visible := Show;
+  StatisticsChoice.Visible := Show;
+  StatisticsText.Visible := Show;
   WarningText.Visible := Show and IsUpgrade;
 end;
 
@@ -446,16 +454,20 @@ begin
 #endif
 end;
 
-function HasTaskOverrides: Boolean;
+function HasTaskOverrides(Task: String): Boolean;
 var
   I: Integer;
-  Arg: String;
+  Arg, Items: String;
 begin
   Result := True;
   for I := 1 to ParamCount do begin
     Arg := Uppercase(ParamStr(I));
-    if (Pos('/TASKS=', Arg) = 1) or (Pos('/MERGETASKS=', Arg) = 1) or
-      (Pos('/LOADINF=', Arg) = 1) then Exit;
+    if (Pos('/TASKS=', Arg) = 1) or (Pos('/LOADINF=', Arg) = 1) then Exit;
+    if Pos('/MERGETASKS=', Arg) <> 1 then Continue;
+    if Task = '' then Exit;
+    { 仅覆盖其他任务时，仍须继承自启的实际状态。 }
+    Items := Copy(Arg, Length('/MERGETASKS=') + 1, Length(Arg));
+    if PreviouslyChecked(Items, Task) or PreviouslyChecked(Items, '!' + Task) then Exit;
   end;
   Result := False;
 end;
@@ -515,13 +527,16 @@ begin
   UpdateActive := WizardSilent and (UpdatePid <> 0) and not CmdLineParamExists('/VERYSILENT');
 #endif
   if UpdateActive then WizardForm.FilenameLabel.Visible := False;
-  UpdateActive := UpdateActive and not HighContrastActive and not HasTaskOverrides;
-  C4Active := not UpdateActive and not WizardSilent and not HighContrastActive and not HasTaskOverrides;
+  UpdateActive := UpdateActive and not HighContrastActive and not HasTaskOverrides('');
+  C4Active := not UpdateActive and not WizardSilent and not HighContrastActive and not HasTaskOverrides('');
   if C4Active then CreateSurface(C4Width, C4Height);
 end;
 
 procedure DeinitializeSetup;
 begin
+#ifndef C4Preview
+  FinishStatistics;
+#endif
   C4Active := False;
   UpdateActive := False;
   if Pulse <> 0 then StopPulse(WizardForm.Handle, Pulse);
@@ -542,6 +557,12 @@ begin
     Exit;
   end;
 #endif
+#ifndef C4Preview
+  if (PageID = wpSelectTasks) and not C4Active then begin
+    if not HasTaskOverrides('') then ChooseTask('statistics', StatisticsEnabled);
+    if not HasTaskOverrides('autostart') then ChooseTask('autostart', AutoStartEnabled);
+  end;
+#endif
   if not C4Active then Exit;
   if PageID = wpWelcome then Result := True;
   { Inno 到达任务页时才生成任务。保留目录页原生检查和 [Tasks] 的实际执行。 }
@@ -549,6 +570,7 @@ begin
     if WizardForm.CurPageID = wpSelectDir then begin
       ChooseTask('desktopicon', DesktopChoice.Checked);
       ChooseTask('autostart', StartupChoice.Checked);
+      ChooseTask('statistics', StatisticsChoice.Checked);
     end;
     Result := True;
   end;

@@ -69,6 +69,13 @@ internal sealed class UpdateCoordinator : IDisposable
         InstallLayout.CanSelfUpdate(
             InstallDirectory(), InstallLayout.ReadRegisteredDirectory(), InstallLayout.ProtectedRoots());
 
+    // UI 探针即使从正式安装目录启动，也不能读取、消耗安装器留给用户的首次启动记录。
+    internal static bool IsOfficialInstalledCopy() =>
+        Environment.GetEnvironmentVariable("FT_UITEST") is null
+        && typeof(App).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Any(a => a.Key == "UpdateChannelBuild" && a.Value == "Official")
+        && IsInstalledCopy();
+
     /// <summary>本次构建运行的目录；路径无法解析时为 null。</summary>
     public static string? InstallDirectory() =>
         Environment.ProcessPath is { Length: > 0 } exe ? Path.GetDirectoryName(Path.GetFullPath(exe)) : null;

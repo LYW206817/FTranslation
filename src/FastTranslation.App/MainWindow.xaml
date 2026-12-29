@@ -256,6 +256,11 @@
         <StackPanel x:Name="CaptionControls" Grid.Column="1" Orientation="Horizontal"
                     HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0"
                     WindowChrome.IsHitTestVisibleInChrome="True">
+          <Button x:Name="AnnouncementButton" Style="{StaticResource ChromeTool}" Margin="0,0,7,0"
+                  AutomationProperties.Name="更新公告" ToolTip="更新公告" Click="AnnouncementButton_Click">
+            <Path Style="{StaticResource OutlineIcon}" Width="17" Height="18"
+                  Data="M3.8 17.5h16.4c-1.2-1.5-2.3-3.4-2.3-6.3V9a5.9 5.9 0 0 0-11.8 0v2.2c0 2.9-1.1 4.8-2.3 6.3M9.8 20.2a2.5 2.5 0 0 0 4.4 0M12 3V2"/>
+          </Button>
           <Button x:Name="LakeAccent" Style="{StaticResource QuickAccent}" Click="QuickAccent_Click" Tag="lake"
                   AutomationProperties.Name="湖青" ToolTip="湖青"/>
           <Button x:Name="BlueAccent" Style="{StaticResource QuickAccent}" Click="QuickAccent_Click" Tag="electro"
@@ -303,6 +308,11 @@
              避免 ContentControl 换页反复卸载/重挂载整棵视觉树与重解 DynamicResource。 -->
         <Grid Grid.Column="1" Grid.Row="1" Margin="20,0,20,12" SizeChanged="PageViewport_SizeChanged">
           <Grid x:Name="PageHost" Background="Transparent"/>
+        </Grid>
+        <Grid x:Name="AnnouncementLayer" Grid.ColumnSpan="2" Grid.RowSpan="2" Visibility="Collapsed"
+              WindowChrome.IsHitTestVisibleInChrome="True" KeyboardNavigation.TabNavigation="Cycle">
+          <Border x:Name="AnnouncementShade" Visibility="Collapsed" Opacity="0.24"
+                  MouseLeftButtonDown="AnnouncementShade_MouseLeftButtonDown"/>
         </Grid>
       </Grid>
     </Grid>
