@@ -12,6 +12,7 @@ publish/
 assets/qa/
 
 # 本地运行时状态，绝不能提交
+/.codex-attachments/
 *.bin
 settings.json
 install.log
