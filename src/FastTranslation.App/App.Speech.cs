@@ -12,6 +12,7 @@ public partial class App
 
     private HotkeyService? _speechHotkey;
     private SpeechTranslationCoordinator? _speechCoordinator;
+    private LocalSpeechTrace? _speechTrace;
     private SpeechTranscriptService? _speechSubtitles;
     // v127: 预检要等一次网络往返，这期间 _speechCoordinator 还是 null。没有这个标志时
     // 连按热键/连点开始会再走一遍启动，后一次覆盖前一次的 coordinator 与采集线程，
@@ -158,13 +159,17 @@ public partial class App
         bool resume, int rate, CancellationToken cancellationToken)
     {
         // 协调器持有并释放传输层；字幕要保留到末句确认后再由收尾流程释放。
+        var gateway = new Uri(account.GatewayBaseUrl);
+        var trace = gateway.IsLoopback
+            ? LocalSpeechTrace.Open(Environment.GetEnvironmentVariable(LocalSpeechTrace.EnvironmentKey),
+                SpeechSide.Desktop, window.Mode == SpeechMode.Standard) : null;
         var transport = new GatewaySpeechTransport(
             async () => account.IsSignedIn
                 ? await account.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false)
                 : null,
-            new Uri(account.GatewayBaseUrl),
+            gateway,
             account.DeviceFingerprint,
-            _gatewayHttp);
+            _gatewayHttp) { SpeechTrace = trace };
         var options = new SpeechSessionOptions(
             SourceRate: SpeechPcmSampleRate,
             MaxSentences: _settings.SpeechMaxSentences,
@@ -173,20 +178,26 @@ public partial class App
         var coordinator = new SpeechTranslationCoordinator(transport, subtitles);
         _speechSubtitles = subtitles;
         _speechCoordinator = coordinator;
+        _speechTrace = window.SpeechTrace = trace;
         BindSpeechCallbacks(coordinator, subtitles);
 
         // 连接期间也能关闭浮窗。收尾要等这次启动退出，再释放传输，避免 WebSocket 建到已释放的协调器中。
         var connecting = coordinator.StartAsync(options, cancellationToken);
         _speechConnecting = connecting;
+        // 预检已通过。握手中只进入协调器已有的两秒队列，ready 和费率核对通过前不发音。
+        var live = window.Mode == SpeechMode.Live;
+        if (live && coordinator.State == SpeechCoordinatorState.Connecting && !cancellationToken.IsCancellationRequested)
+            StartSpeechCapture();
         await connecting.ConfigureAwait(true);
         // 失败原因已由 Failed 事件交给 EndSpeechSession，不能再用泛化文案覆盖。
         if (ReferenceEquals(_speechCoordinator, coordinator) && coordinator.State == SpeechCoordinatorState.Streaming)
         {
             _speechConnecting = null;
+            window.LiveMonitor = coordinator.LiveMonitor;
             if (resume) window.ResumeSession();
             else window.BeginSession();
             BeginSpeechHistory(subtitles, options, resume);
-            StartSpeechCapture();
+            if (_speechCapture is null && Volatile.Read(ref _speechCaptureRestarting) == 0) StartSpeechCapture();
             _mainWindow?.SetSpeechSession(window);
             _mainWindow?.SetSpeechState($"{window.ModeName}进行中，字幕在浮窗", isError: false);
         }
@@ -199,10 +210,15 @@ public partial class App
         void ShowCurrent(SpeechTranscriptLine line)
         {
             if (!ReferenceEquals(_speechCoordinator, coordinator)) return;
+            _speechTrace?.Text(SpeechPoint.Dispatch, line.Source, line.Target, line.SentenceId, line.IsFinal);
             _speechWindow?.ShowLine(line, _settings.SpeechMaxSentences);
         }
         coordinator.TranscriptUpdated += subtitles.CreateLiveDisplayHandler(
             action => Dispatcher.BeginInvoke(DispatcherPriority.Render, action), ShowCurrent);
+        coordinator.LiveResumeChanged += hint => Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
+        {
+            if (ReferenceEquals(_speechCoordinator, coordinator)) _speechWindow?.NotifyLiveResume(hint);
+        });
         coordinator.Failed += message => Dispatcher.BeginInvoke(() =>
         {
             if (!ReferenceEquals(_speechCoordinator, coordinator)) return;
@@ -233,10 +249,13 @@ public partial class App
         var capture = _speechCapture;
         _speechCapture = null;
         if (resampler is not null && coordinator is not null) FlushSpeechTail(resampler, coordinator);
+        var trace = _speechTrace;
+        trace?.Mark(new(error is null ? SpeechPoint.Stop : SpeechPoint.Error));
+        _speechTrace = null;
         var captureEnding = StopSpeechCaptureAsync(capture);
 
         var awaitingTail = !paused && error is null && subtitles is not null
-            && _speechWindow is { Mode: SpeechMode.Standard }
+            && _speechWindow is not null
             && coordinator is { State: SpeechCoordinatorState.Streaming };
         // 收尾可能同步完成，先画出等待态，避免把已经到达的确认又覆盖掉。
         ShowSpeechEndState(error, paused, awaitingTail);
@@ -253,7 +272,7 @@ public partial class App
         }
         if (capture is not null || coordinator is not null)
         {
-            _speechEnding = ObserveSessionEndAsync(Task.WhenAll(_speechEnding, captureEnding, connectionEnding), generation);
+            _speechEnding = ObserveSessionEndAsync(Task.WhenAll(_speechEnding, captureEnding, connectionEnding), generation, trace);
         }
 
         if (!paused)
@@ -267,7 +286,7 @@ public partial class App
     }
 
     /// <summary>收尾失败时记录日志，旧会话的错误不应覆盖下一轮的准备状态。</summary>
-    private async Task ObserveSessionEndAsync(Task cleanup, long generation)
+    private async Task ObserveSessionEndAsync(Task cleanup, long generation, LocalSpeechTrace? trace)
     {
         try
         {
@@ -280,6 +299,15 @@ public partial class App
             const string message = "语音结束失败，请重新开始语音翻译。";
             _speechWindow?.EndSession(message);
             _mainWindow?.SetSpeechState(message, isError: true);
+        }
+        finally
+        {
+            // WebSocket 释放后还有一次尾句快照补画。等本轮显示完成再关日志，不影响下一轮。
+            if (trace is not null)
+            {
+                if (_speechWindow?.SpeechTrace == trace) _speechWindow.SpeechTrace = null;
+                await trace.DisposeAsync().ConfigureAwait(false);
+            }
         }
     }
 

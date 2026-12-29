@@ -6,9 +6,7 @@ using FastTranslation.Server.Api;
 using FastTranslation.Server.Domain;
 using FastTranslation.Server.Gateway;
 using FastTranslation.Server.Storage;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -34,6 +32,15 @@ public sealed partial class LiveTranslationTests
         Assert.Null(factory.Endpoint);
     }
 
+    private static void AssertLiveDetection(JsonElement session)
+    {
+        var detection = session.GetProperty("audio").GetProperty("input").GetProperty("turn_detection");
+        Assert.Equal("server_vad", detection.GetProperty("type").GetString());
+        Assert.Equal(200, detection.GetProperty("silence_duration_ms").GetInt32());
+        Assert.Equal(0.6, detection.GetProperty("threshold").GetDouble());
+        Assert.False(session.TryGetProperty("turn_detection", out _));
+    }
+
     [Fact]
     public async Task Only_approved_text_configuration_can_receive_audio_and_end_with_the_last_sentence()
     {
@@ -53,10 +60,7 @@ public sealed partial class LiveTranslationTests
         Assert.Equal("text", Assert.Single(session.GetProperty("output_modalities").EnumerateArray()).GetString());
         Assert.Equal("zh", session.GetProperty("translation").GetProperty("language").GetString());
         Assert.Equal(16000, session.GetProperty("audio").GetProperty("input").GetProperty("format").GetProperty("sample_rate").GetInt32());
-        var detection = session.GetProperty("audio").GetProperty("input").GetProperty("turn_detection");
-        Assert.Equal("server_vad", detection.GetProperty("type").GetString());
-        Assert.Equal(200, detection.GetProperty("silence_duration_ms").GetInt32());
-        Assert.False(session.TryGetProperty("turn_detection", out _));
+        AssertLiveDetection(session);
         Assert.False(session.GetProperty("audio").TryGetProperty("output", out _));
         await upstream.SendTextAsync("""{"type":"session.created","session":{"output_modalities":["text","audio"]}}""");
         await upstream.SendTextAsync(Updated);
@@ -641,65 +645,5 @@ public sealed partial class LiveTranslationTests
         Assert.Equal(target, frame.GetProperty("target").GetString());
         Assert.Equal(final, frame.GetProperty("final").GetBoolean());
         return frame;
-    }
-
-    private sealed class LiveFactory(string workspace = "workspace", string rate = "2", int maxSeconds = 30, int dailyBudgetMicros = 2_000_000, bool withCheckout = false)
-        : SpeechGatewayFactory, ILiveTranslationConnector, IStandardSpeechConnector
-    {
-        private readonly (FakeWebSocket Model, FakeWebSocket Gateway) _pair = FakeWebSocket.CreatePair();
-
-        private (FakeWebSocket Model, FakeWebSocket Gateway) _standard = FakeWebSocket.CreatePair();
-        protected override int QuotaCharsPerSecond => withCheckout ? 50 : 20;
-        private readonly string _qr = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ft-voice-" + Guid.NewGuid().ToString("N") + ".png");
-        public FakeWebSocket StandardSocket => _standard.Model;
-
-        internal void PrepareNextStandardSession() => _standard = FakeWebSocket.CreatePair();
-        public FakeWebSocket UpstreamSocket => _pair.Model;
-        public Uri? Endpoint { get; private set; }
-
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            base.ConfigureWebHost(builder);
-            if (withCheckout)
-                File.WriteAllBytes(_qr, Convert.FromBase64String(
-                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII="));
-            const string prefix = "Server:Gateway:Speech:";
-            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                [prefix + "WorkspaceId"] = workspace,
-                [prefix + "DailyBudgetMicros"] = dailyBudgetMicros.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                // 留够第二次预检的额度，以便单独验证两种模式共享并发名额。
-                [prefix + "MaxSecondsPerSession"] = maxSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                [prefix + "LiveTranslation:Enabled"] = "true",
-                ["Server:Payment:WeChatQrPath"] = withCheckout ? _qr : "",
-                // 合成费率仅用于审计增量换算，与实际运营配置无关。
-                [prefix + "LiveTranslation:AudioInputPerMillionTokens"] = rate,
-                [prefix + "LiveTranslation:TextOutputPerMillionTokens"] = "3"
-            }));
-            builder.ConfigureTestServices(services =>
-            {
-                services.AddSingleton<ILiveTranslationConnector>(this);
-                services.AddSingleton<IStandardSpeechConnector>(this);
-            });
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            base.Dispose(disposing);
-            if (disposing && withCheckout) File.Delete(_qr);
-        }
-
-        public Task<WebSocket> ConnectAsync(SpeechOptions options, string apiKey, CancellationToken ct)
-        {
-            Assert.Equal(UpstreamKey, apiKey);
-            return Task.FromResult<WebSocket>(_standard.Gateway);
-        }
-
-        public Task<WebSocket> ConnectAsync(Uri endpoint, string apiKey, CancellationToken ct)
-        {
-            Endpoint = endpoint;
-            Assert.Equal(UpstreamKey, apiKey);
-            return Task.FromResult<WebSocket>(_pair.Gateway);
-        }
     }
 }

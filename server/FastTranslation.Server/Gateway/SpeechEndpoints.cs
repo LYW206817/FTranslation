@@ -194,6 +194,7 @@ public static class SpeechEndpoints
             }
 
             using var socket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
+            await using var trace = OpenTrace(context, endpoint is null, translation is not null);
             // v210：Kestrel 停机不主动取消已升级的连接，联动 ApplicationStopping 才能在强制关停前结算。
             using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(
                 context.RequestAborted, appLifetime.ApplicationStopping);
@@ -202,7 +203,7 @@ public static class SpeechEndpoints
             {
                 if (endpoint is not null)
                 {
-                    var relay = new DashScopeLiveTranslationGateway(gateway.Speech, liveConnector, endpoint, gateway.ApiKey);
+                    var relay = new DashScopeLiveTranslationGateway(gateway.Speech, liveConnector, endpoint, gateway.ApiKey, trace);
                     await relay.RelayAsync(socket, userId, deviceId, store, database, _seconds,
                         _quotaId, _source, rate, Release, lifetime.Token).ConfigureAwait(false);
                 }
@@ -212,7 +213,7 @@ public static class SpeechEndpoints
                         ct => standardConnector.ConnectAsync(gateway.Speech, gateway.ApiKey, ct));
                     var standard = translation is null ? null
                         : new StandardSpeechTranslation(translation, store, database, userId, deviceId, _source,
-                            context.RequestServices.GetRequiredService<ILogger<StandardSpeechTranslation>>());
+                            context.RequestServices.GetRequiredService<ILogger<StandardSpeechTranslation>>()) { SpeechTrace = trace };
                     await relay.RelayAsync(socket, userId, deviceId, store, database, _seconds,
                         _quotaId, _source, standard, Release, lifetime.Token).ConfigureAwait(false);
                 }
@@ -222,6 +223,16 @@ public static class SpeechEndpoints
                 lifetime.Cancel();
                 await authorizer.ConfigureAwait(false);
             }
+        }
+
+        private static LocalSpeechTrace? OpenTrace(HttpContext context, bool standard, bool hasTranslation)
+        {
+            // 只有本机 QA 的真实升级请求才可消费试验。客户端帧、URL 与请求头不能控制参数。
+            if (standard && !hasTranslation || context.Connection.RemoteIpAddress is not { } ip ||
+                !System.Net.IPAddress.IsLoopback(ip) ||
+                !context.RequestServices.GetRequiredService<IHostEnvironment>().IsEnvironment("LocalQA")) return null;
+            return LocalSpeechTrace.Open(context.RequestServices.GetRequiredService<IConfiguration>()[LocalSpeechTrace.EnvironmentKey],
+                SpeechSide.Gateway, standard);
         }
     }
 

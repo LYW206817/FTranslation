@@ -76,6 +76,7 @@ public partial class App
         window.SpeechRequested += RunSpeechTranslation;
         window.HistoryPreferenceChanged += OnHistoryPreferenceChanged;
         window.SpeechAppearanceChanged += ApplySpeechPageAppearance;
+        window.SpeechSizePreviewRequested += SetSpeechSizePreview;
         SyncSpeechHistoryOwner();
         window.UseSpeechHistory(_speechStore);
         window.Closing += (_, args) =>

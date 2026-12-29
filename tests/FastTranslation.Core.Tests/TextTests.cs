@@ -187,6 +187,53 @@ public class SettingsServiceTests : IDisposable
         Assert.Equal("#000000", settings.SpeechColors.Background);
         Assert.Equal("#FFFFFF", settings.SpeechColors.Text);
         Assert.Equal(100, settings.SpeechFontScale);
+        Assert.True(settings.IsSpeechAutoWidth);
+        Assert.Null(settings.SpeechCaptionSize);
+        Assert.Null(settings.SpeechTranscriptSize);
+    }
+
+    [Fact]
+    public void Speech_width_mode_preserves_independent_caption_and_transcript_sizes()
+    {
+        var service = new SettingsService(_dir);
+        var settings = service.Load();
+        settings.IsSpeechAutoWidth = false;
+        settings.SpeechCaptionSize = new(456, 162, 160);
+        settings.SpeechTranscriptSize = new(712, 315);
+        service.Save(settings);
+        var manual = service.Load();
+        Assert.False(manual.IsSpeechAutoWidth);
+        manual.IsSpeechAutoWidth = true;
+        service.Save(manual);
+        var automatic = service.Load();
+        Assert.True(automatic.IsSpeechAutoWidth);
+        Assert.Equal(new SpeechWindowSize(456, 162, 160), automatic.SpeechCaptionSize);
+        Assert.Equal(new SpeechWindowSize(712, 315), automatic.SpeechTranscriptSize);
+    }
+
+    [Fact]
+    public void Legacy_speech_size_keeps_manual_dimensions_without_a_font_scale()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "settings.json"),
+            """{"SpeechAutoWidth":false,"SpeechCaptionSize":{"Width":387,"Height":154},"SpeechFontScale":180}""");
+        var settings = new SettingsService(_dir).Load();
+        Assert.Equal(new SpeechWindowSize(387, 154, 100), settings.SpeechCaptionSize);
+        Assert.Equal(180, settings.SpeechFontScale);
+        Assert.False(settings.IsSpeechAutoWidth);
+    }
+
+    [Fact]
+    public void Invalid_window_dimensions_keep_other_speech_preferences()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "settings.json"),
+            """{"SpeechAutoWidth":false,"SpeechCaptionSize":{"Width":-1,"Height":150},"SpeechTranscriptSize":{},"SpeechFontScale":120}""");
+        var settings = new SettingsService(_dir).Load();
+        Assert.False(settings.IsSpeechAutoWidth);
+        Assert.Null(settings.SpeechCaptionSize);
+        Assert.Null(settings.SpeechTranscriptSize);
+        Assert.Equal(120, settings.SpeechFontScale);
     }
 
     [Fact]

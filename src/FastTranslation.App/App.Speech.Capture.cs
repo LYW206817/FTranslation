@@ -85,10 +85,12 @@ public partial class App
         var floats = MemoryMarshal.Cast<byte, float>(block);
         var output = new byte[resampler.MaxOutputBytes(floats.Length)];
         var written = resampler.Process(floats, output);
-        if (written > 0) coordinator.PushAudio(output.AsSpan(0, written));
+        if (written <= 0) return;
+        _speechTrace?.Audio(SpeechPoint.Capture, output.AsSpan(0, written));
+        coordinator.PushAudio(output.AsSpan(0, written));
     }
 
-    private static void FlushSpeechTail(AudioResampler resampler, SpeechTranslationCoordinator coordinator)
+    private void FlushSpeechTail(AudioResampler resampler, SpeechTranslationCoordinator coordinator)
     {
         // 重采样器内部还压着不足一块的样本（最多 100ms），收尾时补发一次，
         // 否则每段话的尾巴都会被吞掉，字幕末尾缺字。
@@ -96,7 +98,11 @@ public partial class App
         {
             var tail = new byte[resampler.MaxOutputBytes(TailBufferSamples)];
             var count = resampler.Flush(tail);
-            if (count > 0) coordinator.PushAudio(tail.AsSpan(0, count));
+            if (count > 0)
+            {
+                _speechTrace?.Audio(SpeechPoint.Capture, tail.AsSpan(0, count));
+                coordinator.PushAudio(tail.AsSpan(0, count));
+            }
         }
         catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
         {

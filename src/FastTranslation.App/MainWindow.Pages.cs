@@ -22,6 +22,7 @@ public partial class MainWindow
     private SpeechHistoryStore? _historySource;
     private SpeechWindow? _activeSpeechWindow;
     internal event Action? SpeechAppearanceChanged;
+    internal event Action<CaptionSample?>? SpeechSizePreviewRequested;
     internal event Action? HistoryPreferenceChanged;
     private event Action? RecentRecordsInvalidated;
     private event Action? HistoryInvalidated;
@@ -197,6 +198,7 @@ public partial class MainWindow
         var page = new SpeechPage(_settings, _settingsService, _account);
         BindRecent(page.Recent);
         page.AppearanceChanged += () => SpeechAppearanceChanged?.Invoke();
+        page.SizePreviewRequested += sample => SpeechSizePreviewRequested?.Invoke(sample);
         page.HistoryPreferenceChanged += () => HistoryPreferenceChanged?.Invoke();
         page.SetTargetLocked(_speechTargetLocked);
         page.Launcher.SetSession(_activeSpeechWindow);

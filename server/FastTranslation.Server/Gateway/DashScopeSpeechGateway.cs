@@ -63,6 +63,7 @@ public sealed class DashScopeSpeechGateway
         catch (WebSocketException)
         {
             // 客户端断开也可能同时取消请求；不能用取消状态过滤，否则正常断连会漏成 500。
+            standard?.SpeechTrace?.Mark(new(SpeechPoint.Lost));
         }
         catch (OperationCanceledException)
         {
@@ -83,6 +84,7 @@ public sealed class DashScopeSpeechGateway
             if (standard is not null)
             {
                 // v257：finished 是“尾句已确认、可以重开”的承诺，不用连接关闭代替它。
+                standard.SpeechTrace?.Mark(new(confirmed ? SpeechPoint.Finished : SpeechPoint.Error));
                 releaseSession?.Invoke();
                 await SendSettlementAsync(client, result.QuotaChars / _options.QuotaCharsPerSecond, confirmed, recognition.LimitReached)
                     .ConfigureAwait(false);
@@ -134,8 +136,10 @@ public sealed class DashScopeSpeechGateway
                     if (_upstream is null || received.Count == 0) continue;
                     // 墙钟只能限制连接时长。标准协议还要限制实际 PCM 长度，不能一次塞进超过预留的音频。
                     var count = (int)Math.Min(received.Count, usage.AvailableBytes);
+                    standard?.SpeechTrace?.Audio(SpeechPoint.Received, _buffer.AsSpan(0, count));
                     await _upstream.SendAsync(new ArraySegment<byte>(_buffer, 0, count),
                         WebSocketMessageType.Binary, received.EndOfMessage || count == usage.AvailableBytes, ct).ConfigureAwait(false);
+                    standard?.SpeechTrace?.Audio(SpeechPoint.Forwarded, _buffer.AsSpan(0, count));
                     standard?.Pause.Observe(_buffer.AsSpan(0, count), usage.SentBytes);
                     usage.Sent(count);
                     if (usage.AvailableBytes == 0)
@@ -170,6 +174,7 @@ public sealed class DashScopeSpeechGateway
 
         private Task RequestFinishAsync(WebSocket upstream, CancellationToken ct)
         {
+            standard?.SpeechTrace?.Mark(new(SpeechPoint.Stop));
             // 发送中断时无法确定对端是否收到了 finish-task，不能在收尾时再发一次。
             _finishSent = true;
             usage.StopProgress();
@@ -369,6 +374,8 @@ public sealed class DashScopeSpeechGateway
                 if (root.Field("header").Field("event") is not { ValueKind: JsonValueKind.String } evt) continue;
                 if (evt.GetString() is "task-finished" or "task-failed")
                 {
+                    standard?.SpeechTrace?.Mark(new(evt.GetString() == "task-finished"
+                        ? SpeechPoint.ModelFinished : SpeechPoint.ModelError));
                     if (standard is not null) await standard.FinishPendingAsync(client, ct).ConfigureAwait(false);
                     if (evt.GetString() == "task-finished") return true;
                 }
@@ -399,6 +406,7 @@ public sealed class DashScopeSpeechGateway
                 var ready = standard is null ? """{"type":"ready"}"""
                     : JsonSerializer.Serialize(new { type = "ready", targetLanguage = standard.Target, charsPerSecond = rate });
                 await SendTextAsync(client, ready, ct).ConfigureAwait(false);
+                standard?.SpeechTrace?.Mark(new(SpeechPoint.Ready));
                 break;
             case "result-generated":
                 if (standard is not null)
@@ -407,6 +415,7 @@ public sealed class DashScopeSpeechGateway
                     var progress = TryReadUsage(root, out var observed) ? usage.Observe(observed) : null;
                     if (TryReadSentence(root, out var id, out var text, out var done))
                     {
+                        standard.SpeechTrace?.Text(done ? SpeechPoint.SourceDone : SpeechPoint.SourceDelta, text, null, id, done);
                         var pausedWord = done ? 0 : standard.Pause.WordEnd(text, root.Field("payload").Field("output").Field("sentence"));
                         await standard.SendCaptionAsync(client, id, text, done, usage.AudioSent, pausedWord, ct).ConfigureAwait(false);
                     }

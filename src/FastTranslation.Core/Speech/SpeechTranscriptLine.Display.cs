@@ -7,6 +7,7 @@ public sealed partial record SpeechTranscriptLine
 {
     internal bool IsStandard { get; init; }
     internal string? LiveLanguage { get; init; }
+    internal bool IsSingleLanguage => LiveLanguage is { } language && IsSameLanguage(CurrentSource, CurrentTarget, language);
     internal CaptionStart[] Boundaries { get; init; } = [];
 
     /// <summary>按已译原文判定句尾，排除同帧还在识别的尾词。</summary>
@@ -17,7 +18,7 @@ public sealed partial record SpeechTranscriptLine
     public CaptionText MovieText(CaptionStart cut = default)
     {
         var source = CurrentSource;
-        var target = CurrentTarget;
+        var target = MovieTargetAt(Cue, cut);
         if (LiveLanguage is not { } language) return Pair(source, target, false);
         // v266：识别器可能先把外语猜成一个汉字。仅暂缓没有对应译文的单字草稿，
         // 不过滤真实短答、全文或同传；同一帧带回的上一片译文仍由下方正常配对。
@@ -33,7 +34,7 @@ public sealed partial record SpeechTranscriptLine
         // 从清空边界之后保留上一整对，等新译文有可见字符再一起切换；全文仍使用原始快照。
         var start = Boundaries.Length > 1 ? Boundaries[^2] : default;
         if (start.Source < cut.Source || start.Target < cut.Target) start = cut;
-        var previousTarget = Target[start.Target..Cue.Target];
+        var previousTarget = MovieTargetAt(start, cut, Cue.Target);
         if (string.IsNullOrWhiteSpace(previousTarget)) return Pair(source, target, false);
         var previousSource = Source[start.Source..Cue.Source];
         return Pair(previousSource, previousTarget, IsSameLanguage(previousSource, previousTarget, language));
@@ -42,12 +43,13 @@ public sealed partial record SpeechTranscriptLine
     /// <summary>全文只在单语、双语发生切换时分组，保留整段划选。cut 为清空后可见的首对起点。</summary>
     public IEnumerable<CaptionText> HistoryText(CaptionStart cut = default)
     {
-        foreach (var (source, target, single) in HistoryPairs(cut))
+        foreach (var (source, target, single) in HistoryPairs(cut, forDisplay: true))
             yield return Pair(source, target, single);
     }
 
     // 记录仍需能分别复制两路原文。只复用全文的分组与同语种判定，不把合并后的显示行当作原始数据。
-    internal IEnumerable<(string Source, string Target, bool Single)> HistoryPairs(CaptionStart cut = default)
+    internal IEnumerable<(string Source, string Target, bool Single)> HistoryPairs(
+        CaptionStart cut = default, bool forDisplay = false)
     {
         // v227：同一发言里能先说中文再说日语。只判断整句会把前半段显示两遍，或丢掉后半段的原文。
         var group = cut;
@@ -72,7 +74,7 @@ public sealed partial record SpeechTranscriptLine
         if (single.HasValue) yield return Block(group, start, single.Value);
 
         (string, string, bool) Block(CaptionStart from, CaptionStart to, bool merged) =>
-            (Source[from.Source..to.Source], Target[from.Target..to.Target], merged);
+            (Source[from.Source..to.Source], forDisplay ? HistoryTarget(from, to) : Target[from.Target..to.Target], merged);
     }
 
     internal static CaptionText Pair(string source, string target, bool merged)

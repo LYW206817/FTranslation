@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using FastTranslation.Core;
 using FastTranslation.Platform.Windows;
@@ -18,11 +19,19 @@ public sealed partial class SpeechWindow
     private const double CompactWidth = 440;
     private const double CompactPairHeight = 43;
     private const double PairHeight = 52;
+    private const double MinimumPlateWidth = 150;
+    private const double PlateWidthStep = 24;
+    private const double ExtraPlatePadding = 12;
     private Size _otherSize = new(720, 320);
-    private bool _keyboardNavigation;
+    private SpeechWindowSize? _initialSize;
+    private bool _controlsRequested;
+    private bool _dragging;
+    private SpeechWindowSize? _pendingResize;
     private bool _followQueued;
 
-    private bool IsMovie => MoviePanel.Visibility == Visibility.Visible;
+    internal event Action<bool, SpeechWindowSize>? SizeCommitted;
+
+    internal bool IsMovie => MoviePanel.Visibility == Visibility.Visible;
 
     private void InitializeLayout()
     {
@@ -33,34 +42,35 @@ public sealed partial class SpeechWindow
         IsVisibleChanged += (_, _) =>
         {
             // 截图前会临时隐藏整窗，独立的 Popup 不能留在截取区域里。
-            if (!IsVisible) AppearancePopup.IsOpen = false;
-        };
-        MouseEnter += (_, _) => UpdateControls();
-        MouseLeave += (_, _) => UpdateControls();
-        PreviewMouseDown += (_, _) => _keyboardNavigation = false;
-        PreviewKeyDown += (_, _) =>
-        {
-            _keyboardNavigation = true;
+            if (!IsVisible)
+            {
+                _controlsRequested = false;
+                AppearancePopup.IsOpen = false;
+            }
             UpdateControls();
         };
-        Deactivated += (_, _) =>
+        InitializeControls();
+        SizeChanged += (_, _) =>
         {
-            _keyboardNavigation = false;
+            FitContent();
             UpdateControls();
         };
-        SizeChanged += (_, _) => FitContent();
         MoviePanel.SizeChanged += (_, _) => UpdateControls();
+        MoviePanel.LayoutUpdated += MoviePanel_LayoutUpdated;
         DpiChanged += (_, _) => ScheduleFit();
         SourceInitialized += (_, _) => SystemEvents.DisplaySettingsChanged += DisplaySettingsChanged;
         _pageTimer.Tick += PageTimer_Tick;
-        _holdTimer.Tick += HoldTimer_Tick;
+        _previewTimer.Tick += PreviewTimer_Tick;
         _readingTimer.Tick += ReadingTimer_Tick;
         Closed += (_, _) =>
         {
+            _appearanceLeaveTimer.Stop();
+            _appearanceLeaveTimer.Tick -= AppearanceLeaveTimer_Tick;
+            MoviePanel.LayoutUpdated -= MoviePanel_LayoutUpdated;
             ResetLiveReading();
             _readingTimer.Tick -= ReadingTimer_Tick;
-            ResetCaptionHold();
-            _holdTimer.Tick -= HoldTimer_Tick;
+            ResetLivePreview();
+            _previewTimer.Tick -= PreviewTimer_Tick;
             ResetPages();
             _pageTimer.Tick -= PageTimer_Tick;
             SystemEvents.DisplaySettingsChanged -= DisplaySettingsChanged;
@@ -76,6 +86,7 @@ public sealed partial class SpeechWindow
         var compact = ActualHeight < 152 || ActualWidth < CompactWidth;
         var scale = FontScale / 100d;
         var standard = Mode == SpeechMode.Standard;
+        var preview = standard || HasLivePreview;
         var sourceSize = compact ? 14 : 16;
         var targetSize = compact ? 17 : 21;
         // 全文可以滚动，保留设定的比例。动态更新字号，不重建已划选的文本框。
@@ -85,12 +96,12 @@ public sealed partial class SpeechWindow
             Resources["HistoryTargetSize"] = targetSize * scale;
         // 手动拖到最矮时让三行都可读，不能挤掉预览或让下一行露出半截。
         var room = Math.Max(1, ActualHeight - CaptionInsets);
-        if (standard && ActualHeight >= MovieMinHeight)
+        if (preview && ActualHeight >= MovieMinHeight)
             scale = Math.Min(scale, (room - 8) / ((2 * sourceSize + targetSize) * 1.4));
         MovieSource.FontSize = MovieNext.FontSize = sourceSize * scale;
         MovieTarget.FontSize = targetSize * scale;
-        MovieNext.Visibility = standard ? Visibility.Visible : Visibility.Collapsed;
-        if (standard)
+        MovieNext.Visibility = preview ? Visibility.Visible : Visibility.Collapsed;
+        if (preview)
         {
             var sourceHeight = Math.Ceiling(MovieSource.FontSize * 1.4);
             var targetHeight = Math.Ceiling(MovieTarget.FontSize * 1.4);
@@ -126,8 +137,8 @@ public sealed partial class SpeechWindow
             if (Mode == SpeechMode.Standard)
             {
                 RememberPresentation(MoviePanel.DataContext as SpeechLineRow);
-                Follow(MovieNext);
             }
+            if (MovieNext.IsVisible) Follow(MovieNext);
             if (FollowStandardPages()) return;
             Follow(MovieSource);
             Follow(MovieTarget);
@@ -142,15 +153,57 @@ public sealed partial class SpeechWindow
         }
     }
 
+    private void InitializeControls()
+    {
+        MouseEnter += (_, _) => RequestControls(true);
+        MouseLeave += (_, _) => RequestControls(false);
+        PreviewKeyDown += (_, _) => RequestControls(true);
+        Deactivated += (_, _) =>
+        {
+            _controlsRequested = IsMouseOver;
+            UpdateControls();
+        };
+        AppearancePopup.Child.MouseEnter += (_, _) => _appearanceLeaveTimer.Stop();
+        AppearancePopup.Child.MouseLeave += (_, _) => RequestControls(IsMouseOver);
+        _appearanceLeaveTimer.Tick += AppearanceLeaveTimer_Tick;
+    }
+
+    private void RequestControls(bool requested)
+    {
+        _appearanceLeaveTimer.Stop();
+        if (!requested && AppearancePopup.IsOpen) _appearanceLeaveTimer.Start();
+        _controlsRequested = requested;
+        UpdateControls();
+    }
+
     private void UpdateControls()
     {
         var empty = IsMovie ? MoviePanel.DataContext is null : _lines.Count == 0;
-        var show = empty || !_running || IsMouseOver || _keyboardNavigation || AppearancePopup.IsOpen;
+        // 两种模式共用悬停规则。操作栏隐藏时保留占位，只收窄衬底，字幕不移位。
+        var show = empty || !_running && !_paused || _controlsRequested || _dragging || AppearancePopup.IsOpen;
         ControlsBar.Visibility = show ? Visibility.Visible : Visibility.Hidden;
-        // 隐藏操作栏后只衬文字所在的区域，同语种收成一行时衬底也一起收窄。
         var top = ControlsBar.ActualHeight + ControlsBar.Margin.Top + ControlsBar.Margin.Bottom;
         var inset = IsMovie ? Math.Max(0, (ActualHeight - top - MoviePanel.ActualHeight) / 2 - 16) : 0;
         Backdrop.Margin = show ? default : new Thickness(0, top + inset, 0, inset);
+        UpdatePlateWidth();
+    }
+
+    private void MoviePanel_LayoutUpdated(object? sender, EventArgs e)
+    {
+        // 同样行数下增字不会触发 SizeChanged。只读排版结果，不重新测量文本框或改变折行。
+        if (IsVisible && ControlsBar.Visibility == Visibility.Hidden) UpdatePlateWidth();
+    }
+
+    private void UpdatePlateWidth()
+    {
+        var limit = double.PositiveInfinity;
+        if (IsMovie && ControlsBar.Visibility == Visibility.Hidden && _lastLook is { IsAutoWidth: true })
+        {
+            // DesiredSize 已包含两侧边距及下一句预览。按档扩展，避免底板每个字都左右抖动。
+            var required = MoviePanel.DesiredSize.Width + ExtraPlatePadding;
+            limit = Math.Max(MinimumPlateWidth, Math.Ceiling(required / PlateWidthStep) * PlateWidthStep);
+        }
+        if (Backdrop.MaxWidth != limit) Backdrop.MaxWidth = limit;
     }
 
     private void Mode_Click(object sender, RoutedEventArgs e) => ToggleMode();
@@ -171,17 +224,27 @@ public sealed partial class SpeechWindow
         RefreshView();
         if (!movie)
         {
+            ResetLivePreview();
             ResetLiveReading();
             ResetPages();
             LineScroll.ScrollToEnd();
         }
     }
 
-    private void PlaceAtBottom()
+    private void PlaceAtBottom(WindowInteropHelper interop)
     {
         // v213：首帧之前就按鼠标所在屏幕的物理工作区定位，避免先在默认位置闪一帧。
         var monitor = MonitorWorkArea.ForPoint(WindowsSelectionCapture.CurrentCursorPoint());
         var work = monitor.WorkPhysical;
+        if (_initialSize is { } saved)
+        {
+            // 跨 DPI 的首次移动只改位置。创建句柄前先给定逻辑尺寸，避免沿用默认宽度。
+            Width = Math.Min(monitor.Width, Math.Max(MinWidth, saved.Width));
+            // 放大字号后重开也要留够高度。同字号下主动拖矮则尊重最后一次手动调节。
+            var height = saved.FontScale == FontScale ? saved.Height : HeightForFont(Width, saved.Height, FontScale);
+            Height = Math.Min(monitor.Height, Math.Max(MinHeight, height));
+        }
+        interop.EnsureHandle();
         Place(monitor, new Point(work.X + work.Width / 2.0, work.Y + work.Height - BottomInset * monitor.ScaleY),
             new Size(Width, Height));
     }
@@ -201,8 +264,9 @@ public sealed partial class SpeechWindow
     private void Place(MonitorWorkArea.Placement monitor, Point bottomCenter, Size size)
     {
         var work = monitor.WorkPhysical;
-        var width = Math.Min(work.Width, (int)Math.Round(size.Width * monitor.ScaleX));
-        var height = Math.Min(work.Height, (int)Math.Round(size.Height * monitor.ScaleY));
+        // 上次拖动可能在另一块屏幕，先按这次的工作区夹紧再转整数。
+        var width = (int)Math.Min(work.Width, Math.Round(Math.Max(MinWidth, size.Width) * monitor.ScaleX));
+        var height = (int)Math.Min(work.Height, Math.Round(Math.Max(MinHeight, size.Height) * monitor.ScaleY));
         var x = Math.Clamp((int)Math.Round(bottomCenter.X - width / 2.0), work.X, work.X + work.Width - width);
         var y = Math.Clamp((int)Math.Round(bottomCenter.Y - height), work.Y, work.Y + work.Height - height);
         // v222：跨屏时同时设置像素尺寸，WPF 会再按新 DPI 缩放一次（720 DIP 变成 411）。
@@ -211,6 +275,24 @@ public sealed partial class SpeechWindow
             MonitorWorkArea.SetPhysicalPosition(this, x, y);
         else
             MonitorWorkArea.SetPhysicalBounds(this, new ScreenRect(x, y, width, height));
+    }
+
+    private void Grip_DragStarted(object sender, DragStartedEventArgs e)
+    {
+        _dragging = true;
+        _pendingResize = null;
+        UpdateControls();
+    }
+
+    private void Grip_DragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        _dragging = false;
+        StateText.Visibility = Visibility.Visible;
+        SizeReadout.Visibility = Visibility.Collapsed;
+        UpdateControls();
+        var resized = _pendingResize;
+        _pendingResize = null;
+        if (!e.Canceled && resized is not null) SizeCommitted?.Invoke(IsMovie, resized);
     }
 
     private void Grip_DragDelta(object sender, DragDeltaEventArgs e)
@@ -245,5 +327,10 @@ public sealed partial class SpeechWindow
         if (grip.VerticalAlignment == VerticalAlignment.Bottom)
             bottom = Math.Clamp(bottom + dy, Math.Min(top + minHeight, work.Y + work.Height), work.Y + work.Height);
         MonitorWorkArea.SetPhysicalBounds(this, new ScreenRect(left, top, right - left, bottom - top));
+        _pendingResize = new((int)Math.Round((right - left) / monitor.ScaleX),
+            (int)Math.Round((bottom - top) / monitor.ScaleY), IsMovie ? FontScale : 100);
+        SizeReadout.Text = $"{_pendingResize.Width} × {_pendingResize.Height}";
+        StateText.Visibility = Visibility.Hidden;
+        SizeReadout.Visibility = Visibility.Visible;
     }
 }

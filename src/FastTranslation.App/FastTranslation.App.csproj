@@ -8,6 +8,7 @@
     <ApplicationIcon>..\..\assets\icon\FastTranslation.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\LocalSpeechTrace.cs" Link="Speech\LocalSpeechTrace.cs" />
     <Resource Include="..\..\assets\icon\FastTranslation.ico">
       <Link>FastTranslation.ico</Link>
     </Resource>

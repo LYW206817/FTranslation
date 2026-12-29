@@ -20,6 +20,7 @@ public sealed partial class SpeechPage : UserControl
     /// <summary>会话、额度预检和采集由 App 管理。</summary>
     public event Action? SpeechStartRequested;
     internal event Action? AppearanceChanged;
+    internal event Action<CaptionSample?>? SizePreviewRequested;
     internal event Action? HistoryPreferenceChanged;
 
     public SpeechPage(Func<AppSettings> settings, SettingsService settingsService, AccountCoordinator account)
@@ -34,6 +35,12 @@ public sealed partial class SpeechPage : UserControl
         Launcher.SelectionChanged += () => Sample.ShowSample(_settings());
         Editor.Edited += AppearanceEdited;
         Editor.CloseRequested += ClosePanel;
+        // 只响应语音页的主动点击。回填已存选项不弹窗，已选手动时还可以再次点开。
+        Editor.ManualWidth.Click += (_, _) => SizePreviewRequested?.Invoke(Sample.SizeSample);
+        Editor.IsVisibleChanged += (_, e) =>
+        {
+            if (e.NewValue is false) SizePreviewRequested?.Invoke(null);
+        };
         Sample.ExpandedChanged += Expand;
         SizeChanged += (_, e) => FitPreview(e.NewSize);
         _saveDelay.Tick += (_, _) => FlushAppearance();

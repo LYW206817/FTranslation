@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Threading;
 using FastTranslation.Core;
 using FastTranslation.Platform.Windows;
 
@@ -8,6 +9,11 @@ namespace FastTranslation.App.Speech;
 public sealed partial class SpeechWindow
 {
     private const double MinControlsBackdropOpacity = 0.80;
+    // Aa 是独立窗口，给指针留出穿过窗口间隙的时间。这个计时器只关闭外观面板。
+    private readonly DispatcherTimer _appearanceLeaveTimer = new(DispatcherPriority.Background)
+    {
+        Interval = TimeSpan.FromMilliseconds(300)
+    };
     private double _previewHeight;
     private CaptionAppearance? _lastLook;
 
@@ -15,8 +21,39 @@ public sealed partial class SpeechWindow
     internal CaptionAppearance Appearance => AppearanceEditor.Value;
     internal int FontScale => Appearance.Scale;
 
+    internal void ShowSizePreview(AppSettings settings, CaptionSample sample)
+    {
+        Mode = settings.SpeechMode;
+        SetAppearance(settings);
+        Title = "字幕尺寸预览";
+        StateText.Text = "字幕预览 · 未开启语音翻译";
+        LiveDot.Visibility = SessionActions.Visibility = Visibility.Collapsed;
+        SizeDoneButton.Visibility = Visibility.Visible;
+        EmptyHint.Visibility = Visibility.Collapsed;
+        // 仅在这扇独立窗口显示本机样句，不写会话行、历史或计时器。
+        MoviePanel.IsHitTestVisible = false;
+        KeyboardNavigation.SetTabNavigation(MoviePanel, KeyboardNavigationMode.None);
+        MovieSource.Text = sample.Source;
+        MovieTarget.Text = sample.Target;
+        MovieNext.Text = sample.Next;
+        MovieSource.Visibility = MovieTarget.Visibility = Visibility.Visible;
+        FitContent();
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape) return;
+            e.Handled = true;
+            Close();
+        };
+        ShowWithoutActivation();
+    }
+
     internal void SetAppearance(AppSettings settings)
     {
+        if (!IsLoaded)
+        {
+            _initialSize = settings.SpeechCaptionSize;
+            if (settings.SpeechTranscriptSize is { } transcript) _otherSize = new Size(transcript.Width, transcript.Height);
+        }
         var value = CaptionAppearance.From(settings);
         AppearanceEditor.LoadAppearance(value);
         PreviewAppearance(value);
@@ -39,6 +76,7 @@ public sealed partial class SpeechWindow
 
         var resize = _lastLook?.Scale != value.Scale;
         _lastLook = value;
+        UpdatePlateWidth();
         if (!IsLoaded) Height = HeightForFont(Width, Height, value.Scale);
         else if (IsVisible && resize)
         {
@@ -70,12 +108,21 @@ public sealed partial class SpeechWindow
 
     private void AppearancePopup_Closed(object? sender, EventArgs e)
     {
+        _appearanceLeaveTimer.Stop();
         UpdateControls();
         AppearanceCommitted?.Invoke();
     }
 
+    private void AppearanceLeaveTimer_Tick(object? sender, EventArgs e)
+    {
+        if (AppearancePopup.Child.IsMouseCaptureWithin) return;
+        _appearanceLeaveTimer.Stop();
+        if (!IsMouseOver && !AppearancePopup.Child.IsMouseOver) AppearancePopup.IsOpen = false;
+    }
+
     private void Appearance_KeyDown(object sender, KeyEventArgs e)
     {
+        _appearanceLeaveTimer.Stop();
         if (e.Key != Key.Escape) return;
         e.Handled = true;
         AppearancePopup.IsOpen = false;

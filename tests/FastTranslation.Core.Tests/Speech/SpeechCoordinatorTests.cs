@@ -19,6 +19,20 @@ public sealed class SpeechCoordinatorTests
             => new SilentTimer();
     }
 
+    private sealed class ManualWriteDeadline : TimeProvider
+    {
+        private Action? _expire;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            if (period != Timeout.InfiniteTimeSpan) return base.CreateTimer(callback, state, dueTime, period);
+            _expire = () => callback(state);
+            return new SilentTimer();
+        }
+
+        public void Expire() => Interlocked.Exchange(ref _expire, null)?.Invoke();
+    }
+
     private sealed class SilentTimer : ITimer
     {
         public bool Change(TimeSpan dueTime, TimeSpan period) => true;
@@ -137,6 +151,8 @@ public sealed class SpeechCoordinatorTests
         var transport = new FakeTransport();
         using var subtitles = new SpeechTranscriptService(Options());
         await using var coordinator = new SpeechTranslationCoordinator(transport, subtitles);
+        var announcements = new List<LiveResume?>();
+        coordinator.LiveResumeChanged += announcements.Add;
         await coordinator.StartAsync(Options());
 
         transport.Emit(new SpeechTransportEvent(SpeechTransportKind.Caption, 1, "第一句", IsFinal: true, Target: "First sentence."));
@@ -144,6 +160,7 @@ public sealed class SpeechCoordinatorTests
         await WaitUntilAsync(() => transport.SentAudio.Count == 1);
         Assert.Equal("First sentence.", subtitles.Snapshot().Single().Target);
 
+        transport.Emit(new(SpeechTransportKind.SpeechResumed, 8));
         transport.FailNextSend = true;
         coordinator.PushAudio(new byte[] { 2 });
         await WaitUntilAsync(() => transport.ConnectCount == 2 && coordinator.State == SpeechCoordinatorState.Streaming);
@@ -154,6 +171,49 @@ public sealed class SpeechCoordinatorTests
         transport.Emit(new SpeechTransportEvent(SpeechTransportKind.Caption, 1, "重连后第一句", IsFinal: true));
         Assert.Equal(2, subtitles.Snapshot().Count);
         Assert.Equal(2, subtitles.Snapshot()[1].SentenceId);
+        Assert.Equal([new LiveResume(8), null], announcements);
+    }
+
+    [Fact]
+    public async Task A_stuck_audio_write_reconnects_and_sends_the_next_video_without_repeating_uncertain_audio()
+    {
+        var clock = new ManualWriteDeadline();
+        var sending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transport = new FakeTransport
+        {
+            HoldFirst = token =>
+            {
+                sending.SetResult();
+                return release.Task.WaitAsync(token);
+            }
+        };
+        using var subtitles = new SpeechTranscriptService(Options());
+        await using var coordinator = new SpeechTranslationCoordinator(transport, subtitles, clock);
+        await coordinator.StartAsync(Options());
+        transport.Emit(new(SpeechTransportKind.Caption, 1, "Before", IsFinal: true, Target: "切换前"));
+
+        var previous = new byte[1280];
+        var next = new byte[1280];
+        next[0] = 1;
+        coordinator.PushAudio(previous);
+        await sending.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        coordinator.PushAudio(next);
+
+        try
+        {
+            clock.Expire();
+            await WaitUntilAsync(() => transport.ConnectCount == 2 && coordinator.State == SpeechCoordinatorState.Streaming);
+            await WaitUntilAsync(() => transport.SentAudio.Count == 2);
+            transport.Emit(new(SpeechTransportKind.Caption, 1, "After", IsFinal: true, Target: "切换后"));
+
+            Assert.Equal([previous, next], transport.SentAudio);
+            Assert.Equal(["切换前", "切换后"], subtitles.Snapshot().Select(line => line.Target));
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
     }
 
     [Fact]
@@ -321,6 +381,47 @@ public sealed class SpeechCoordinatorTests
     }
 
     [Fact]
+    public async Task Only_explicit_switches_with_a_valid_wait_fence_off_the_old_stream()
+    {
+        var transport = new FakeTransport();
+        var options = Options();
+        using var subtitles = new SpeechTranscriptService(options);
+        await using var coordinator = new SpeechTranslationCoordinator(transport, subtitles, SilentTime);
+        var resumed = new List<LiveResume?>();
+        coordinator.LiveResumeChanged += resumed.Add;
+        await coordinator.StartAsync(options);
+        transport.Emit(new(SpeechTransportKind.SpeechResumed, 2) { StartsNewStream = true });
+        transport.Emit(new(SpeechTransportKind.SpeechResumed, 65537) { StartsNewStream = true, SwitchWaitMs = 0 });
+        transport.Emit(new(SpeechTransportKind.Caption, 1, "Old.", Target: "尾句。", IsFinal: true));
+        transport.Emit(new(SpeechTransportKind.Caption, 65538, "Next.", Target: "下一句。"));
+        Assert.Equal([new LiveResume(2), new LiveResume(65537, 0) { StartsNewStream = true }], resumed);
+        Assert.Equal(["尾句。", "下一句。"], subtitles.Snapshot().Select(line => line.Target));
+        await coordinator.StopAsync();
+    }
+
+    [Fact]
+    public async Task A_resume_hint_does_not_create_a_line_or_move_the_next_sentence_number()
+    {
+        var transport = new FakeTransport();
+        var options = Options();
+        using var subtitles = new SpeechTranscriptService(options);
+        await using var coordinator = new SpeechTranslationCoordinator(transport, subtitles, SilentTime);
+        var resumed = new List<LiveResume?>();
+        coordinator.LiveResumeChanged += resumed.Add;
+        await coordinator.StartAsync(options);
+        transport.Emit(new(SpeechTransportKind.SpeechResumed, 3) { SwitchWaitMs = 920 });
+        Assert.Empty(subtitles.Snapshot());
+        transport.Emit(new(SpeechTransportKind.Caption, 3, "Now", Target: "现在", IsAfterGap: true));
+        transport.Emit(new(SpeechTransportKind.SpeechResumed, 2));
+        await coordinator.StopAsync();
+        transport.Emit(new(SpeechTransportKind.SpeechResumed, 4));
+        Assert.Equal([new LiveResume(3, 920)], resumed);
+        var line = Assert.Single(subtitles.Snapshot());
+        Assert.Equal(3, line.SentenceId);
+        Assert.True(line.IsAfterGap);
+    }
+
+    [Fact]
     public async Task The_next_live_cue_can_start_in_either_language_without_truncating_history()
     {
         var transport = new FakeTransport();
@@ -364,7 +465,7 @@ public sealed class SpeechCoordinatorTests
     {
         var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var transport = new FakeTransport { HoldFirst = () => { first.SetResult(); return release.Task; } };
+        var transport = new FakeTransport { HoldFirst = _ => { first.SetResult(); return release.Task; } };
         var options = Options();
         using var subtitles = new SpeechTranscriptService(options);
         await using var coordinator = new SpeechTranslationCoordinator(transport, subtitles, SilentTime);
@@ -524,7 +625,7 @@ public sealed class SpeechCoordinatorTests
         public int? ConfirmedRate;
         public bool StopCalled;
         public Action? OnStop;
-        public Func<Task>? HoldFirst;
+        public Func<CancellationToken, Task>? HoldFirst;
         public readonly ConcurrentQueue<byte[]> SentAudio = new();
         public bool AutoReady = true;
 
@@ -549,7 +650,7 @@ public sealed class SpeechCoordinatorTests
                 throw new WebSocketException();
             }
             SentAudio.Enqueue(pcm.ToArray());
-            return SentAudio.Count == 1 && HoldFirst is not null ? HoldFirst() : Task.CompletedTask;
+            return SentAudio.Count == 1 && HoldFirst is not null ? HoldFirst(ct) : Task.CompletedTask;
         }
 
         public Task StopAsync(CancellationToken ct = default)

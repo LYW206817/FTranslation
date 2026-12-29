@@ -5,7 +5,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:speech="clr-namespace:FastTranslation.App.Speech"
         xmlns:sys="clr-namespace:System;assembly=mscorlib"
-        Title="语音翻译" Width="720" Height="154" MinWidth="344" MinHeight="136"
+        Title="语音翻译" Width="560" Height="154" MinWidth="344" MinHeight="136"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         ShowInTaskbar="False" ResizeMode="CanResize" Topmost="True"
         TextOptions.TextFormattingMode="Display" UseLayoutRounding="True"
@@ -86,7 +86,9 @@
           </ControlTemplate>
         </Setter.Value>
       </Setter>
+      <EventSetter Event="DragStarted" Handler="Grip_DragStarted"/>
       <EventSetter Event="DragDelta" Handler="Grip_DragDelta"/>
+      <EventSetter Event="DragCompleted" Handler="Grip_DragCompleted"/>
     </Style>
   </Window.Resources>
 
@@ -123,6 +125,8 @@
           <Ellipse x:Name="LiveDot" Width="7" Height="7" Margin="4,0,8,0" Fill="{DynamicResource BrandBrush}"/>
           <TextBlock x:Name="StateText" Grid.Column="1" FontSize="12" TextTrimming="CharacterEllipsis"
                      Foreground="{DynamicResource CinemaSecondaryBrush}" VerticalAlignment="Center"/>
+          <TextBlock x:Name="SizeReadout" Grid.Column="1" FontSize="12" Visibility="Collapsed"
+                     Foreground="{DynamicResource CinemaTextBrush}" VerticalAlignment="Center"/>
           <StackPanel Grid.Column="2" Orientation="Horizontal">
             <TextBlock x:Name="ElapsedText" Margin="6,0,8,0" FontSize="12" VerticalAlignment="Center"
                        Foreground="{Binding ElementName=StateText, Path=Foreground}"/>
@@ -132,9 +136,11 @@
           <Thumb x:Name="MoveGrip" Style="{StaticResource Grip}" Grid.ColumnSpan="3" Cursor="SizeAll"
                  ToolTip="{Binding ElementName=StateText, Path=Text}" AutomationProperties.Name="移动字幕窗"/>
         </Grid>
-        <StackPanel Grid.Column="1" Orientation="Horizontal">
+        <Button x:Name="SizeDoneButton" Grid.Column="1" Style="{StaticResource SpeechAction}" Visibility="Collapsed"
+                Content="完成" ToolTip="关闭尺寸预览 (Esc)" Click="Close_Click"/>
+        <StackPanel x:Name="SessionActions" Grid.Column="1" Orientation="Horizontal">
           <Button x:Name="AppearanceButton" Style="{StaticResource SpeechAction}" Content="Aa" Width="36" Padding="0"
-                  FontSize="14" ToolTip="字幕外观 · 配色、透明度和字号" AutomationProperties.Name="字幕外观" Click="Appearance_Click"/>
+                  FontSize="14" ToolTip="字幕外观 · 宽度、字号、透明度和配色" AutomationProperties.Name="字幕外观" Click="Appearance_Click"/>
           <Button x:Name="ModeButton" Style="{StaticResource SpeechAction}" Content="全文" Click="Mode_Click"/>
           <Button x:Name="ClearButton" Style="{StaticResource SpeechAction}" Content="清空" Click="Clear_Click"
                   ToolTip="只清除浮窗内容。本轮记录仍按语音设置保存。"/>
@@ -219,14 +225,28 @@
         <speech:CaptionAppearanceEditor x:Name="AppearanceEditor"/>
       </Border>
     </Popup>
+    <!-- 只在操作区展开时标出拖动位置。提示不截获指针，留出全文滚动条。 -->
+    <Grid x:Name="ResizeCues" IsHitTestVisible="False" Opacity="0.65"
+          Visibility="{Binding Visibility, ElementName=ControlsBar}">
+      <Border Width="3" Height="25" CornerRadius="1.5" HorizontalAlignment="Left" Margin="3,0,0,0"
+              Background="{DynamicResource CinemaSecondaryBrush}"/>
+      <Border Width="3" Height="25" CornerRadius="1.5" HorizontalAlignment="Right" Margin="0,0,3,0"
+              Background="{DynamicResource CinemaSecondaryBrush}"/>
+      <Path Data="M 0,9 L 9,0 M 5,9 L 9,5" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+            Margin="0,0,6,6" Stroke="{DynamicResource CinemaSecondaryBrush}" StrokeThickness="1.5"
+            StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+    </Grid>
     <!-- 四角最后命中，避免斜向拖动被边缘截走。 -->
-    <Thumb Style="{StaticResource Grip}" HorizontalAlignment="Left" Width="7" Cursor="SizeWE"/>
-    <Thumb Style="{StaticResource Grip}" HorizontalAlignment="Right" Width="7" Cursor="SizeWE"/>
+    <Thumb Style="{StaticResource Grip}" HorizontalAlignment="Left" Width="9" Cursor="SizeWE"
+           AutomationProperties.Name="拖动左边调整宽度"/>
+    <Thumb Style="{StaticResource Grip}" HorizontalAlignment="Right" Width="9" Cursor="SizeWE"
+           AutomationProperties.Name="拖动右边调整宽度"/>
     <Thumb Style="{StaticResource Grip}" VerticalAlignment="Top" Height="7" Cursor="SizeNS"/>
     <Thumb Style="{StaticResource Grip}" VerticalAlignment="Bottom" Height="7" Cursor="SizeNS"/>
     <Thumb Style="{StaticResource Grip}" HorizontalAlignment="Left" VerticalAlignment="Top" Width="14" Height="14" Cursor="SizeNWSE"/>
     <Thumb Style="{StaticResource Grip}" HorizontalAlignment="Right" VerticalAlignment="Top" Width="14" Height="14" Cursor="SizeNESW"/>
     <Thumb Style="{StaticResource Grip}" HorizontalAlignment="Left" VerticalAlignment="Bottom" Width="14" Height="14" Cursor="SizeNESW"/>
-    <Thumb Style="{StaticResource Grip}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Width="14" Height="14" Cursor="SizeNWSE"/>
+    <Thumb Style="{StaticResource Grip}" HorizontalAlignment="Right" VerticalAlignment="Bottom" Width="18" Height="18" Cursor="SizeNWSE"
+           AutomationProperties.Name="拖动右下角调整大小"/>
   </Grid>
 </Window>

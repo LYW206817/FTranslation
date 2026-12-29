@@ -7,6 +7,7 @@ namespace FastTranslation.Server.Gateway;
 /// <summary>一条 ASR 发言的已译前缀和未定稿原文。只由本连接的下行循环修改。</summary>
 internal sealed class StandardSpeechSentence(int id, string language)
 {
+    internal LocalSpeechTrace? SpeechTrace { get; init; }
     private readonly record struct Segment(Phrase Phrase, int Source, int Target);
 
     // 原文负责切片，只有送译副本跳过残词。逗号、大小写回改时，已发出和已确认的片段
@@ -211,7 +212,7 @@ internal sealed class StandardSpeechSentence(int id, string language)
     internal Task SendAsync(WebSocket client, bool final, CancellationToken ct) =>
         SendAsync(client, final, false, ct);
 
-    internal Task SendAsync(WebSocket client, bool final, bool recovered, CancellationToken ct)
+    internal async Task SendAsync(WebSocket client, bool final, bool recovered, CancellationToken ct)
     {
         // 复用完整快照和片段起点：全文能看到新草稿，字幕在下一片有译文前继续显示上一对。
         var index = _ends.Count - (HasPendingText ? 1 : 2);
@@ -221,6 +222,7 @@ internal sealed class StandardSpeechSentence(int id, string language)
             type = "caption", id, text = final ? Text : DraftText, target = _target, final, recovered,
             sourceStart = cue.Source, targetStart = cue.Target
         });
-        return DashScopeSpeechGateway.SendTextAsync(client, frame, ct);
+        await DashScopeSpeechGateway.SendTextAsync(client, frame, ct).ConfigureAwait(false);
+        SpeechTrace?.Text(SpeechPoint.CaptionOut, final ? Text : DraftText, _target, id, final);
     }
 }

@@ -7,18 +7,22 @@ using FastTranslation.Core.Speech;
 
 namespace FastTranslation.App.Speech;
 
+internal sealed record CaptionSample(string Source, string Target, string Next);
+
 /// <summary>空闲时显示本机样片，采集时只镜像正在显示的浮窗，不另建字幕队列或计时器。</summary>
 public sealed partial class CaptionPreview : UserControl
 {
     private bool _night;
     private bool _full;
     private bool _standard;
+    private bool _autoWidth;
     private int _scale = 100;
     private SpeechWindow? _session;
     private bool _fixedPair;
     private CaptionColors? _displayColors;
     internal bool IsExpanded { get; private set; }
     internal event Action<bool>? ExpandedChanged;
+    internal CaptionSample SizeSample => new(Original.Text, Translation.Text, _standard ? Next.Text : "");
 
     public CaptionPreview()
     {
@@ -72,6 +76,7 @@ public sealed partial class CaptionPreview : UserControl
     internal void ApplyAppearance(CaptionAppearance value)
     {
         _scale = value.Scale;
+        _autoWidth = value.IsAutoWidth;
         if (_displayColors != value.Colors)
         {
             _displayColors = value.Colors;
@@ -85,6 +90,7 @@ public sealed partial class CaptionPreview : UserControl
     private void LayoutSample()
     {
         var scale = _scale / 100d;
+        Captions.HorizontalAlignment = !_full && _autoWidth ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         ModeText.Text = _session is not null ? "当前浮窗" : _fixedPair ? "中英示例" : _full ? "全文预览" : "字幕预览";
         ModeText.ToolTip = _session is not null ? "当前会话的真实字幕" :
             _fixedPair ? "仅用中英示例预览外观，实际翻译使用所选语言" : "本机示例，不采集声音";

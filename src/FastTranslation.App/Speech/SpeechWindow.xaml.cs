@@ -65,7 +65,11 @@ public sealed partial class SpeechWindow : Window
         InitializeComponent();
         LineList.ItemsSource = _lines;
         _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
-        _timer.Tick += (_, _) => UpdateElapsed();
+        _timer.Tick += (_, _) =>
+        {
+            UpdateElapsed();
+            UpdateLiveProgress();
+        };
         InitializeLayout();
     }
 
@@ -99,6 +103,7 @@ public sealed partial class SpeechWindow : Window
     {
         _lastId = -1;
         ClearLines();
+        _awaitingFirstLiveCaption = Mode == SpeechMode.Live;
         _sentenceIdOffset = 0;
         _countedElapsed = TimeSpan.Zero;
         _countedUsageChars = 0;
@@ -111,6 +116,7 @@ public sealed partial class SpeechWindow : Window
     {
         // v222：从 0 起的第一句也必须排在暂停前的末句之后。清空过显示时仍保留编号边界。
         _sentenceIdOffset = _lastId + 1;
+        ResetResumeHints();
         StartCounting();
     }
 
@@ -137,13 +143,17 @@ public sealed partial class SpeechWindow : Window
     public void PauseSession()
     {
         CommitCounters();
+        ResetLivePreview();
         _running = false;
         _paused = true;
+        _awaitingFirstLiveCaption = false;
         ResetLiveReading();
         _pageTimer.Stop();
         _timer.Stop();
         LiveDot.Fill = (Brush)FindResource("TextMutedBrush");
-        StateText.Text = $"已暂停，字幕保留；点「继续」重开一轮采集（每轮最少按 {SpeechQuotaGate.MinBilledSeconds} 秒计费）";
+        StateText.Text = Mode == SpeechMode.Live
+            ? LivePausedText
+            : $"已暂停，字幕保留；点「继续」重开一轮采集（每轮最少按 {SpeechQuotaGate.MinBilledSeconds} 秒计费）";
         PauseButton.Content = "继续";
         // 暂停态没有会话可「结束」，那颗按钮回到关闭的语义；要接着讲是点「继续」
         SetStopButtonRunning(false);
@@ -158,11 +168,7 @@ public sealed partial class SpeechWindow : Window
     public void ShowWithoutActivation()
     {
         var interop = new WindowInteropHelper(this);
-        if (interop.Handle == IntPtr.Zero)
-        {
-            interop.EnsureHandle();
-            PlaceAtBottom();
-        }
+        if (interop.Handle == IntPtr.Zero) PlaceAtBottom(interop);
         var previous = ShowActivated;
         ShowActivated = false;
         Show();
@@ -175,6 +181,7 @@ public sealed partial class SpeechWindow : Window
     public void EndSession(string? error, bool awaitingTail = false)
     {
         CommitCounters();
+        ResetLivePreview();
         _running = false;
         _paused = false;
         _timer.Stop();
@@ -210,7 +217,7 @@ public sealed partial class SpeechWindow : Window
         if (line.SentenceId >= _lastId)
         {
             _lastId = line.SentenceId;
-            _lastEnd = new(line.Source.Length, line.Target.Length);
+            _lastEnd = ContentPosition(line, new(line.Source.Length, line.Target.Length));
         }
         _maxSentences = maxSentences;
         var selected = SelectedCaption();
@@ -297,23 +304,11 @@ public sealed partial class SpeechWindow : Window
             if (Mode == SpeechMode.Standard && current is not null)
                 display = StandardDisplay(current, previous);
             else if (Mode == SpeechMode.Live)
-            {
-                if (current is { IsFinal: false, MovieTargetVisibility: Visibility.Hidden })
-                    display = LiveDisplayWhileWaiting(current, previous);
-                display = LimitCaptionHold(current, display, previous);
-                display = LiveDisplay(display, previous);
-            }
-            // 定位光标也会触发选区回调，内容未变时不能来回重绑。
-            if (display != previous)
-            {
-                MoviePanel.DataContext = display;
-                FollowLiveCaption();
-            }
+                display = CurrentLiveCaption(current, previous);
+            PresentMovieCaption(display);
         }
 
-        var empty = IsMovie ? MoviePanel.DataContext is null : current is null;
-        EmptyHint.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
-        EmptyHint.Text = _running ? "正在听取系统声音…" : StateText.Text;
+        UpdateEmptyHint(IsMovie ? MoviePanel.DataContext is null : current is null);
         PauseButton.Visibility = RestartButton.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
         UpdateControls();
     }
@@ -322,7 +317,7 @@ public sealed partial class SpeechWindow : Window
     {
         // 下一句的原文可能早于上一句的译文到达。等待时仍接收迟到的成对更新，
         // 但不能倒退到已读过的旧句，也不能跨过暂停或清空边界。
-        var minimum = Math.Max(_sentenceIdOffset, previous?.SentenceId ?? -1);
+        var minimum = Math.Max(_liveStreamStart, Math.Max(_sentenceIdOffset, previous?.SentenceId ?? -1));
         for (var i = _lines.Count - 2; i >= 0; i--)
         {
             var candidate = _lines[i];
@@ -398,6 +393,8 @@ public sealed partial class SpeechWindow : Window
 
     private void RefreshAfterSelection()
     {
+        // 静态样句的 TextBox 赋值也会触发选区变化。没有会话行时不能再用空状态盖住样句。
+        if (_lines.Count == 0) return;
         if (!IsMovie && _pendingLine is null && _lines.Count <= _maxSentences) return;
         // 焦点或捕获还在输入事件内交接，等事件返回之后再更新控件树。
         Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
@@ -420,24 +417,37 @@ public sealed partial class SpeechWindow : Window
                 || moved.Source > line.Cue.Source || moved.Target > line.Cue.Target) return false;
             cut = moved;
         }
-        else if (cut.Source < _clearedEnd.Source || cut.Target < _clearedEnd.Target) return false;
+        else
+        {
+            var content = ContentPosition(line, cut);
+            if (content.Source < _clearedEnd.Source || content.Target < _clearedEnd.Target) return false;
+        }
         _afterClear = (cut, line);
         return true;
     }
 
+    private static CaptionStart ContentPosition(SpeechTranscriptLine line, CaptionStart position)
+    {
+        // 另一侧终稿补到后才可能加入展示换行。比较清空位置时两侧均按正文计数，防止差一字回显。
+        if (!line.IsAfterGap) return position;
+        return new(position.Source - line.Source.AsSpan(0, position.Source).Count('\n'),
+            position.Target - line.Target.AsSpan(0, position.Target).Count('\n'));
+    }
+
     private void ClearLines()
     {
+        _awaitingFirstLiveCaption = false;
         // v222：清空只清显示，识别和翻译仍在运行；晚到的草稿、回填不能把刚清掉的行重新插回来。
         _clearedThrough = _lastId;
         _clearedEnd = _lastEnd;
         _afterClear = null;
         _pendingLine = null;
         _presentedStandard = null;
+        ResetResumeHints();
         ResetLiveReading();
-        ResetCaptionHold();
         ResetPages();
         _lines.Clear();
-        MoviePanel.DataContext = null;
+        PresentMovieCaption(null);
         LineScroll.ScrollToHome();
         RefreshView();
     }

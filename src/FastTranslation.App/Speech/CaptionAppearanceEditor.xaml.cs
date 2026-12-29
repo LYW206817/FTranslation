@@ -8,16 +8,17 @@ using FastTranslation.Core.Speech;
 
 namespace FastTranslation.App.Speech;
 
-internal readonly record struct CaptionAppearance(CaptionColors Colors, int Scale, int Transparency)
+internal readonly record struct CaptionAppearance(CaptionColors Colors, int Scale, int Transparency, bool IsAutoWidth)
 {
     internal static CaptionAppearance From(AppSettings settings) =>
-        new(settings.SpeechColors, settings.SpeechFontScale, settings.SpeechBackgroundTransparency);
+        new(settings.SpeechColors, settings.SpeechFontScale, settings.SpeechBackgroundTransparency, settings.IsSpeechAutoWidth);
 
     internal void CopyTo(AppSettings settings)
     {
         settings.SpeechColors = Colors;
         settings.SpeechFontScale = Scale;
         settings.SpeechBackgroundTransparency = Transparency;
+        settings.IsSpeechAutoWidth = IsAutoWidth;
     }
 
     internal DropShadowEffect Shadow()
@@ -39,7 +40,7 @@ public sealed partial class CaptionAppearanceEditor : UserControl
     private CaptionColors _colors = CaptionColors.Default;
     internal event Action<CaptionAppearance>? Edited;
     internal event Action? CloseRequested;
-    internal CaptionAppearance Value => new(_colors, (int)FontScaleSlider.Value, (int)TransparencySlider.Value);
+    internal CaptionAppearance Value => new(_colors, (int)FontScaleSlider.Value, (int)TransparencySlider.Value, AutoWidth.IsChecked == true);
 
     public CaptionAppearanceEditor()
     {
@@ -59,6 +60,8 @@ public sealed partial class CaptionAppearanceEditor : UserControl
         try
         {
             _colors = value.Colors;
+            (value.IsAutoWidth ? AutoWidth : ManualWidth).IsChecked = true;
+            SetWidthHint();
             FontScaleSlider.Value = value.Scale;
             TransparencySlider.Value = value.Transparency;
             foreach (RadioButton choice in TextSwatches.Children) choice.IsChecked = Equals(choice.Tag, _colors.Text);
@@ -100,8 +103,19 @@ public sealed partial class CaptionAppearanceEditor : UserControl
         Edited?.Invoke(Value);
     }
 
+    private void WidthMode_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_binding) return;
+        SetWidthHint();
+        Edited?.Invoke(Value);
+    }
+
+    private void SetWidthHint() => WidthHint.Text = AutoWidth.IsChecked == true
+        ? "移开鼠标后贴合字幕，拖动两侧设最大宽度。"
+        : "拖动浮窗两侧调宽度，拖动四角调大小。";
+
     private void SetContrastHint() => ContrastHint.Text = TransparencySlider.Value > 65
-        ? "画面复杂时，可降低背景透明度。" : "字幕和全文共用这套外观";
+        ? "画面复杂时，可降低背景透明度。" : "字幕和全文共用字号与配色，尺寸分别记忆。";
 
     private void ResetAppearanceButton_Click(object sender, RoutedEventArgs e)
     {

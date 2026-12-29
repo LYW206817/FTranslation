@@ -6,6 +6,9 @@ public sealed partial record SpeechTranscriptLine(int SentenceId, string Source,
     /// <summary>仅用于电影字幕展示；历史、收尾和去重仍基于完整快照。</summary>
     public CaptionStart Cue { get; init; }
 
+    /// <summary>同传在空发言和实际静音后重新开口。仅作为电影字幕接替提示，不代表确认换片。</summary>
+    public bool IsAfterGap { get; init; }
+
     /// <summary>当前片的原文，可能尚未到达。</summary>
     public string CurrentSource => Source[Cue.Source..];
 
@@ -124,7 +127,7 @@ public sealed class SpeechTranscriptService : IDisposable
 
     /// <summary>直接显示同传快照。先收到译文时也不等待原文，不触发额外翻译。</summary>
     public void SubmitCaption(int sentenceId, string text, string target, bool final, CaptionStart cue = default,
-        bool recovered = false)
+        bool recovered = false, bool afterGap = false)
     {
         if (string.IsNullOrWhiteSpace(text) && string.IsNullOrWhiteSpace(target)) return;
         // v225：旧网关没有分段提示；跨版本起点不可用时保留两份完整文字，不在半个字符处裁切。
@@ -142,6 +145,8 @@ public sealed class SpeechTranscriptService : IDisposable
             line = new(sentenceId, text, target, final, previous?.StartedAt ?? _time.GetUtcNow())
             {
                 Cue = cue,
+                IsAfterGap = afterGap && _options.Mode == SpeechMode.Live,
+                HasConfirmedEnding = final && afterGap && previous?.CanKeepEnding(text, target) == true,
                 LiveLanguage = _options.LiveTargetLanguage,
                 IsStandard = _options.Mode == SpeechMode.Standard,
                 IsHistoryOnly = recovered && final && _options.Mode == SpeechMode.Standard

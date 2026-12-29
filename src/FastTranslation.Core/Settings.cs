@@ -3,6 +3,9 @@ using System.Text.Json.Serialization;
 
 namespace FastTranslation.Core;
 
+/// <summary>拖边后的宽高（DIP）和当时的字号百分比。旧配置缺少字号时按 100% 处理，全文忽略字号。</summary>
+public sealed record SpeechWindowSize(int Width, int Height, int FontScale = 100);
+
 public sealed class AppSettings
 {
     /// <summary>字幕和全文可选的最小字号百分比。</summary>
@@ -90,6 +93,22 @@ public sealed class AppSettings
         get;
         set => field = Math.Clamp(value, MinSpeechFontScale, MaxSpeechFontScale);
     } = 100;
+
+    /// <summary>收起操作栏后按字幕内容缩窄底板，拖动的宽度为上限。全文始终使用自己的宽度。</summary>
+    [JsonPropertyName("SpeechAutoWidth")]
+    public bool IsSpeechAutoWidth { get; set; } = true;
+
+    public SpeechWindowSize? SpeechCaptionSize
+    {
+        get;
+        set => field = value is { Width: > 0, Height: > 0 } ? value : null;
+    }
+
+    public SpeechWindowSize? SpeechTranscriptSize
+    {
+        get;
+        set => field = value is { Width: > 0, Height: > 0 } ? value : null;
+    }
 
     public static AppSettings Default() => new();
 }

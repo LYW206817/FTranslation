@@ -119,7 +119,8 @@ public partial class App
         _lastSelection = CapturedSelection.Empty(default);
     }
 
-    private long SpeechWindowHandle() => _speechWindow is { } window
+    // 两种窗互斥。预览拖边同样由本地处理，不能让全局划词再查一次下层窗口。
+    private long SpeechWindowHandle() => (_speechWindow ?? _speechSizePreview) is { } window
         ? new System.Windows.Interop.WindowInteropHelper(window).Handle.ToInt64()
         : 0;
 

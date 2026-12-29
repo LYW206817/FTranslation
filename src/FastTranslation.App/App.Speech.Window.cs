@@ -1,4 +1,5 @@
 using FastTranslation.App.Speech;
+using FastTranslation.Core;
 using FastTranslation.Core.Speech;
 
 namespace FastTranslation.App;
@@ -6,15 +7,18 @@ namespace FastTranslation.App;
 public partial class App
 {
     private SpeechWindow? _speechWindow;
+    private SpeechWindow? _speechSizePreview;
     private bool _speechHiddenForCapture;
 
     private SpeechWindow GetOrCreateSpeechWindow()
     {
+        _speechSizePreview?.Close();
         if (_speechWindow is { } existing) return existing;
 
         var window = new SpeechWindow();
         window.SetAppearance(_settings);
         window.AppearanceCommitted += SaveSpeechAppearance;
+        window.SizeCommitted += SaveSpeechWindowSize;
         window.StopRequested += OnSpeechStopRequested;
         window.PauseRequested += OnSpeechPauseRequested;
         window.ResumeRequested += OnSpeechResumeRequested;
@@ -33,13 +37,56 @@ public partial class App
         if (!_settingsService.TrySave(_settings)) Trace("未能保存本机字幕外观。");
     }
 
-    private void ApplySpeechPageAppearance() => _speechWindow?.SetAppearance(_settings);
+    private void ApplySpeechPageAppearance()
+    {
+        _speechWindow?.SetAppearance(_settings);
+        if (_settings.IsSpeechAutoWidth) _speechSizePreview?.Close();
+        else _speechSizePreview?.SetAppearance(_settings);
+    }
+
+    private void SetSpeechSizePreview(CaptionSample? sample)
+    {
+        if (sample is null)
+        {
+            _speechSizePreview?.Close();
+            return;
+        }
+        if (_speechSizePreview is not null || _reallyExiting || _imageCoordinator is { IsPicking: true }) return;
+        // 结束后可保留全文供复制。此时先切回字幕，否则拖动会保存到全文尺寸。
+        if (_speechWindow is { } existing)
+        {
+            if (_speechStarting is null && _speechCoordinator is null && !existing.IsPaused
+                && existing.IsVisible && !existing.IsMovie) existing.ToggleMode();
+            return;
+        }
+
+        // 预览只接尺寸回调，绝不注册会话操作。完成或离开设置时关闭不会触发 EndSpeechSession。
+        var preview = new SpeechWindow { Owner = _mainWindow };
+        _speechSizePreview = preview;
+        preview.SizeCommitted += SaveSpeechWindowSize;
+        preview.Closed += (_, _) =>
+        {
+            preview.SizeCommitted -= SaveSpeechWindowSize;
+            _speechSizePreview = null;
+        };
+        preview.ShowSizePreview(_settings, sample);
+    }
+
+    private void SaveSpeechWindowSize(bool movie, SpeechWindowSize size)
+    {
+        // 仅在拖边结束时保存。悬停、自动收放、切换视图和系统调整工作区均不覆盖用户尺寸。
+        if ((movie ? _settings.SpeechCaptionSize : _settings.SpeechTranscriptSize) == size) return;
+        if (movie) _settings.SpeechCaptionSize = size;
+        else _settings.SpeechTranscriptSize = size;
+        if (!_settingsService.TrySave(_settings)) Trace("未能保存字幕浮窗尺寸。");
+    }
 
     private void OnSpeechWindowClosed(object? sender, EventArgs e)
     {
         if (sender is not SpeechWindow window) return;
         SaveSpeechAppearance();
         window.AppearanceCommitted -= SaveSpeechAppearance;
+        window.SizeCommitted -= SaveSpeechWindowSize;
         window.Closed -= OnSpeechWindowClosed;
         window.StopRequested -= OnSpeechStopRequested;
         window.PauseRequested -= OnSpeechPauseRequested;
@@ -75,7 +122,8 @@ public partial class App
         if (paused)
         {
             _speechWindow?.PauseSession();
-            _mainWindow?.SetSpeechState("已暂停，点「继续」重新开始", isError: false);
+            var state = _speechWindow?.Mode == SpeechMode.Live ? SpeechWindow.LivePausedText : "已暂停，点「继续」重新开始";
+            _mainWindow?.SetSpeechState(state, isError: false);
         }
         else
         {
@@ -91,6 +139,7 @@ public partial class App
     /// <summary>截图期间临时收起语音浮窗：它是 Topmost，落在选区里就会被 BitBlt 一起截进图里。</summary>
     private void HideSpeechWindowForCapture()
     {
+        _speechSizePreview?.Close();
         if (_speechWindow is not { IsVisible: true } speech) return;
         _speechHiddenForCapture = true;
         speech.Hide();

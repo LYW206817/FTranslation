@@ -25,6 +25,7 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
     private readonly CancellationTokenSource _closed = new();
     private ClientWebSocket? _socket;
     private Task _receiving = Task.CompletedTask;
+    internal LocalSpeechTrace? SpeechTrace { get; init; }
 
     /// <param name="sharedClient">可选的共享 HttpClient(应用就一个);传了就不在每次会话里新建。
     /// 复用是为了不再每条会话漏一个连接池对象——预检是每次开始的固定动作(v81)。</param>
@@ -44,7 +45,9 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
     public async Task ConnectAsync(SpeechSessionOptions options, CancellationToken ct = default)
     {
         // v222：重连预检期间旧接收循环仍可能交回字幕，先撤掉它的身份，再释放旧连接。
-        Interlocked.Exchange(ref _socket, null)?.Dispose();
+        var previous = Interlocked.Exchange(ref _socket, null);
+        if (previous is not null) SpeechTrace?.Mark(new(SpeechPoint.Reconnect));
+        previous?.Dispose();
         var token = await _accessToken().WaitAsync(ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException("speech requires sign-in");
         var asr = SpeechUri(options.Mode);
@@ -73,7 +76,9 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
         }
         _socket = socket;
         _receiving = PumpAsync(socket);
-        var start = JsonSerializer.Serialize(new { type = "start", sampleRate = options.SourceRate, targetLanguage = options.LiveTargetLanguage });
+        var start = options.Mode == SpeechMode.Live
+            ? JsonSerializer.Serialize(new { type = "start", sampleRate = options.SourceRate, targetLanguage = options.LiveTargetLanguage, notifyResume = true })
+            : JsonSerializer.Serialize(new { type = "start", sampleRate = options.SourceRate, targetLanguage = options.LiveTargetLanguage });
         await SendTextAsync(socket, start, openTimeout.Token).ConfigureAwait(false);
     }
 
@@ -85,6 +90,7 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
         if (socket.State != WebSocketState.Open || _receiving.IsCompleted)
             throw new WebSocketException(WebSocketError.ConnectionClosedPrematurely);
         await socket.SendAsync(pcm, WebSocketMessageType.Binary, true, ct).ConfigureAwait(false);
+        SpeechTrace?.Audio(SpeechPoint.Sent, pcm.Span);
     }
 
     public async Task StopAsync(CancellationToken ct = default)
@@ -187,7 +193,10 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
                 {
                     result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), _closed.Token).ConfigureAwait(false);
                     if (result.MessageType == WebSocketMessageType.Close)
+                    {
+                        SpeechTrace?.Mark(new(SpeechPoint.Lost));
                         return;
+                    }
                     if (message.Length + result.Count > MaxMessageBytes || result.MessageType != WebSocketMessageType.Text)
                     {
                         if (ReferenceEquals(Volatile.Read(ref _socket), socket))
@@ -201,9 +210,11 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
                 if (TryParseEvent(message.GetBuffer().AsMemory(0, (int)message.Length), out var e))
                 {
                     if (!ReferenceEquals(Volatile.Read(ref _socket), socket)) return;
+                    if (SpeechTrace is { } trace) ObserveEvent(trace, e);
                     Received?.Invoke(e);
                     if (e.Kind is SpeechTransportKind.Error or SpeechTransportKind.Finished) return;
                 }
+                else SpeechTrace?.Mark(new(SpeechPoint.Error));
             }
         }
         catch (OperationCanceledException)
@@ -217,7 +228,26 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
         catch (WebSocketException)
         {
             // 服务端断开:协调器在下一拍发送时感知并走重连。
+            if (ReferenceEquals(Volatile.Read(ref _socket), socket)) SpeechTrace?.Mark(new(SpeechPoint.Lost));
         }
+    }
+
+    private static void ObserveEvent(LocalSpeechTrace trace, SpeechTransportEvent e)
+    {
+        if (e.Kind == SpeechTransportKind.Caption)
+        {
+            trace.Text(SpeechPoint.CaptionIn, e.Text, e.Target, e.SentenceId, e.IsFinal);
+            return;
+        }
+        var point = e.Kind switch
+        {
+            SpeechTransportKind.Ready => SpeechPoint.Ready,
+            SpeechTransportKind.Finished => SpeechPoint.Finished,
+            SpeechTransportKind.SpeechResumed => SpeechPoint.Stream,
+            SpeechTransportKind.Usage => SpeechPoint.Usage,
+            _ => SpeechPoint.Error
+        };
+        trace.Mark(new(point, e.SentenceId, DurationMs: e.SwitchWaitMs));
     }
 
     private static async Task SendTextAsync(ClientWebSocket socket, string text, CancellationToken ct)
@@ -252,6 +282,11 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
             CharsPerSecond: ReadInt32(root, "charsPerSecond")),
         "finished" => new(SpeechTransportKind.Finished),
         "caption" => ReadCaption(root),
+        "speechResumed" when ReadInt32(root, "id") is int id and > 0 => new(SpeechTransportKind.SpeechResumed, id)
+        {
+            SwitchWaitMs = ReadInt32(root, "switchWaitMs") is int elapsed and >= 0 ? elapsed : null,
+            StartsNewStream = root.TryGetProperty("startsNewStream", out var starts) && starts.ValueKind == JsonValueKind.True
+        },
         "usage" => new(SpeechTransportKind.Usage,
             Seconds: root.TryGetProperty("seconds", out var seconds) && seconds.ValueKind == JsonValueKind.Number
                 ? seconds.GetDouble() : 0),
@@ -273,7 +308,8 @@ public sealed class GatewaySpeechTransport : ISpeechTransport
         return new(SpeechTransportKind.Caption, id, source.GetString() ?? "",
             root.TryGetProperty("final", out var done) && done.ValueKind == JsonValueKind.True,
             Target: target.GetString() ?? "", Cue: cue,
-            Recovered: root.TryGetProperty("recovered", out var recovered) && recovered.ValueKind == JsonValueKind.True);
+            Recovered: root.TryGetProperty("recovered", out var recovered) && recovered.ValueKind == JsonValueKind.True,
+            IsAfterGap: root.TryGetProperty("afterGap", out var gap) && gap.ValueKind == JsonValueKind.True);
     }
 
     private static int? ReadInt32(JsonElement root, string name) =>

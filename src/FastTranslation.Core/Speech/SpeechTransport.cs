@@ -1,7 +1,16 @@
 namespace FastTranslation.Core.Speech;
 
-/// <summary>实时同传事件只传递已配对的双语快照，不依赖供应商事件。</summary>
-public enum SpeechTransportKind { Ready, Usage, Error, Caption, Finished }
+/// <summary>实时同传以双语快照传递内容。SpeechResumed 只预告新开口，不携带音频或正文。</summary>
+public enum SpeechTransportKind { Ready, Usage, Error, Caption, Finished, SpeechResumed }
+
+/// <summary>实时同传的开口预告，不含字幕正文。</summary>
+/// <param name="SentenceId">协调器会话内的正整数发言编号，重连后与字幕共用偏移，无效编号不触发接替。</param>
+/// <param name="SwitchWaitMs">已确认交接耗时，单位为非负整毫秒。普通停顿、旧网关或无效值按缺省时限处理。</param>
+public readonly record struct LiveResume(int SentenceId, int? SwitchWaitMs = null)
+{
+    /// <summary>网关明确保证此前的编号均为旧链收尾。仅有时间提示时不能推断此边界。</summary>
+    public bool StartsNewStream { get; init; }
+}
 
 /// <summary>当前双语片段在整条快照中的两个 UTF-16 起点。默认值表示整条。</summary>
 public readonly record struct CaptionStart(int Source, int Target)
@@ -44,7 +53,13 @@ public sealed record SpeechTransportEvent(
     CaptionStart Cue = default,
     string? TargetLanguage = null,
     int? CharsPerSecond = null,
-    bool Recovered = false);
+    bool Recovered = false,
+    bool IsAfterGap = false)
+{
+    /// <summary>仅 SpeechResumed 使用。参见 <see cref="LiveResume.SwitchWaitMs"/>。</summary>
+    public int? SwitchWaitMs { get; init; }
+    public bool StartsNewStream { get; init; }
+}
 
 /// <summary>
 /// 语音会话的传输抽象。接口签名不出现 WebSocket 类型,把「帧怎么说」留给实现;

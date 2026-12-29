@@ -1,70 +1,109 @@
+using System.Windows;
 using System.Windows.Threading;
+using FastTranslation.Core.Speech;
 
 namespace FastTranslation.App.Speech;
 
 public sealed partial class SpeechWindow
 {
-    private static readonly TimeSpan SentenceHold = TimeSpan.FromMilliseconds(1500);
-    private readonly DispatcherTimer _holdTimer = new(DispatcherPriority.Background);
-    private (int Id, string Target)? _heldPair;
-    private bool _holdExpired;
-
-    // 切视频时系统回环没有换片事件。只在已收到明确的新原文后计时，避免静音时误清字幕。
-    private SpeechLineRow? LimitCaptionHold(SpeechLineRow? latest, SpeechLineRow? display, SpeechLineRow? previous)
+    private readonly DispatcherTimer _previewTimer = new(DispatcherPriority.Background)
     {
-        if (latest is null || latest.IsFinal || latest.Line.IsHistoryOnly ||
-            !string.IsNullOrWhiteSpace(latest.Line.CurrentTarget))
-        {
-            ResetCaptionHold();
-            return display;
-        }
+        Interval = TimeSpan.FromMilliseconds(180)
+    };
+    private (int Id, CaptionStart Cue)? _pendingPreview;
+    private int _lastResumeHintId;
+    private long _liveStreamStart;
+    private long _newSpeechStart;
 
-        // MovieText() 可能回退到同一发言的上一对。只看切点后的新原文，保留单语合并规则。
-        var draft = latest.Line.MovieText(latest.Line.Cue);
-        if (!string.IsNullOrWhiteSpace(draft.Primary))
+    internal void NotifyLiveResume(LiveResume? hint)
+    {
+        if (!_running || Mode != SpeechMode.Live) return;
+        if (hint is not { } resume)
         {
-            ResetCaptionHold();
-            return display;
+            ResetResumeHints();
+            ResetLiveReading();
+            return;
         }
-        if (!_running)
-        {
-            ResetCaptionHold();
-            return previous ?? display;
-        }
-        if (!draft.Secondary.Any(char.IsLetterOrDigit)) return previous ?? display;
-        if (display is null || string.IsNullOrWhiteSpace(display.MovieTargetText))
-        {
-            ResetCaptionHold();
-            return display;
-        }
-
-        TrackCaptionHold(display);
-        // 亮出新原文后不再把旧译文挂回去。译文返回时仍走正常的配对、合读和翻页。
-        return _holdExpired ? latest with { Movie = draft, NextSource = "" } : display;
+        if (resume.SentenceId <= _lastResumeHintId) return;
+        _lastResumeHintId = resume.SentenceId;
+        // 预告不是正文。等真实字幕接替，绝不按等待时间把当前画面清掉。
+        _newSpeechStart = (long)resume.SentenceId + _sentenceIdOffset;
+        if (!resume.StartsNewStream) return;
+        _liveStreamStart = _newSpeechStart;
+        ResetLivePreview();
+        ResetLiveReading();
     }
 
-    private void TrackCaptionHold(SpeechLineRow display)
+    private void ResetResumeHints()
     {
-        // 仅实时同传使用原有 1.5 秒接替。已译内容未变时，新原文增字不续时。
-        var key = (display.SentenceId, display.Line.Target);
-        if (_heldPair == key) return;
-        ResetCaptionHold();
-        _heldPair = key;
-        _holdTimer.Interval = SentenceHold;
-        _holdTimer.Start();
+        ResetLivePreview();
+        _lastResumeHintId = 0;
+        _liveStreamStart = _newSpeechStart = 0;
     }
 
-    private void HoldTimer_Tick(object? sender, EventArgs e)
+    private SpeechLineRow? CurrentLiveCaption(SpeechLineRow? current, SpeechLineRow? previous)
     {
-        _holdTimer.Stop();
-        _holdExpired = true;
+        if (current is null) return null;
+        // 即使旧流补了新的终稿，也只保留换线时用户看到的那一帧，直到下一条有字。
+        if (current.SentenceId < _liveStreamStart) return previous;
+        if (_paused) return previous ?? current;
+        if (previous?.SentenceId < Math.Max(_liveStreamStart, _sentenceIdOffset)) previous = null;
+        var resumed = _newSpeechStart > 0 && current.SentenceId >= _newSpeechStart;
+        var line = current.Line;
+        var start = line.Cue.Source;
+        var afterGap = line.IsAfterGap && (start == 0 || line.Source[start - 1] == '\n');
+        var draft = line.MovieText(line.Cue);
+        var pending = _running && !line.IsFinal && string.IsNullOrWhiteSpace(line.CurrentTarget) &&
+            string.IsNullOrWhiteSpace(draft.Primary) && draft.Secondary.Any(char.IsLetterOrDigit);
+        if (resumed)
+        {
+            _newSpeechStart = 0;
+            ResetLiveReading();
+        }
+
+        var display = current;
+        if (pending && !resumed && !afterGap && previous is not null)
+        {
+            var pair = current.MovieTargetVisibility == Visibility.Visible
+                ? current : LiveDisplayWhileWaiting(current, previous);
+            if (pair.MovieTargetVisibility == Visibility.Visible &&
+                !_liveReading.CanYieldToDraft(pair.Line, Environment.TickCount64) &&
+                !(previous.SentenceId == current.SentenceId && previous.MovieTargetVisibility != Visibility.Visible &&
+                  previous.Line.Cue == line.Cue))
+            {
+                var shown = LiveDisplay(pair, previous);
+                return PreviewWhileTranslating(shown, line, draft.Secondary);
+            }
+        }
+        ResetLivePreview();
+        if (pending) display = current with { Movie = draft };
+        return LiveDisplay(display, previous);
+    }
+
+    private SpeechLineRow PreviewWhileTranslating(SpeechLineRow pair, SpeechTranscriptLine line, string source)
+    {
+        // 短暂的原译文先后到达不闪第三行。若译文确实落后，单独预览下一句原文。
+        // 译文一到就上屏，不经过这个计时器，也不将旧译文配给新原文。
+        var key = (line.SentenceId, line.Cue);
+        if (_pendingPreview != key)
+        {
+            _previewTimer.Stop();
+            _pendingPreview = key;
+            _previewTimer.Start();
+        }
+        var text = _previewTimer.IsEnabled ? "" : source;
+        return pair.NextSource == text ? pair : pair with { NextSource = text };
+    }
+
+    private void PreviewTimer_Tick(object? sender, EventArgs e)
+    {
+        _previewTimer.Stop();
         if (_running && IsMovie && SelectedCaption() is null) RefreshView();
     }
 
-    private void ResetCaptionHold()
+    private void ResetLivePreview()
     {
-        _holdTimer.Stop();
-        _heldPair = null;
-        _holdExpired = false;
+        _pendingPreview = null;
+        _previewTimer.Stop();
     }
 }

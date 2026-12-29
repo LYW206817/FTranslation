@@ -57,6 +57,7 @@ internal sealed partial class StandardSpeechTranslation(DashScopeGateway upstrea
     internal string Target { get; private set; } = "";
     internal StandardSpeechPause Pause { get; } = new();
     internal CancellationToken StopDeadline { get; set; }
+    internal LocalSpeechTrace? SpeechTrace { get; init; }
 
     internal bool SelectTarget(string? code)
     {
@@ -71,7 +72,7 @@ internal sealed partial class StandardSpeechTranslation(DashScopeGateway upstrea
         // 上游可能重发终稿或回放旧草稿，不能重复翻译或覆盖已确认的字幕。
         if (id < 0 || string.IsNullOrWhiteSpace(text) || _finalIds.Contains(id)) return;
         if (!_drafts.TryGetValue(id, out var line))
-            _drafts.Add(id, line = new StandardSpeechSentence(id, Target));
+            _drafts.Add(id, line = new StandardSpeechSentence(id, Target) { SpeechTrace = SpeechTrace });
         var previous = line.Text;
         var end = line.Update(text, final, pausedWord);
         if (line.IsAligned)
@@ -168,8 +169,10 @@ internal sealed partial class StandardSpeechTranslation(DashScopeGateway upstrea
             : first && isPreview ? FirstPreviewTimeout : TranslationTimeout;
         deadline.CancelAfter(timeout);
         using var content = new StandardSpeechContent(request);
+        SpeechTrace?.Mark(new(SpeechPoint.MtStart, Source: text.Length));
         var response = await upstream.SendSpeechTranslationAsync(content, deadline.Token).ConfigureAwait(false);
         var result = response.Succeeded ? ReadTranslation(response.Body) : "";
+        SpeechTrace?.Mark(new(SpeechPoint.MtDone, Source: text.Length, Target: result.Length));
         var hasTranslation = !string.IsNullOrWhiteSpace(result);
         if (first || !hasTranslation || attempt == Attempt.Recovery)
             content.LogTiming(logger, response.StatusCode, attempt.ToString(), ct.IsCancellationRequested,

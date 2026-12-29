@@ -80,6 +80,19 @@
               Style="{StaticResource FlatLinkButton}" Margin="0,0,6,0" Click="ResetAppearanceButton_Click"/>
       <TextBlock Text="字幕外观" VerticalAlignment="Center" FontSize="15" FontWeight="SemiBold"/>
     </DockPanel>
+    <DockPanel Margin="0,0,0,5">
+      <TextBlock Text="字幕宽度" VerticalAlignment="Center" Margin="0,0,10,0"/>
+      <Border Background="{DynamicResource HoverBrush}" Padding="3" CornerRadius="9">
+        <UniformGrid Rows="1">
+          <RadioButton x:Name="ManualWidth" Style="{StaticResource SpeechSegment}" Padding="4,4"
+                       Content="手动调节" Checked="WidthMode_Checked" AutomationProperties.Name="手动调节字幕宽度"/>
+          <RadioButton x:Name="AutoWidth" Style="{StaticResource SpeechSegment}" Padding="4,4"
+                       Content="跟随字幕" Checked="WidthMode_Checked" AutomationProperties.Name="底板宽度跟随字幕"/>
+        </UniformGrid>
+      </Border>
+    </DockPanel>
+    <TextBlock x:Name="WidthHint" TextWrapping="Wrap" Margin="0,0,0,10" FontSize="12"
+               Foreground="{DynamicResource TextSecondaryBrush}"/>
     <DockPanel>
       <TextBlock DockPanel.Dock="Right" Foreground="{DynamicResource BrandTextBrush}" FontWeight="SemiBold"
                  Text="{Binding ElementName=FontScaleSlider, Path=Value, StringFormat='{}{0:0}%'}"/>
