@@ -27,6 +27,9 @@
 | `ft-alert.sh` | → `/usr/local/lib/ft-alert.sh`（飞书发送与告警去重，被下面两个脚本 source） |
 | `ft-probe.sh` | → `/usr/local/bin/ft-probe.sh`（合成翻译探测） |
 | `ft-monitor.sh` | → `/usr/local/bin/ft-monitor.sh`（资源检查与每日摘要） |
+| `ft-web-watch.py` | → `/usr/local/bin/ft-web-watch.py`，caddy 用户汇总近五分钟入口事件，写安全摘要和本机告警 |
+| `ft-host-health.py` | → `/usr/local/bin/ft-host-health.py`，caddy 用户采集服务器资源，生成当前值和趋势 |
+| `ft-downloads.py` | → `/usr/local/bin/ft-downloads.py`，可选读取安装包 CDN 传输区间，默认不连接日志库 |
 | `provision-probe.sh` | → `/usr/local/bin/ft-provision-probe.sh`（一次性创建探针账号） |
 | `fasttranslation-monitor.cron` | → `/etc/cron.d/fasttranslation-monitor` |
 | `monitor.env.example` | 首次安装复制为 `/etc/fasttranslation/monitor.env`（600）；填探针密码与飞书 webhook |
@@ -46,7 +49,7 @@ mkdir -p publish/ftdeploy
 cp deploy/bootstrap.sh deploy/install.sh deploy/go-live.sh deploy/fasttranslation.service \
    deploy/Caddyfile deploy/backup.sh deploy/fasttranslation-backup.cron deploy/fasttranslation-logrotate \
    deploy/backup.env.example \
-   deploy/ft-alert.sh deploy/ft-probe.sh deploy/ft-monitor.sh \
+   deploy/ft-alert.sh deploy/ft-probe.sh deploy/ft-monitor.sh deploy/ft-web-watch.py deploy/ft-host-health.py deploy/ft-downloads.py \
    deploy/provision-probe.sh deploy/fasttranslation-monitor.cron \
    deploy/monitor.env.example \
    deploy/ft-tailscale-workbench-allow.sh deploy/tailscaled-workbench.conf \
@@ -126,9 +129,19 @@ curl -sS -X POST http://127.0.0.1:5080/api/v1/auth/code 	-H 'Content-Type: appli
 
 ```bash
 sed -i 's/__DOMAIN__/ftranslation.cn/g; s/__ACME_EMAIL__/你的邮箱/g' /etc/caddy/Caddyfile
-caddy validate --config /etc/caddy/Caddyfile
+runuser -u caddy -- caddy validate --config /etc/caddy/Caddyfile
 systemctl reload-or-restart caddy
 ```
+
+## 官网入口防护与回退
+
+项目使用标准版 Caddy，配置和测试基线为 2.11.9。静态官网仅提供首页、图标、robots.txt 和 assets。其他页面返回 404。更新清单、安装包、运营后台和反代仍走各自的路由。登录、刷新令牌、改密及注销账号等小请求的请求体上限为 64 KiB，图片与语音不共用该上限。认证、管理后台和统计事件沿用服务端按 IP 的独立限流。
+
+1. 在仓库根目录运行 `python tools/qa/check-caddy.py --caddy <Caddy可执行文件绝对路径>`。校验入口、下载、反代报错脱敏和异常告警。改首页内联脚本时同步核对 CSP 摘要，避免配色初始化被浏览器阻止。
+2. 已配域名的机器会被安装脚本保留原配置。获准上线后，先备份当前 Caddyfile、监测脚本和定时任务。合并全局日志过滤与指令顺序、官网防护块和末尾的公开文件白名单。保留原有下载响应头、额外站点、证书设置和路由。共用进程的系统错误日志也会去掉请求对象。单独更新入口无需重新部署业务服务。
+3. 确保 caddy 用户可写 `/var/log/caddy`。以该用户验证候选配置，避免 root 建立服务无法追加的私有日志。先核对 [Caddy 信号重载条件](https://caddyserver.com/docs/command-line#signals)。满足条件时可在低峰对主进程发送 SIGUSR1，注意 [WebSocket 连接可能断开](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#streaming)。核对首页 CSP、健康状态、后台、双清单、下载 Range、同机站点和新日志。验证失败则恢复备份，复验配置、重载并重复核对。重载被忽略时不能当作生效。
+4. [访问日志](https://caddyserver.com/docs/caddyfile/directives/log) 位于 `/var/log/caddy/ft-access.json`，权限 0600。保留来源地址、时间、方法、固定路由分类、状态和耗时，去掉原始 URI、请求头和响应头。8 MiB 或每日轮转，最多 6 个归档，归档最长保留 7 天。旧日志不受新规则影响，历史暴露的凭据需另行轮换。
+5. 安装 [检查脚本](ft-web-watch.py) 和 [定时任务](fasttranslation-monitor.cron) 后，含 `log ft_site` 的配置每两分钟检查最近五分钟的记录。用 `journalctl -t ft-web-watch --since "1 hour ago"` 看本地告警，或以 caddy 用户运行 `python3 -I -B /usr/local/bin/ft-web-watch.py` 查看当前汇总。告警覆盖管理鉴权失败、登录注册失败、单个来源大量被拒、限流、服务错误和日志不可读。无自动封禁或外部通知。入口规则不能代替上游带宽防护。
 
 ## 页脚的备案号
 
@@ -319,10 +332,39 @@ chmod 600 /var/lib/fasttranslation/fasttranslation.db
 
 ## 监控与告警
 
-`install.sh` 安装三组任务（`/etc/cron.d/fasttranslation-monitor`）：
+### 运营后台 → 网关健康 → 服务器健康
+
+- [采集器](ft-host-health.py)依赖 Python 3 和 `flock`。按 [install.sh](install.sh) 安装两份 Python 脚本，使用 `install -d -m 2750 -o caddy -g ftserver /var/lib/fasttranslation-host` 创建摘要目录。把[定时任务](fasttranslation-monitor.cron)中两条 caddy 任务合入现有配置，保留已有业务任务。入口巡检依赖官网脱敏访问日志。
+- 先核对 `current.json`、`history.json`、`security.json` 的属组为 ftserver、权限为 0640、时间随任务更新。资源约每 10 秒采样，趋势每分钟保存，安全巡检每两分钟运行。服务端只读这三份文件，无须访问原始日志。旧机器已有的历史数据不会回填。
+- 同步服务端与后台页面（含 `server-health.js` 和 `server-health.css`），使用管理员会话检查 `/admin/#gateway` 的资源、趋势和安全摘要。未授权接口请求应被拒绝。采集失败或过期时检查 cron、日志配置、目录属组和时钟。回退时还原配套页面、服务端、脚本及 cron，保留数据库和原始日志。
+
+### 用户转化与留存
+
+1. 先验证数据库备份与服务端，再替换配套官网和管理台资源。数据库初始化幂等新增 `distribution_daily`、`distribution_receipts`、`distribution_downloads` 和 `distribution_day_visitors`，旧版可忽略。核对管理员访问 `GET /api/v1/admin/growth?days=30` 返回汇总，未授权请求被拒绝。官网统计和概览共用 `/site-stats` 的 `transfer`。未授权发布新客户端前，历史安装与首次打开保持缺测。账号转化及留存能从现有注册、实收和网关记录计算。
+2. 需要估算官网完整传输时，在安装包域名为 CDN 设置忽略 `ftdl` **缓存键**，同时在请求日志保留这个参数。核实带参数的正式链接仍允许 200 和 206，共用原有缓存，不更改安装包内容、签名或更新清单。只在获得授权后启用对应的实时日志服务。只收集所需字段并限制权限和保留期，不给应用或管理台云账号权限。
+3. 按[阿里云实时日志字段](https://help.aliyun.com/zh/cdn/user-guide/fields-in-real-time-logs)提供 `domain`、`method`、`uri`、`uri_param`、`return_code`、`body_bytes_sent` 和 `sent_http_content_range`，为 `domain` 和 `method` 建字段索引。普通访问日志若只有含响应头的大小，不可作为完整传输凭证。请求参数缺失、包大小不符、未知域名、HEAD 和不明确的分段均跳过。导入器只把编号、版本、包大小、起点和长度提交到 `127.0.0.1:5080`，不转发原始日志。
+4. 在主机专用虚拟环境 `/opt/fasttranslation-sls` 安装经审核的 [aliyun-log-python-sdk](https://github.com/aliyun/aliyun-log-python-sdk)。只读凭据仅能查询对应日志库。先用进程环境测试 `FT_SLS_ENDPOINT`（区域域名，省略协议）、`FT_SLS_PROJECT`、`FT_SLS_LOGSTORE`、`FT_SLS_ACCESS_KEY_ID`、`FT_SLS_ACCESS_KEY_SECRET`，临时授权还需 `FT_SLS_SECURITY_TOKEN`。管理令牌沿用本机生产配置，不作为命令参数。`--manifest` 读取发布流程已经验签的 v2 清单，导入器只检查结构与版本大小，不独立验签。
+
+```bash
+# 默认只预览数量。离线 JSON Lines 也可以经标准输入读取，无需 SLS SDK。
+/opt/fasttranslation-sls/bin/python3 -I -B /usr/local/bin/ft-downloads.py --sls \
+  --manifest /var/www/fasttranslation-updates/v2/version.json --minutes 120
+python3 -I -B /usr/local/bin/ft-downloads.py --package 1.5.15=51241232 < "$NDJSON"
+```
+
+5. 预览通过再启用。把上述 `FT_SLS_*` 值写成 JSON 对象，使用原子替换放到 `/etc/fasttranslation/downloads.json`，文件归 root、权限 0600、不可使用符号链接。该文件存在即启用配套任务，不要提前放空文件。发布新版本时可增加 `"packages": ["1.5.15=51241232"]` 字段，核对旧版正式包大小后保留七天，适配跨版本续传。临时授权应在过期前轮换。配置和原始日志都不能入仓。
+6. [导入器](ft-downloads.py)每十分钟回查两小时。重叠窗口可重放，日志检查 `rows`、`valid`、`batches` 和 `newlyCompleted`。补导时沿用相同配置，指定 `--settings /etc/fasttranslation/downloads.json --sls --manifest /var/www/fasttranslation-updates/v2/version.json --minutes 10080 --apply`，最长七天。超过十万行时分小窗口或用离线标准输入分批。结果按点击日回写，浏览器保存成功无法从日志验证。没有匹配传输时后台显示“—”。本机合成回归用 `python -B tools/qa/check-downloads.py`。
+7. 停用时先移出配置文件，停掉下载日志推送，再按需还原页面和服务，保留数据库。下载链接不依赖统计接口成功。客户端统计关闭后不再补报，已有匿名汇总不反查个人。完整口径与数据保留见[运营指标](../docs/superpowers/specs/2026-12-17-admin-metrics.md)第十节。
+
+### 定时任务
+
+`install.sh` 会安装 `/etc/cron.d/fasttranslation-monitor`。
 
 | 任务 | 频率 | 检查 |
 |---|---|---|
+| `ft-host-health.py` | 每分钟启动，采 6 次 | 服务器内存、CPU、主网卡与磁盘，写当前值和趋势 |
+| `ft-web-watch.py` | 每 2 分钟 | 翻译站近 5 分钟 HTTP 统计和异常告警 |
+| `ft-downloads.py` | 配置后每 10 分钟 | 读取近两小时安装包传输区间，用 `flock` 限定单实例 |
 | `ft-probe.sh` | 每 15 分钟 | 专用账号登录 → 真实 `/v1/chat/completions` → 200 且译文非空；抓百炼 Key 失效、网关/记账坏掉 |
 | `ft-monitor.sh check` | 每小时 | 最新备份 >36h、`/var/lib/fasttranslation` 磁盘 >85%、今日网关已结算与待核对合计 ≥ 预算 80% |
 | `ft-monitor.sh digest` | 每天 09:00 CST | 新增注册、30 天活跃、昨日请求/字符/成本、今日已结算与待核对金额、`usage_events` 最早月份 |
@@ -382,15 +424,11 @@ Caddy 对后台额外加了 `Cache-Control: no-store`、`Content-Security-Policy
 
 ## 自动更新清单
 
-客户端（v177 起）优先读取自托管清单 `https://ftranslation.cn/updates/version.json`，GitHub Pages 作为兜底。清单由 Caddy 从 `/var/www/fasttranslation-updates` 提供，和官网整目录同步互不影响——站点每次 `install.sh` 会整目录覆盖，这里不会。
+桌面发版使用[发布手册](../docs/playbooks/release-and-installer.md)和[统一入口](../tools/qa/release.py)。官网及更新清单的切换独立于应用服务部署，不要为更新桌面版本运行 `install.sh`。
 
-发版时除了更新 GitHub 仓库里的 `version.json`，还要覆盖服务器上的这一份：
-
-```bash
-scp version.json root@YOUR_TAILNET_IP:/var/www/fasttranslation-updates/version.json
-```
-
-`install.sh` 会创建目录并提示文件缺失；文件不存在时 `/updates/version.json` 返回 404，客户端自动回落到 GitHub Pages。改完 `/etc/caddy/Caddyfile` 必须 `systemctl restart caddy`：配置里 `admin off`，`systemctl reload caddy` 会失败。
+- 只允许更新仓 `main:v2/version.json` 与 ECS `/var/www/fasttranslation-updates/v2/version.json` 两个正式目标。审阅前确认 v2 目录存在、当前两源可读，先核对 Pages 生效，再切 ECS。
+- 旧的 `/updates/version.json` 和更新仓根 `version.json` 保持原始字节。每次写入 v2 前后都要逐源比对旧路径与发布前备份。缺失或异常时先查部署和回滚记录，不用新清单填补旧路径。
+- 安装包和图片走私有 OSS 与 CDN。官网部署排除 `assets/img/` 和安装包，保持 `/admin/`、API、服务配置和 Caddy 不变。
 
 ## 升级
 
@@ -402,8 +440,9 @@ rm -rf /root/ftup && mkdir -p /root/ftup
 cp deploy/bootstrap.sh deploy/install.sh deploy/go-live.sh deploy/fasttranslation.service \
    deploy/Caddyfile deploy/backup.sh deploy/fasttranslation-backup.cron deploy/fasttranslation-logrotate \
    deploy/backup.env.example \
-   deploy/ft-alert.sh deploy/ft-probe.sh deploy/ft-monitor.sh \
+   deploy/ft-alert.sh deploy/ft-probe.sh deploy/ft-monitor.sh deploy/ft-web-watch.py deploy/ft-host-health.py deploy/ft-downloads.py \
    deploy/provision-probe.sh deploy/fasttranslation-monitor.cron \
+   deploy/ft-tailscale-workbench-allow.sh deploy/tailscaled-workbench.conf \
    deploy/monitor.env.example /root/ftup/
 cp -r publish/server-linux /root/ftup/server
 cp -r site /root/ftup/site

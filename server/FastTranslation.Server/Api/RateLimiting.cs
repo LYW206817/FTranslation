@@ -13,9 +13,12 @@ public static class RateLimiting
 
     public const string AuthPolicy = "auth";
     public const string SitePolicy = "site";
+    public const string DistributionPolicy = "distribution";
     public const string AdminPolicy = "admin";
     public const string AdminPresencePolicy = "admin-presence";
     public const string AdminPresenceStreamPolicy = "admin-presence-stream";
+    public const string HostHealthPolicy = "admin-host-health";
+    public const string ConsoleReadPolicy = "admin-console-read";
 
     public static IServiceCollection AddRateLimitingPolicies(this IServiceCollection services)
     {
@@ -32,9 +35,13 @@ public static class RateLimiting
             options.AddPolicy(AdminPolicy, AdminPartition);
             // 官网匿名事件单独限流，避免频繁刷新占用登录或管理操作的配额。
             options.AddPolicy(SitePolicy, context => IpPartition(context, SiteRequestsPerMinute));
+            options.AddPolicy(DistributionPolicy, context => IpPartition(context, SiteRequestsPerMinute));
             // v225：自动人数轮询仍按 IP 限流，但不能用掉查询账号和处理订单的额度。
             options.AddPolicy(AdminPresencePolicy, AdminPartition);
             options.AddPolicy(AdminPresenceStreamPolicy, AdminPartition);
+            options.AddPolicy(HostHealthPolicy, AdminPartition);
+            // 搜索和列表翻页有独立的只读预算，不能耗尽审核订单的额度。
+            options.AddPolicy(ConsoleReadPolicy, AdminPartition);
         });
     }
 

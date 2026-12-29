@@ -6,9 +6,10 @@ namespace FastTranslation.Server.Storage;
 internal sealed record OverviewDay(string Day, int NewUsers, int ActiveUsers, long? PaidCents, string? Reason);
 internal sealed record SignupCohort(DateOnly From, DateOnly To, int Registered, int? Converted, string? Reason);
 internal sealed record PlanCounts(int Free, int Light, int Standard, int Max);
+internal sealed record OrderSummary(long? OldestSubmittedAt, long? TodayPaidCents, int TodayPaidOrders, int PeriodPaidOrders);
 internal sealed record OverviewSnapshot(long AsOfUnix, DateOnly Today, int TodayNew, int OnlineUsers, int Active5m,
     int Active30d, int PendingReview, int TotalUsers, PlanCounts Plans, DateOnly FirstReceiptDay,
-    SignupCohort Cohort, IReadOnlyList<OverviewDay> Days);
+    SignupCohort Cohort, IReadOnlyList<OverviewDay> Days, OrderSummary Orders);
 
 /// <summary>运营指标只读同一快照，个人流水不出数据库。口径见 2026-12-17-admin-metrics.md。</summary>
 internal static class AdminOverviewStore
@@ -54,8 +55,33 @@ internal static class AdminOverviewStore
         reader.Close();
         var cohort = ReadCohort(command, today, first);
         var days = ReadDays(command, from, to, first, now);
+        var orders = ReadOrderSummary(command, today, from, to, now);
         transaction.Commit();
-        return new(now, today, added, live.OnlineUsers, live.Active5m, monthly, pending, total, plans, first, cohort, days);
+        return new(now, today, added, live.OnlineUsers, live.Active5m, monthly, pending, total, plans, first, cohort, days, orders);
+    }
+
+    // 金额以匿名日账为准。只有留存的已确认订单可以计入明细笔数。
+    private static OrderSummary ReadOrderSummary(SqliteCommand command, DateOnly today, DateOnly from, DateOnly to, long now)
+    {
+        command.Parameters.Clear();
+        command.CommandText = """
+            SELECT (SELECT MIN(submitted_at) FROM orders WHERE status='pending_review'),
+                   (SELECT CASE WHEN $day >= c.first_day AND COALESCE(r.unknown_count,0)=0
+                       THEN COALESCE(r.paid_cents,0) END
+                    FROM order_receipt_coverage c LEFT JOIN order_receipt_daily r ON r.day=$day),
+                   COUNT(*) FILTER (WHERE confirmed_at BETWEEN $today AND $now),
+                   COUNT(*) FILTER (WHERE confirmed_at >= $start AND confirmed_at < $end)
+            FROM orders WHERE status='fulfilled' AND receipt_kind='paid' AND amount_cents > 0
+            """;
+        command.Parameters.AddWithValue("$day", today.ToString("O", CultureInfo.InvariantCulture));
+        command.Parameters.AddWithValue("$today", Midnight(today));
+        command.Parameters.AddWithValue("$now", now);
+        command.Parameters.AddWithValue("$start", Midnight(from));
+        command.Parameters.AddWithValue("$end", Math.Min(now + 1, Midnight(to.AddDays(1))));
+        using var reader = command.ExecuteReader();
+        reader.Read();
+        return new(reader.IsDBNull(0) ? null : reader.GetInt64(0), reader.IsDBNull(1) ? null : reader.GetInt64(1),
+            reader.GetInt32(2), reader.GetInt32(3));
     }
 
     private static SignupCohort ReadCohort(SqliteCommand command, DateOnly today, DateOnly first)

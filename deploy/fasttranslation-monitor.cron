@@ -1,8 +1,12 @@
 # 文件位置：/etc/cron.d/fasttranslation-monitor
 # 合成探测每 15 分钟；资源检查每小时；摘要每天 09:00 CST（01:00 UTC）。
-# 日志统一追加到 /var/log/ft-monitor.log。
+# 入口异常只写本机系统日志，其余检查追加到 /var/log/ft-monitor.log。
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+* * * * * caddy /usr/bin/flock -n /var/lib/fasttranslation-host/collector.lock /usr/bin/python3 -I -B /usr/local/bin/ft-host-health.py
+*/2 * * * * caddy grep -q 'log ft_site ' /etc/caddy/Caddyfile && /usr/bin/python3 -I -B /usr/local/bin/ft-web-watch.py --syslog --snapshot
+# 仅在已配置 CDN 日志库时读取。回看两小时以容忍日志延迟，服务端对重叠记录去重。
+*/10 * * * * root test -f /etc/fasttranslation/downloads.json && /usr/bin/flock -n /run/lock/ft-downloads.lock /usr/bin/timeout 480 /opt/fasttranslation-sls/bin/python3 -I -B /usr/local/bin/ft-downloads.py --settings /etc/fasttranslation/downloads.json --sls --manifest /var/www/fasttranslation-updates/v2/version.json --apply >> /var/log/ft-monitor.log 2>&1
 */15 * * * * root /usr/local/bin/ft-probe.sh >> /var/log/ft-monitor.log 2>&1
 17 * * * * root /usr/local/bin/ft-monitor.sh check >> /var/log/ft-monitor.log 2>&1
 1 1 * * * root /usr/local/bin/ft-monitor.sh digest >> /var/log/ft-monitor.log 2>&1

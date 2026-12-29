@@ -1,250 +1,168 @@
 'use strict';
-
-const controls = (() => {
-  let openSelect = null;
-  let openTrigger = null;
-
-  function selectedLabel(select) {
-    return select.selectedOptions[0]?.textContent ?? select.options[0]?.textContent ?? '';
-  }
-
-  function closeSelectMenu(restoreFocus = false) {
-    const menu = $('select-menu');
-    if (!menu) return;
-    const trigger = openTrigger;
-    menu.classList.add('hidden');
-    trigger?.classList.remove('open');
-    trigger?.setAttribute('aria-expanded', 'false');
-    openSelect = null;
-    openTrigger = null;
-    if (restoreFocus) trigger?.focus({ preventScroll: true });
-  }
-
-  function selectMenu() {
-    let menu = $('select-menu');
-    if (menu) return menu;
-    menu = create('div', 'ft-select-menu hidden');
-    menu.id = 'select-menu';
-    menu.setAttribute('role', 'listbox');
-    // 共享一个弹出层，账号表翻页重建行时不用为每个 select 留一个 body 子节点。
-    menu.addEventListener('keydown', (event) => {
-      const items = [...menu.querySelectorAll('.ft-select-option')];
-      const index = items.indexOf(document.activeElement);
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        event.preventDefault();
-        const step = event.key === 'ArrowDown' ? 1 : -1;
-        const next = items[(index + step + items.length) % items.length];
-        next?.focus({ preventScroll: true });
-      } else if (event.key === 'Home' || event.key === 'End') {
-        event.preventDefault();
-        items[event.key === 'Home' ? 0 : items.length - 1]?.focus({ preventScroll: true });
-      } else if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        closeSelectMenu(true);
-      }
-    });
-    document.body.append(menu);
-    return menu;
-  }
-
-  function openSelectMenu(select, trigger) {
-    const menu = selectMenu();
-    if (openSelect === select && !menu.classList.contains('hidden')) {
-      closeSelectMenu();
-      return;
+const ic = (k) => '<svg class="ic" aria-hidden="true"><use href="#i-' + k + '"/></svg>';
+const fmt = (n) => (n == null ? '—' : n.toLocaleString('en-US'));
+const pct = (n, d = 1) => (n == null ? '—' : n.toFixed(d) + '%');
+const part = (n, d) => (d ? pct((n / d) * 100) : '—');
+const dot = (color) => '<i class="dot" data-css="--tone:' + color + '"></i>';
+const btnHelp = (key, name) =>
+  '<button class="info" data-help="' + key + '" aria-label="' + name + '说明">' + ic('info') + '</button>';
+const minute = 60000;
+const DAY = 86400000,
+  ZONE = 8 * 3600000;
+let initialTime = 0,
+  clockLabel = '';
+const planKeys = ['free', 'light', 'standard', 'max'];
+const tierNames = ['免费', 'Lite', 'Pro', 'Max'];
+const statusKeys = { review: 'pending_review', wait: 'pending_payment', done: 'fulfilled', void: 'cancelled', any: 'all' };
+const methodKeys = { wx: 'wechat', ali: 'alipay' };
+const millis = (v) => (v == null ? null : v * 1000);
+const dt = (t) => (t == null || !Number.isFinite(t) ? '—' : new Date(t + ZONE).toISOString().slice(0, 16).replace('T', ' '));
+const day = (t) => dt(t).slice(0, 10);
+function setClock(seconds) {
+  if (!Number.isFinite(seconds)) throw failure('快照时间不可用。');
+  initialTime = millis(seconds);
+  clockLabel = ic('clock') + '北京时间　' + dt(initialTime).slice(5).replace('-', '/');
+}
+const prior = (n = 0) => day(initialTime - DAY * n);
+const stages = { review: '待审核', wait: '待支付', done: '已开通', void: '已取消', any: '全部' };
+const typeName = { paid: '已核实实收', test: '测试单', unknown: '未分类' };
+const methods = { wx: '微信', ali: '支付宝' };
+const tones = ['#2c65ec', '#058678', '#8654ce', '#d67c27', '#3f7995', '#b84a86'];
+const money = (v) => '¥' + (v / 100).toFixed(2);
+const fm = (t) => (!t ? '—' : day(t) === day(initialTime) ? '今天 ' + dt(t).slice(11) : dt(t).slice(5));
+const elapsed = (m) => (m > 1439 ? Math.floor(m / 1440) + ' 天' : (m >= 60 ? Math.floor(m / 60) + ' 小时 ' : '') + (m % 60) + ' 分钟');
+const sanitize = (s) => String(s).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+const kind = (a) => a.effective;
+const ends = (a) => (a.expires ? day(a.expires) : a.tier ? '永久' : '—');
+const expiring = (a) => kind(a) > 0 && a.expires && a.expires <= initialTime + 7 * DAY;
+const lengthText = (o) => (o.cycle === 'monthly' ? '月付' : o.cycle === 'quarterly' ? '季付' : o.days + ' 天');
+const initials = (a) =>
+  sanitize(
+    a.email
+      .split('@')[0]
+      .split('.')
+      .map((k) => k[0])
+      .join('')
+      .slice(0, 2)
+      .toUpperCase(),
+  );
+const badge = (a) => `<span class="accountIcon" data-css="--c:${tones[a.id % tones.length]}">${initials(a)}</span>`;
+const tier = (t) => `<span class="tier t${t}">${tierNames[t]}</span>`;
+const status = (k) => `<span class="stage ${k}">${stages[k] || { off: '已禁用', on: '正常' }[k]}</span>`;
+const stat = (icon, desc, val, note, i, attr = '') =>
+  `<${attr ? 'button' : 'div'} class="statBox tone${i}" ${attr}><div class="metricTop"><span class="tile">${ic(icon)}</span>${desc}</div><div class="amount"><b>${val}</b>${note ? `<small>${note}</small>` : ''}</div></${attr ? 'button' : 'div'}>`;
+const search = (key, value, placeholder) =>
+  `<label class="search">${ic('search')}<input id="${key}" type="search" value="${sanitize(value)}" placeholder="${placeholder}" aria-label="${placeholder}" autocomplete="off" maxlength="320"></label>`;
+const options = (data, selected) =>
+  Object.entries(data)
+    .map(([v, name]) => `<option value="${v}" ${v === String(selected) ? 'selected' : ''}>${name}</option>`)
+    .join('');
+function pagination(n, count, current) {
+  const max = Math.max(1, Math.ceil(n / count));
+  return `<div class="bizPager"><span>共 ${n} 条</span><div><button data-b="prev" aria-label="上一页" ${current <= 1 ? 'disabled' : ''}>${ic('arrow')}</button><span>${current} / ${max}</span><button data-b="next" aria-label="下一页" ${current >= max ? 'disabled' : ''}>${ic('arrow')}</button></div></div>`;
+}
+const empty = (desc, action) =>
+  `<div class="bizEmpty">${ic('search')}<b>${desc}</b><button class="textBtn" data-b="${action}">清除筛选</button></div>`;
+const kv = (key, value) => `<div class="kv"><span>${key}</span><div>${value}</div></div>`;
+const hint = (msg) => `<p class="hint">${msg}</p>`;
+const actions = (label, disabled = false, red = false) =>
+  `<div class="dialogActions"><button class="outline" data-close>返回</button><button class="primary ${red ? 'redBtn' : ''}" id="agree" ${disabled ? 'disabled' : ''}>${label}</button></div>`;
+const pages = {
+  overview: '运营概览',
+  site: '官网统计',
+  conversion: '用户转化',
+  retention: '用户留存',
+  orders: '订单处理',
+  accounts: '账号管理',
+  codes: '激活码',
+  gateway: '网关健康',
+};
+const rankColors = ['#5882f9', '#14b59d', '#956ce2', '#eea54a'];
+const codeStatus = { all: '全部', open: '未兑换', used: '已兑换', void: '已作废' };
+const sumItems = (arr, k) => arr.reduce((s, item) => s + item[k], 0);
+const scopedNames = { ...pages, overview: '运营概览', codes: '激活码管理', gateway: '网关健康' };
+const smallAction = (name, label, value = '', css = 'textBtn') =>
+  `<button class="${css}" data-x="${name}" data-value="${value}">${label}</button>`;
+const jump = (name, label, v = '') => smallAction(name, label + ic('arrow'), v);
+const statCap = (label, help = '') => `<div class="panelHead"><h2>${label}</h2>${help}</div>`;
+const subtle = (s) => `<span class="sub">${s}</span>`;
+const pills = (act, opts, selected, label) =>
+  `<div class="seg compact" role="group" aria-label="${label}">${Object.entries(opts)
+    .map(
+      ([value, txt]) => `<button data-x="${act}" data-value="${value}" aria-pressed="${value === String(selected)}">${txt}</button>`,
+    )
+    .join('')}</div>`;
+const extHeader = (type, actions) =>
+  `<header class="bizHeader"><div class="heading"><button class="iconbtn mobile" data-b="nav" aria-label="展开导航">${ic('menu')}</button><h1>${scopedNames[type]}</h1></div><div class="tools"><span class="stamp">${clockLabel}</span>${tool('refresh', '刷新', 'restore')}${actions}</div></header>`;
+const tool = (name, txt, icon, primary = false) =>
+  `<button class="${primary ? 'primary' : 'help'}" data-x="${name}" title="${txt}" aria-label="${txt}">${ic(icon)}<span>${txt}</span></button>`;
+const mark = (s, mode = 'ok') => `<span class="highlight ${mode}">${s}</span>`;
+const tinyBar = (v, color = '#3868ea') =>
+  `<div class="rail"><i data-css="width:${Math.max(0, Math.min(100, v))}%;background:${color}"></i></div>`;
+const pair = (l, v, note = '') => `<div class="entry"><span>${l}</span><b>${v}</b>${note ? `<small>${note}</small>` : ''}</div>`;
+const stamped = (txt) => `<footer><span>${clockLabel}</span><span>${txt}</span></footer>`;
+const closeModal = () => '<div class="dialogActions"><button class="primary" data-close>知道了</button></div>';
+function openDialog(title, body) {
+  $('dialogTitle').textContent = title;
+  $('dialogBody').innerHTML = body;
+  if (!$('dialog').open) $('dialog').showModal();
+  $('dialog').scrollTop = 0;
+}
+function saveCSV(name, lines, appendDate = true) {
+  const encode = (v) => {
+    const str = String(v ?? '');
+    const clean = typeof v === 'string' && /^\s*[=\-+@\t\r]/.test(str) ? "'" + str : str;
+    return '"' + clean.replaceAll('"', '""') + '"';
+  };
+  const raw = [['Fast Translation', name, dt(initialTime) + ' 北京时间'], ...lines].map((r) => r.map(encode).join(',')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + raw], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'FastTranslation_' + name + (appendDate ? '_' + day(initialTime) : '') + '.csv';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 8000);
+  toast('报表已导出');
+}
+function setPending(n) {
+  $('pendingN').hidden = !n;
+  $('pendingN').textContent = n ? fmt(n) : '';
+}
+function toast(msg) {
+  const target = $('dialog').open ? $('dialog') : $('customer').open ? $('customer') : document.body;
+  const bar = $('toast');
+  target.append(bar);
+  bar.textContent = msg;
+  bar.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (bar.hidden = true), 3000);
+}
+for (const modal of [$('dialog'), $('customer')]) {
+  modal.addEventListener('close', () => {
+    if (!modal.open) modal.querySelector('div[id$="Body"]')?.replaceChildren();
+    const bar = modal.querySelector('#toast');
+    if (bar) {
+      bar.hidden = true;
+      document.body.append(bar);
     }
-    closeSelectMenu();
+  });
+}
 
-    openSelect = select;
-    openTrigger = trigger;
-    menu.replaceChildren();
-    [...select.options].forEach((option) => {
-      const item = create('button', 'ft-select-option', option.textContent);
-      item.type = 'button';
-      item.setAttribute('role', 'option');
-      item.setAttribute('aria-selected', option.selected ? 'true' : 'false');
-      if (option.selected) item.classList.add('selected');
-      const check = create('span', 'ft-select-check', '✓');
-      item.append(check);
-      item.addEventListener('click', () => {
-        select.value = option.value;
-        select.dispatchEvent(new Event('change', { bubbles: true }));
-        closeSelectMenu(true);
-      });
-      menu.append(item);
-    });
-
-    const rect = trigger.getBoundingClientRect();
-    // 弹出层挂 body、fixed 定位，避免被 .table-wrap 的横向滚动裁剪；下方放不下时翻到上方。
-    const width = Math.min(Math.max(rect.width, 136), window.innerWidth - 16);
-    menu.style.width = `${width}px`;
-    menu.classList.remove('hidden');
-    const height = menu.getBoundingClientRect().height;
-    menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`;
-    menu.style.top = `${rect.bottom + 4 + height > window.innerHeight - 8 ? Math.max(8, rect.top - height - 4) : rect.bottom + 4}px`;
-    trigger.classList.add('open');
-    trigger.setAttribute('aria-expanded', 'true');
-    const selected = menu.querySelector('.ft-select-option.selected') ?? menu.firstElementChild;
-    selected?.focus({ preventScroll: true });
-  }
-
-  function enhanceSelect(select) {
-    if (select.dataset.enhanced === 'true') return;
-    select.dataset.enhanced = 'true';
-
-    // 保留原生 select 作为状态容器，只隐藏、不移除：表单提交、.value 和现有 change 事件路径都不变。
-    const wrapper = create('div', 'ft-select');
-    const trigger = create('button', 'ft-select-trigger');
-    trigger.type = 'button';
-    trigger.setAttribute('aria-haspopup', 'listbox');
-    trigger.setAttribute('aria-expanded', 'false');
-    trigger.setAttribute('aria-controls', 'select-menu');
-    const label = create('span', 'ft-select-label', selectedLabel(select));
-    trigger.append(label, create('span', 'ft-select-chevron'));
-
-    select.parentNode.insertBefore(wrapper, select);
-    wrapper.append(select, trigger);
-    select.classList.add('ft-select-native');
-    select.tabIndex = -1;
-    select.setAttribute('aria-hidden', 'true');
-    if (select.getAttribute('aria-label')) {
-      trigger.setAttribute('aria-label', select.getAttribute('aria-label'));
+// CSP 禁止内联样式。图表只接受受限的颜色、坐标和百分比，逐项通过 CSSOM 设置。
+function applyColors(node) {
+  if (node.nodeType !== 1) return;
+  const targets = [...node.querySelectorAll('[data-css]')];
+  if (node.hasAttribute('data-css')) targets.push(node);
+  for (const target of targets) {
+    for (const pair of target.dataset.css.split(';')) {
+      const [key, value] = pair.split(':');
+      if (
+        /^(?:--(?:tone|tint|ratio|v|c)|width|top|background)$/.test(key) &&
+        /^(?:#[a-f\d]{3,8}|-?\d+(?:\.\d+)?(?:px|%)?)$/i.test(value)
+      )
+        target.style.setProperty(key, value);
     }
-
-    trigger.addEventListener('click', (event) => {
-      event.stopPropagation();
-      openSelectMenu(select, trigger);
-    });
-    trigger.addEventListener('keydown', (event) => {
-      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-      event.preventDefault();
-      openSelectMenu(select, trigger);
-    });
-    select.addEventListener('change', () => {
-      label.textContent = selectedLabel(select);
-    });
+    target.removeAttribute('data-css');
   }
-
-  function bindSelectMenu() {
-    document.addEventListener('pointerdown', (event) => {
-      if (!openSelect && !openTrigger) return;
-      const menu = $('select-menu');
-      if (menu?.contains(event.target) || openTrigger?.contains(event.target)) return;
-      closeSelectMenu();
-    });
-    document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') closeSelectMenu(true);
-    });
-    window.addEventListener('resize', () => closeSelectMenu());
-    window.addEventListener('scroll', () => closeSelectMenu(), true);
-  }
-
-  // ---------- 对话框 ----------
-  // 后台的确认/取消原来用 window.confirm/prompt，样式和页面完全脱节；
-  // 这里用同一套卡片样式，并把订单摘要放进确认框，减少点错的可能。
-  let dialogClose = null;
-
-  function trapDialogFocus(backdrop, event) {
-    if (event.key !== 'Tab') return;
-    const items = [...backdrop.querySelectorAll(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-    )].filter((element) => !element.disabled && !element.hidden);
-    if (!items.length) {
-      event.preventDefault();
-      return;
-    }
-    const first = items[0];
-    const last = items[items.length - 1];
-    if (!backdrop.contains(document.activeElement)) {
-      event.preventDefault();
-      (event.shiftKey ? last : first).focus();
-    } else if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  }
-
-  function dialogButtons(options) {
-    const actions = $('dialog-actions');
-    actions.replaceChildren();
-    const cancel = create('button', 'ghost', options.cancelText || '取消');
-    const confirm = create('button', options.danger ? 'danger' : 'primary',
-      options.confirmText || '确定');
-    cancel.type = 'button';
-    confirm.type = 'button';
-    if (options.validate) {
-      confirm.disabled = true;
-      $('dialog-body').onchange = () => { confirm.disabled = !options.validate(); };
-    }
-    return { actions, cancel, confirm };
-  }
-
-  function openDialog(options) {
-    if (dialogClose) return Promise.resolve(null);
-    return new Promise((resolve) => {
-      const backdrop = $('dialog');
-      $('dialog-title').textContent = options.title || '';
-      $('dialog-body').replaceChildren(...(options.body || []));
-      const { actions, cancel, confirm } = dialogButtons(options);
-
-      const previous = document.activeElement;
-      // aria-modal 只是告知读屏，浏览器不会真的把背景隔开。对话框打开期间给两个
-      // 顶层容器加 inert，Tab 与指针都进不去背景；关闭时按原值恢复。
-      const background = [$('app'), $('login')].filter(Boolean);
-      const previousInert = background.map((element) => element.inert);
-      background.forEach((element) => { element.inert = true; });
-
-      // 焦点陷阱：Tab / Shift+Tab 在对话框内部循环，不能跑到被 inert 的背景里。
-      const trapFocus = (event) => trapDialogFocus(backdrop, event);
-
-      const finish = (value) => {
-        if (dialogClose !== finish) return;
-        dialogClose = null;
-        document.removeEventListener('keydown', trapFocus, true);
-        background.forEach((element, index) => { element.inert = previousInert[index]; });
-        setHidden(backdrop, true);
-        $('dialog-body').onchange = null;
-        $('dialog-body').replaceChildren();
-        $('dialog-actions').replaceChildren();
-        previous?.focus?.({ preventScroll: true });
-        resolve(value);
-      };
-
-      cancel.addEventListener('click', () => finish(null));
-      confirm.addEventListener('click', () => {
-        const value = options.read ? options.read() : true;
-        finish(value === undefined ? true : value);
-      });
-      actions.append(cancel, confirm);
-
-      dialogClose = finish;
-      setHidden(backdrop, false);
-      document.addEventListener('keydown', trapFocus, true);
-      (options.focus || cancel).focus({ preventScroll: true });
-      if (options.focus?.select) options.focus.select();
-    });
-  }
-
-  function closeDialog(value = null) {
-    if (dialogClose) dialogClose(value);
-  }
-
-  function bindDialog() {
-    $('dialog-close').addEventListener('click', () => closeDialog(null));
-    $('dialog').addEventListener('pointerdown', (event) => {
-      if (event.target === $('dialog')) closeDialog(null);
-    });
-    document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && dialogClose) {
-        event.preventDefault();
-        closeDialog(null);
-      }
-    });
-  }
-
-  return { bindSelectMenu, bindDialog, enhanceSelect, closeSelectMenu, openDialog, closeDialog };
-})();
+}
+new MutationObserver((changes) => {
+  for (const change of changes) change.addedNodes.forEach(applyColors);
+}).observe(document.body, { subtree: true, childList: true });

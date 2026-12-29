@@ -24,6 +24,11 @@ public static class AdminEndpoints
         group.MapGet("/metrics", Metrics).AddEndpointFilter(RequireAdminToken);
         group.MapGet("/overview", AdminOverview.Get).AddEndpointFilter(RequireAdminToken);
         group.MapGet("/site-stats", SiteStats.Report).AddEndpointFilter(RequireAdminToken);
+        group.MapGet("/growth", DistributionStats.Report).AddEndpointFilter(RequireAdminToken);
+        group.MapPost("/distribution/cdn", DistributionStats.Import)
+            .WithMetadata(new RequestSizeLimitAttribute(32 * 1024))
+            .AddEndpointFilter(RequireAdminToken);
+        ConsoleQueries.Map(group);
         group.MapGet("/presence", AdminOverview.Presence)
             .RequireRateLimiting(RateLimiting.AdminPresencePolicy)
             .AddEndpointFilter(RequireAdminToken);
@@ -39,6 +44,9 @@ public static class AdminEndpoints
         group.MapPost("/accounts/{email}/disable", Disable).AddEndpointFilter(RequireAdminToken);
         group.MapPost("/accounts/{email}/enable", Enable).AddEndpointFilter(RequireAdminToken);
         group.MapGet("/diagnostics", Diagnostics).AddEndpointFilter(RequireAdminToken);
+        group.MapGet("/server-health", ServerHealth.GetAsync)
+            .RequireRateLimiting(RateLimiting.HostHealthPolicy)
+            .AddEndpointFilter(RequireAdminToken);
         group.MapPost("/codes", CreateCodes).AddEndpointFilter(RequireAdminToken);
     }
 

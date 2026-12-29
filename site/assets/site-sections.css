@@ -119,6 +119,10 @@
 .download-option { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 24px; color: var(--ink); }
 .download-option:hover strong { text-decoration: underline; text-underline-offset: 5px; }
 .download-option > div { min-width: 0; }
+.download-privacy { font-size: 13px; color: var(--secondary); line-height: 1.8; }
+.download-privacy summary { width: fit-content; cursor: pointer; }
+.download-privacy summary:hover, .download-privacy[open] summary { color: var(--prism-blue); }
+.download-privacy p { margin-top: 8px; }
 .download-label { font-size: 14px; color: var(--secondary); }
 .download-option strong { color: var(--prism-blue); display: block; font-size: clamp(21px, 2.1vw, 32px); margin: 4px 0 10px; font-weight: 650; }
 .download-filename, .download-description { display: block; font-size: 14px; color: var(--secondary); overflow-wrap: anywhere; }

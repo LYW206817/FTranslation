@@ -139,7 +139,7 @@ else
 fi
 
 say "validate"
-run caddy validate --config "$CADDYFILE"
+run runuser -u caddy -- caddy validate --config "$CADDYFILE"
 
 say "start caddy"
 if systemctl is-active --quiet caddy; then

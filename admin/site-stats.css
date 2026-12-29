@@ -1,50 +1,233 @@
-.view[data-view="site"] { font-variant-numeric: tabular-nums; }
-#site-data { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-#site-data h2 { margin: 0; font-size: 16px; }
-#site-data p { margin: 10px 0 0; line-height: 1.65; }
-#site-today .stat span { padding: 0; }
-#site-today .stat:first-child strong { color: var(--prism-blue); }
-#site-today .stat:nth-child(3) strong { color: var(--prism-violet); }
-#site-today .stat:last-child small { color: var(--muted); }
-#site-chart svg { width: 100%; display: block; }
-#site-chart line { stroke: var(--line); stroke-dasharray: 4 4; }
-#site-chart text { fill: var(--muted); font-size: 12px; }
-#site-chart polyline { fill: none; stroke: var(--prism-violet); stroke-width: 2.5; stroke-linejoin: round; }
-#site-chart circle { fill: var(--prism-violet); stroke: white; stroke-width: 2; }
-#site-chart .site-bar { fill: #658ef1; }
-.site-legend, .site-legend span { display: flex; align-items: center; gap: 7px; }
-.site-legend { gap: 16px; color: var(--muted); font-size: 13px; }
-.site-legend span::before { content: ""; width: 11px; height: 11px; border-radius: 3px; background: #658ef1; }
-.site-legend span + span::before { width: 16px; height: 3px; background: var(--prism-violet); }
-.site-split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.site-rank { display: grid; grid-template-columns: minmax(0, 1fr) 72px 84px; align-items: center; text-align: right; }
-.site-rank > :first-child { text-align: left; }
-.site-rank + .site-rank { margin-top: 14px; }
-.site-rank small { margin-left: 8px; }
-.site-rank b { font-weight: 600; }
-.site-rank b:last-child { color: var(--prism-violet); }
-.site-rank progress {
-  display: block; width: 100%; height: 5px; margin-top: 6px;
-  border: 0; border-radius: 5px; overflow: hidden; appearance: none; background: var(--accent-soft);
+.showWelcome aside{display:none}
+.showWelcome main{margin:0;padding:0;min-height:100dvh;display:grid;align-items:center;justify-items:center;background:radial-gradient(ellipse at 0 0,#d7e7ff,transparent 63%),radial-gradient(ellipse at 100% 25%,#e9e0ff,transparent 60%),#f5f8ff}
+.showWelcome #business{width:100%;padding:32px}
+.welcomeGrid{display:grid;grid-template-columns:1fr 390px;align-items:center;gap:50px;max-width:910px;margin:auto}
+.welcomeBrand{gap:14px;font-size:21px;letter-spacing:-.5px}
+.welcomeGrid h1{margin:30px 0 20px;font-size:clamp(50px,5vw,76px);font-weight:750;letter-spacing:-3px;line-height:1.16}
+.welcomeGrid p{color:var(--text);font-size:15px;line-height:1.7}
+.welcomeCard{border-radius:23px;background:white;padding:34px;box-shadow:0 22px 60px -24px #294e993d}
+.welcomeCard h2{font-size:24px;margin:17px 0 7px}
+.welcomeCard p,.tokenLabel{font-size:13px}
+.tokenLabel{margin:25px 0 6px;font-weight:550}
+.tokenField{display:flex;align-items:center;justify-content:space-between;gap:12px;height:44px;border:1px solid var(--line);border-radius:9px;background:#fafcff;color:var(--sub);padding:0 14px;letter-spacing:2px}
+.welcomeCard .primary{height:45px;margin:21px 0 15px;width:100%;font-size:14px}
+.welcomeCard small{color:var(--sub);display:block}
+
+@media(max-width:1360px){
+  .liveStat{padding:16px}.seriesTabs button{padding-inline:10px}
+  .codeLine{gap:8px;padding-inline:6px;grid-template-columns:minmax(151px,1.25fr) minmax(50px,.6fr) minmax(85px,1fr) 72px 40px}
+  .codeValue>div{gap:5px}.codeLink{font-size:12px}
+  .couponLayout{grid-template-columns:minmax(282px,30%) minmax(0,1fr)}
 }
-.site-rank progress::-webkit-progress-bar { background: var(--accent-soft); }
-.site-rank progress::-webkit-progress-value { border-radius: 5px; background: var(--accent); }
-.site-rank progress::-moz-progress-bar { background: var(--accent); }
-#site-devices progress::-webkit-progress-value { background: var(--prism-violet); }
-#site-devices progress::-moz-progress-bar { background: var(--prism-violet); }
-#site-actions { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
-#site-actions .label { color: var(--muted); font-size: 13px; }
-#site-actions .value { font-weight: 650; font-size: 22px; margin-top: 4px; }
-#site-rows td:not(:first-child) { font-weight: 600; }
-@media (max-width: 1050px) {
-  .site-rank { grid-template-columns: minmax(0, 1fr) 60px 72px; }
+@media(max-width:1200px){
+  .liveStats{gap:11px}.liveStat{padding:14px 12px}.liveStat .metricTop{font-size:13px;gap:6px}.liveStat .tile{width:24px;height:24px}.liveStat small{font-size:11px}
+  .splitOverview{grid-template-columns:minmax(0,1.8fr) minmax(278px,1fr)}
+  .dataLegend{gap:8px}
+  .overviewRange .compact button{padding-inline:9px}
+  .couponLayout{grid-template-columns:267px minmax(0,1fr)}
+  .codeLine{gap:6px;padding-inline:4px;grid-template-columns:145px 48px minmax(63px,1fr) 64px 32px}
+  .codeLine .highlight{padding-inline:6px}.codeLine .codeMemo{font-size:12px}
+  .diagnostics .amount b{font-size:23px}
+  .seriesTabs button b,.entry b{font-size:20px}
+  .planRing svg{width:148px;height:148px}
+  .statBox{white-space:normal}
 }
-@media (max-width: 760px) {
-  .site-split { grid-template-columns: minmax(0, 1fr); }
-  #site-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #site-today .stat:last-child { display: flex; align-items: center; gap: 10px; }
-  #site-data .section-head { gap: 8px; }
-  #site-chart .empty { padding: 18px 0; }
-  #site-day { max-width: 64%; min-width: 0; }
-  #site-data .view-toolbar { gap: 4px; }
+@media(max-width:980px){
+  .welcomeGrid{gap:32px;grid-template-columns:1fr 350px}
+  .healthHeader .queueTabs{gap:21px}
+  .checkItem{padding-inline:7px;gap:8px}
+}
+@media(max-width:830px){
+  .liveStats{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .liveStat:last-child{grid-column:span 2;display:grid;grid-template-columns:1fr auto;align-items:center}
+  .liveStat:last-child .metricTop{grid-row:1;justify-content:start}.liveStat:last-child b{grid-column:2;grid-row:1/3;color:#bb6605;margin-right:12px}
+  .liveStat:last-child small{grid-column:1}.liveStat:last-child .metricTop>.ic{margin-left:3px}
+  .splitOverview{grid-template-columns:minmax(0,1fr)}
+  .planGroup{flex-direction:row;gap:20px;align-items:center}
+  .planRows{flex:1}
+  .planRing{flex:none}
+  .planGroup .planRing{padding-inline:8vw}
+  .failureView,.currentPlans{display:block}
+  .failureView .planRing{float:left;padding-inline:8vw}
+  .failureView .legendRows{margin-top:10px}
+  .failureView .segmentFoot{clear:both}
+  .couponLayout{grid-template-columns:minmax(0,1fr)}
+  .createPane{display:grid;grid-template-columns:1fr 1.08fr;gap:0 16px;align-content:start}
+  .createPane .panelHead{grid-column:1}.createPane #previewCard{grid-column:1}.createPane .fixedNote{grid-column:1}
+  #buildCoupons{grid-column:2;grid-row:1/4}
+  #buildCoupons .bizField:first-child{margin-top:0}
+  .couponArt{margin:10px 0}
+  .codeLine{grid-template-columns:minmax(150px,1.25fr) minmax(60px,.6fr) minmax(90px,1fr) 72px 40px}
+  .sourceRows>div{padding:11px 0}
+  .diagnostics .amount b{font-size:22px}
+  .welcomeGrid{margin:auto;grid-template-columns:1fr;width:min(415px,100%);gap:25px}
+  .welcomeBrand{justify-content:center}
+  .brandDisplay h1,.brandDisplay p{display:none}
+  .showWelcome #business{padding:18px}
+  .entry b{font-size:19px}
+}
+@media(max-width:680px){
+  .createPane{display:block}
+  #buildCoupons .bizField:first-child{margin-top:12px}
+  .couponArt{margin-top:15px}
+  .couponArt .couponMain{margin:4px 0}
+  .even.four{grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}
+
+  .healthHeader{padding-inline:12px}
+  .healthHeader .queueTabs{gap:15px;min-height:53px}
+  .planGroup .planRing,.failureView .planRing{padding-inline:5vw}
+}
+@media(max-width:600px){
+  #business .pad{padding:14px var(--pad)}
+  .overviewRange{flex-direction:column;align-items:stretch;gap:7px;margin:9px 0 13px}
+  .overviewRange .compact{display:flex;justify-content:space-between}
+  .overviewRange .compact button{flex:1}
+  .rangeChoice{align-self:start;width:100%;justify-content:space-between}
+  .liveStats{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .liveStat{padding:12px 14px}
+  .liveStat b{font-size:26px;margin:5px 0 2px}
+  .liveStat:last-child{grid-template-columns:auto 1fr auto;gap:12px}
+  .liveStat:last-child .metricTop>.ic{display:none}
+  .liveStat:last-child b{grid-row:1;grid-column:2;margin:0;font-size:22px}
+  .liveStat:last-child small{grid-row:1;grid-column:3}
+  .seriesTabs{margin-inline:-3px}.seriesTabs button{padding:7px 5px}
+  .seriesTabs button span{font-size:11px}.seriesTabs button b{font-size:18px}
+  .dataHint,.dataPlot text,.segmentFoot{font-size:11px}
+  .dataPlot{height:171px}
+  .even.three{gap:8px}.even.three .entry b{font-size:17px}
+  .entry span,.entry small{font-size:11px}
+  .planGroup{gap:10px}
+  .planGroup .planRing{padding:0}
+  .planRing svg{width:123px;height:123px}
+  .planLine{font-size:12px;gap:6px;min-height:36px;padding-inline:0}.planLine em{min-width:42px;font-size:11px}.planLine b{font-size:13px}
+  .failureView .planRing{padding:13px 20px 13px 0}
+  .legendRows .countRow{gap:6px;font-size:12px}.legendRows .countRow em{font-size:11px;min-width:33px}
+  .legendRows .countRow span{gap:4px}
+  .blockHead h2{font-size:16px;gap:6px}
+  .codeLine{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"code stat" "pack act" "memo memo";gap:5px 8px;padding:12px 0}
+  .codeLine.codeHead{display:none}
+  .codeValue{grid-area:code}.packCol{grid-area:pack;flex-direction:row;gap:8px;align-items:center}
+  .codeMemo{grid-area:memo;flex-direction:row;gap:7px;align-items:center;justify-content:space-between}
+  .codeLine>.highlight{grid-area:stat;justify-self:end}
+  .codeLine>button{grid-area:act;min-height:30px}
+  .codeLink{font-size:13px}
+  .codeValue>div{gap:10px}
+  .ledgerPane .bizFilters{padding-inline:0}
+  .codeMemo span{max-width:68%}.codeMemo button{flex:1;text-align:right}
+  .healthHeader{padding:0 10px;gap:6px;min-height:49px}
+  .healthHeader .queueTabs{gap:11px;min-height:48px;flex-wrap:nowrap}
+  .healthHeader .queueTabs button{font-size:12px}
+  .healthInfo{font-size:11px;gap:7px;align-items:baseline;margin-block:11px}
+
+  .diagnostics .amount b{font-size:20px}.diagnostics .statBox{padding:12px}
+  .healthContent .highlight,.healthInfo .highlight{font-size:11px;padding:3px 6px}
+  .hostSwitch{gap:7px}.dataLegend{font-size:11px}
+  .hostMetric .entry{display:flex;gap:1px}
+  .hostMetric b{font-size:18px}
+  .checkItem{grid-template-columns:minmax(105px,1fr) 34px 54px 69px;gap:5px;font-size:12px;padding-inline:3px}
+  .checkItem>b{font-size:14px}.checkItem small{font-size:11px}
+  .hbar{gap:8px;font-size:12px}.hbar>span:first-child{width:72px}.hbar em{width:42px}
+  .dbTables td,.dbTables th,.miniTable td,.miniTable th{font-size:12px}
+  .dbTables td,.dbTables th{padding-inline:5px}
+  .welcomeCard{padding:23px}
+}
+@media(max-width:425px){
+  .healthHeader .queueTabs{gap:9px}
+  .healthHeader .queueTabs button{font-size:11px}
+  .healthHeader button i{display:none}
+  .healthContent .panelHead .compact button{padding-inline:7px}
+  .ledgerPane .search input::placeholder{font-size:11px}
+  .dataLegend{gap:6px}.dataLegend span{gap:4px}
+  .historyView .entry b{letter-spacing:-.4px}
+}
+@media(max-width:375px){
+  .liveStat{padding-inline:10px}.liveStat .metricTop{font-size:12px}.liveStat small{font-size:10px}
+  .seriesTabs button b,.even.three .entry b{font-size:15px}
+  .planRing svg{width:102px;height:102px}.planLine{gap:4px}.planLine .ic{width:11px}
+  .failureView .planRing{padding-right:10px}
+  .overviewLeft .textBtn,.pad .textBtn{font-size:12px}
+  .checkItem{grid-template-columns:minmax(87px,1fr) 29px 46px 64px;font-size:11px;gap:4px}
+  .checkItem small{font-size:10px}
+  .healthHeader{padding-inline:7px}.healthHeader .queueTabs{gap:7px}
+  .hostSwitch .dataLegend{flex:1 0 100%;justify-content:start;margin-top:6px}
+  .diagnostics .amount b{font-size:18px}
+  .diagnostics .statBox{padding-inline:9px}
+}
+
+.webStrip{display:grid;align-items:center;grid-template-columns:minmax(202px,1.25fr) minmax(0,4fr) auto;gap:20px;margin-bottom:var(--gap)}
+.stripHead{display:flex;align-items:center;gap:12px}
+.stripHead small{display:block;color:var(--sub);margin-top:4px}
+.webIcon{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:#eaf1ff;color:var(--blue)}
+.webIcon .ic{width:22px;height:22px}
+.stripKpi{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;padding:0 6px 0 2%}
+#finishCount{font-size:15px;color:var(--blue)}
+.stripKpi .entry{gap:0}.stripKpi .entry b{font-size:21px}
+.stripKpi .entry span{font-size:12px}
+.stripKpi .entry:nth-child(1) b{color:#2859db}
+.stripKpi .entry:nth-child(2) b{color:#018675}
+@media(max-width:1250px){.stripKpi{padding:0;gap:9px}.webStrip{gap:15px}.stripKpi .entry b{font-size:19px}}
+@media(max-width:1110px){.webIcon{display:none}.webStrip{grid-template-columns:166px minmax(0,4fr) auto;gap:11px}}
+@media(max-width:980px){.webStrip{grid-template-columns:1fr auto;gap:16px}.stripKpi{grid-row:2;grid-column:1/-1}.webIcon{display:grid}}
+@media(max-width:560px){.webIcon{display:none}.stripKpi{grid-template-columns:repeat(2,minmax(0,1fr))}.webStrip{gap:13px 6px}.stripHead small{font-size:11px}.webStrip .textBtn{font-size:12px}}
+@media(max-width:360px){.stripHead h2{font-size:14px}.stripHead small{font-size:10px}.webStrip .textBtn{font-size:11px}}
+.symbols {position:absolute}
+.tokenLabel {display:block}
+.tokenField input {flex:1;width:0;background:transparent;font:inherit;letter-spacing:.04em;border:0;color:var(--ink)}
+.tokenField:focus-within {border-color:var(--blue);box-shadow:0 0 0 3px #3363fa18}
+.tokenField input:focus {outline:none}
+.tokenField button {display:flex;align-items:center;color:#496185;flex-shrink:0;font-size:13px;gap:5px}
+.loginMessage,.actionError {color:#b13d43;font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+.loginMessage:not(:empty),.actionError:not(:empty){margin-top:14px}
+.welcomeCard .badge {color:#295ac6;background:#edf4ff;margin:0;font-weight:600}
+.welcomeCard small {line-height:1.65}
+body.showWelcome main {width:100%;max-width:none}
+.waitingView {min-height:50vh;display:grid;place-content:center;justify-items:center;gap:16px;color:var(--sub);text-align:center}
+.waitingView strong {font-size:18px;color:var(--ink)}
+.waitingView small {font-size:14px}
+.waitingView .primary {margin-top:8px}
+.busyDot {display:block;width:28px;height:28px;border:3px solid #d8e5ff;border-top-color:var(--blue);border-radius:50%;animation:rotate 1s linear infinite}
+@keyframes rotate {to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.busyDot{animation:none}}
+body.fetching #business {opacity:.65;pointer-events:none}
+.loginMessage:empty,.actionError:empty {display:none}
+body.biz #siteFooter {display:none}
+#siteFooter {gap:12px}
+#siteFooter span:last-child {text-align:right}
+.billHero {gap:12px}
+.billHero>div:first-child {max-width:68%;overflow-wrap:anywhere;user-select:text}
+.billHero>div:last-child {flex-shrink:0}
+.billLine .email small,.related .email small {max-width:100%;overflow:hidden;text-overflow:ellipsis;display:block;white-space:nowrap}
+.kv>div,.related>div,.codeMemo,.personTitle {overflow-wrap:anywhere}
+#customer .relatedTitle button {font-size:13px}
+button:disabled {cursor:not-allowed}
+#logout .ic {transform:rotate(180deg)}
+#logout:hover {background:#fff1f1;color:#ae3343}
+dialog #toast {position:sticky;bottom:15px;max-width:90%;margin:auto;left:auto;transform:none;text-align:center}
+.dataMissing {padding:16px;border-radius:10px;background:#f5f8fd;font-size:13px;color:#647491;line-height:1.65}
+.dataMissing button {margin-left:12px}
+.rowMessage {display:flex;gap:10px;align-items:center;margin:14px 0;font-size:13px;color:#8c5616}
+.rowMessage button {margin-left:auto}
+[aria-busy=true] .bizPager {pointer-events:none}
+@media(max-width:660px){#siteFooter span:last-child{text-align:left}.billHero>div:first-child{max-width:63%}}
+
+/* 指标缺测与有效的零值分开显示。 */
+#plot .untracked {fill:#f4f7fc}
+#plot .untrackedLabel {fill:#78879e;font-size:12px}
+.whyDate {color:var(--sub);font-weight:400}
+#dialogBody .kv>div{word-break:break-word}
+#business .billHero small {letter-spacing:0}
+#business .statBox small {white-space:normal}
+#business .headerNote {font-size:12px;font-weight:400}
+#business .legendRows {max-height:210px;overflow:auto}
+#business .legendRows .countRow span{overflow-wrap:anywhere}
+#business .legendRows .countRow b {white-space:nowrap}
+#business .checkItem{column-gap:6px}
+@media(max-width:600px){
+  #business .billHero>div:first-child{max-width:62%}
+  #business .statBox .amount{flex-wrap:wrap}
+  #business .statBox .amount small {line-height:1.35}
+  .accountIcon {flex-shrink:0}
+  #sourceData {max-height:335px}
+  #business .related span {min-width:0;overflow-wrap:anywhere}
+  .biz main{overflow-wrap:anywhere}
 }

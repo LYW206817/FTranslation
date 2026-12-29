@@ -1,0 +1,151 @@
+/* 分段转化和按首用日分组的留存。沿用管理台字号、色板、导航和图表。 */
+.growthFilters,.cohortLine,.rateLabel,.rateRow,.cohortPager,.heatKey,.growthFootnote{display:flex;align-items:center}
+.growthFilters{gap:12px;margin:0 0 var(--gap);flex-wrap:wrap}
+.growthFilters .seg.compact{background:white;border:1px solid var(--line);padding:4px}
+.growthFilters .rangeChoice{display:flex;align-items:center;gap:10px;background:white;height:39px;font-size:13px}
+.growthFilters .textBtn{margin-left:auto}
+.growthView{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--gap)}
+.growthView .statsRow{margin:0}
+.growthView .statBox{padding-block:20px}
+.growthView .metricTop{gap:9px;color:var(--text);font-weight:500}
+.growthMark{width:4px;height:14px;border-radius:6px;background:var(--tone)}
+.growthView .amount{gap:7px;margin:7px 0 4px}
+.growthView .amount small{color:var(--sub);font-size:12px}
+.growthView .fixedNote,.cohortNote,.growthFootnote{font-size:12px;color:var(--sub);line-height:1.65}
+.growthFootnote{gap:9px;align-items:flex-start;padding-inline:3px;margin:calc(5px - var(--gap) * .5) 0 0}
+.growthFootnote .ic{width:15px;height:15px;margin-top:2px;flex:none}
+.growthSplit{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(290px,1fr);gap:var(--gap)}
+.cohortPanel,.retentionTable{min-width:0}
+.cohortPanel>.pad{padding-bottom:13px}
+.cohortPanel .panelHead{gap:10px;flex-wrap:wrap}
+.cohortPanel .panelHead h2{font-size:16px}
+.cohortPanel .fixedNote{margin-top:4px}
+.cohortPanel .panelHead .fixedNote{margin:0}
+.cohortNote{margin-top:15px}
+.rateGroup{margin-top:10px}
+.stageDetail{padding:10px 0;border-bottom:1px solid var(--line)}
+.stageDetail h3,.stageDetail p{margin:2px 0;font-variant-numeric:tabular-nums}
+.rateRow{display:grid;grid-template-columns:193px minmax(50px,1fr) minmax(76px,auto) 57px;column-gap:12px;min-height:43px;font-size:13px}
+.rateRow+.rateRow{border-top:1px solid #eff3f8}
+.rateLabel{gap:8px}
+.rateLabel .dot,.cohortLine .dot{width:8px;height:8px;border-radius:50%;background:var(--tone);flex:none}
+.rateCounts,.rateRow b{text-align:right;font-variant-numeric:tabular-nums}
+.rateCounts{font-size:12px;color:var(--sub)}
+.rateMeter{height:9px;background:#edf2f8;border-radius:3px;overflow:hidden}
+.rateMeter i{display:block;height:100%;border-radius:inherit}
+.versionPanel,.growthTrend{display:flex;flex-direction:column}
+.versionSummary{flex:auto;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:12px 22px;margin:8px 0}
+.versionRing{position:relative;display:grid;place-items:center;margin-top:2px}
+.versionRing>div{position:absolute;text-align:center}
+.versionRing small,.versionRing b{display:block}
+.versionRing b{font-size:22px;letter-spacing:-.4px}
+.versionRing small,.cohortLine small,.retentionStrip small{color:var(--sub);font-size:12px}
+.growthList{flex:1 1 188px;min-width:0}
+.growthList .cohortNote{text-align:center;margin:0}
+.cohortLine{min-height:27px;gap:9px;font-size:13px}
+.cohortLine span{overflow-wrap:anywhere}
+.cohortLine b{margin-left:auto}
+.cohortLine small{min-width:47px;text-align:right}
+.growthTrend .dataPlot{min-height:205px;margin-block:16px 0;flex:1 0 205px}
+.growthTrend .dataLegend{justify-content:flex-start;gap:18px;flex-wrap:wrap;margin-top:13px}
+.growthTrend .dataLegend span{display:flex;align-items:center;gap:6px}
+.growthTrend .plotTip{width:188px}
+.launches{display:grid;gap:9px;margin-top:13px}
+.launchDetail .rail,.retentionStrip .rail{height:5px;margin-top:6px}
+.cohortScroll{overflow-x:auto;scrollbar-width:thin;outline-offset:2px}
+.cohortScroll:focus-visible{outline:2px solid var(--blue)}
+.cohortTable{width:100%;border-collapse:separate;border-spacing:0;font-size:13px;white-space:nowrap;text-align:right}
+.cohortTable th,.cohortTable td{padding:13px 15px;border-bottom:1px solid #edf1f6;font-weight:400}
+.cohortTable thead th{color:var(--sub);background:#f6f8fc;font-size:12px;padding-block:11px}
+.cohortTable th:first-child{text-align:left;padding-left:var(--pad);position:sticky;left:0;z-index:1}
+.cohortTable tbody th{background:white;font-weight:500}
+.cohortTable tr>:last-child{padding-right:var(--pad)}
+.cohortTable tbody tr:hover>*{background:#f8faff}
+.cohortTable tbody tr:last-child>*{border-bottom:0}
+.installTable tbody tr:nth-child(2) th{color:#6a49bd}
+.installTable tbody tr:first-child th{color:#08796c}
+.installTable tbody tr:nth-child(-n+2) td:nth-child(4){font-weight:650}
+.cohortPanel:has(.installTable){overflow:hidden}
+.cohortPager{justify-content:flex-end;gap:14px;font-size:12px;color:var(--sub);padding:13px var(--pad);border-top:1px solid var(--line)}
+.cohortPager .outline{height:31px;font-size:12px;padding-inline:11px}
+.retentionBands{margin-top:10px}
+.retentionStrip{display:grid;align-items:center;grid-template-columns:1fr auto;gap:2px 6px;padding:6px 0;color:var(--text);font-size:13px}
+.retentionStrip b{font-size:21px;color:var(--ink);letter-spacing:-.5px}
+.retentionStrip small{grid-row:2;grid-column:1/-1}
+.retentionStrip .rail{grid-column:1/-1}
+.retentionTable{position:relative}
+.retentionTable .cohortPager{min-height:64px}
+.heatGrid td:nth-child(n+3){width:24%;padding:6px}
+.heatGrid td:nth-child(2){padding-right:24px}
+.heatGrid td:last-child{padding-right:var(--pad)}
+.heatGrid th:nth-child(n+3){text-align:center}
+.cohortHeat,.cohortEmpty,.cohortPending{border-radius:6px;min-height:42px;display:flex;align-items:center;justify-content:center;gap:12px}
+.cohortHeat strong{font-size:14px}
+.cohortHeat small{opacity:.92}
+.cohortEmpty,.cohortPending{font-size:12px;color:#697991;background:#f7f9fc}
+.cohortPending{background:repeating-linear-gradient(-45deg,#fafbfd,#fafbfd 5px,#f2f5f9 5px,#f2f5f9 6px)}
+.level0{background:#eef3ff;color:#40567c}.level1{background:#dee8ff;color:#234f9d}
+.level2{background:#c1d6ff;color:#143e8b}.level3{background:#92baff;color:#0a2e69}
+.level4{background:#3a6acb;color:#fff}.level5{background:#174ba9;color:#fff}
+.heatKey{position:absolute;bottom:23px;left:var(--pad);gap:4px;font-size:12px;color:var(--sub)}
+.heatKey i{width:20px;height:12px;border-radius:3px}
+.heatKey i:first-child{margin-left:6px}.heatKey i:last-child{margin-right:6px}
+@media(max-width:1230px){
+  .growthSplit{grid-template-columns:minmax(0,1.6fr) minmax(258px,1fr)}
+  .rateRow{column-gap:9px;grid-template-columns:187px minmax(32px,1fr) minmax(57px,auto) 53px}
+  .growthTrend .seg button{padding-inline:8px}
+  .growthView .statBox{padding-inline:15px}
+}
+@media(max-width:1090px){
+  .growthSplit{grid-template-columns:minmax(0,1fr)}
+  .versionSummary{justify-content:start;gap:14px 30px}
+  .versionPanel .versionSummary{margin-top:10px}
+  .launches{grid-template-columns:1fr 1fr;gap:14px 24px}
+  .retentionBands{display:grid;grid-template-columns:repeat(3,1fr);gap:17px}
+  .retentionStrip{display:block}
+  .retentionStrip b,.retentionStrip small{display:block}
+}
+@media(max-width:850px){
+  .growthView .statsRow{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .growthView .statBox:nth-child(n+3){border-top:1px solid var(--line)}
+  .growthView .statBox:nth-child(3):before{display:none}
+  .cohortHeat{flex-direction:column;gap:0;padding:5px;min-height:51px}
+  .growthFilters .textBtn{display:none}
+}
+@media(max-width:620px){
+  .growthView .statBox{padding:15px}
+  .growthView .amount b{font-size:26px}
+  .growthFilters{gap:9px}
+  .growthFilters>.seg,.growthFilters .rangeChoice{width:100%;justify-content:center}
+  .growthFilters>.seg button{flex:1}
+  .growthTrend .seg{width:100%}
+  .growthTrend .seg button{flex:1}
+  .growthTrend .dataLegend{gap:6px 12px}
+  .rateRow{grid-template-columns:1fr auto minmax(48px,auto);padding:10px 0;gap:8px;font-size:12px}
+  .rateMeter{grid-row:2;grid-column:1/-1;height:6px}
+  .rateLabel{gap:5px}
+  .cohortTable th,.cohortTable td{font-size:12px;padding:11px 10px}
+  .cohortTable th:first-child{box-shadow:3px 0 4px #263a5606}
+  .cohortTable.heatGrid td:nth-child(2){padding-right:10px}
+  .heatGrid th:first-child,.heatGrid tbody th:first-child{padding-inline:10px}
+  .heatGrid td:nth-child(n+3){min-width:83px}
+  .heatGrid thead th{padding:10px 5px}
+  .growthView .fixedNote{font-size:11px}
+  .versionSummary{gap:6px 16px}
+  .versionRing svg{width:104px;height:104px}
+  .versionRing b{font-size:18px}
+  .growthList{flex-basis:155px}
+  .retentionBands{gap:8px}
+  .retentionStrip b{font-size:19px}
+  .retentionStrip span,.retentionStrip small{font-size:11px}
+  .heatKey{position:static;padding:12px var(--pad) 0}
+  .cohortPager{justify-content:center}
+  .launches{grid-template-columns:1fr}
+}
+@media(max-width:380px){
+  .rateLabel .dot{display:none}
+  .rateRow{column-gap:5px}
+  .growthView .statBox{padding:12px}
+  .growthView .metricTop{font-size:12px}
+  .growthView .amount b{font-size:23px}
+}

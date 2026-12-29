@@ -38,7 +38,7 @@ echo "==> packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 # 备份脚本需要 sqlite3 与 age（启用异地备份时加密），监控脚本需要 jq，其余是 Caddy 的依赖。
-apt-get install -y --no-install-recommends sqlite3 age jq ca-certificates curl debian-keyring debian-archive-keyring apt-transport-https
+apt-get install -y --no-install-recommends sqlite3 age jq python3 ca-certificates curl debian-keyring debian-archive-keyring apt-transport-https
 
 if ! command -v caddy >/dev/null 2>&1; then
 	curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \

@@ -106,6 +106,9 @@ app.MapRedeemEndpoints();
 app.MapGatewayEndpoints();
 app.MapSpeechEndpoints();
 app.MapAdminEndpoints();
+app.MapPost("/api/v1/distribution/events", DistributionStats.Track)
+    .RequireRateLimiting(RateLimiting.DistributionPolicy)
+    .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(512));
 app.MapOrderAdminEndpoints();
 app.MapRedeemAdminEndpoints();
 

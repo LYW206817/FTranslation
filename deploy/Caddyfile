@@ -14,13 +14,91 @@
 {
 	email __ACME_EMAIL__
 	admin off
+	# 默认排序会先执行 handle_path / handle，必须在重定向、文件服务和反代前拦截。
+	order route before redir
+
+	# 反代失败会另写系统日志，不能只过滤访问日志。自定义管理头也在 request 中。
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request delete
+				headers delete
+				resp_headers delete
+			}
+		}
+	}
 }
 
 __DOMAIN__ www.__DOMAIN__ {
 	encode zstd gzip
 
+	# 用固定分类代替原始 URL。路径也可能含兑换码、用户标识，不能只删查询串。
+	log ft_site {
+		output file /var/log/caddy/ft-access.json {
+			mode 0600
+			roll_size 8MiB
+			roll_interval 24h
+			roll_keep 6
+			roll_keep_for 168h
+		}
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				request>uri delete
+				request>tls delete
+				request>client_ip delete
+				request>remote_port delete
+				resp_headers delete
+				user_id delete
+			}
+		}
+	}
+	map {http.request.orig_uri.path} {ft_area} {
+		/ home
+		/index.html home
+		/health health
+		~(?i)^/api/v1/auth/(login|refresh|register|logout|code|password/reset/code|password/reset)/?$ auth/$1
+		~(?i)^/api/v1/(admin|auth|account|orders|notes|site|redeem)(/|$) api/$1
+		~(?i)^/(api|v1|assets|dl|admin|updates)(/|$) $1
+		default other
+	}
+	log_append <area {ft_area}
+
+	# 限制小型认证请求。截图、文档、WebSocket 同传继续使用各自的业务限制。
+	@identity path /api/v1/auth/* /api/v1/account/password /api/v1/account/password/ /api/v1/account/delete /api/v1/account/delete/
+	request_body @identity {
+		max_size 64KiB
+	}
+	@privateFile path_regexp privateFile (?i)(^|/)[.][^/]+|[.](bak|orig|swp|db|sqlite3?|sql|ini|config|pem|key|pfx|env)(/|$)
+	@staticWrite {
+		not method GET HEAD
+		not path /api/* /v1/*
+	}
+	# 旧客户端和已缓存的官网仍会使用原路径。先拦截私有文件及写请求，再临时跳转。
+	@legacySetups path /dl/FastTranslation-1.5.13-Setup.exe /dl/FastTranslation-1.5.14-Setup.exe
+	@legacyImages path /assets/img/*.webp /assets/img/icon.png /assets/img/og.png /assets/img/word-card.png /assets/img/contact-wechat.jpg
+	route {
+		respond @privateFile 404
+		respond @staticWrite 405
+		redir @legacySetups https://pkg.ftranslation.cn{uri} 302
+		redir @legacyImages https://static.ftranslation.cn{uri} 302
+	}
+
+	# 两个摘要分别覆盖现有首页与新版配色初始化脚本。变更脚本时运行 check-caddy.py。
+	@homepage path / /index.html
+	header @homepage {
+		X-Frame-Options "DENY"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-fL4o6sOBOPoH6eABj5+hfZ+rgZqCP9M8c02PVBo7IH8=' 'sha256-cX5hvvfSx6eGLgPaCQO+vP+16oejlYMw27BYscLZYCI='; style-src 'self'; img-src 'self' data: https://static.ftranslation.cn; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	}
+
 	# 静态资源的文件名永远不变，所以让浏览器缓存一年。
-	@immutable path /assets/*
+	@immutable {
+		path /assets/*
+		not path /assets/img/*
+	}
 	header @immutable Cache-Control "public, max-age=31536000, immutable"
 
 	# HTML 外壳必须重新校验，否则部署完用户看不到。
@@ -69,6 +147,17 @@ __DOMAIN__ www.__DOMAIN__ {
 		}
 	}
 
+	# 与当前客户端使用的同源下载地址一致。目录独立于官网文件。
+	handle_path /dl/* {
+		root * /var/www/fasttranslation-download
+		file_server
+		header {
+			Cache-Control "no-cache"
+			X-Content-Type-Options "nosniff"
+			-Server
+		}
+	}
+
 	# 账号 API、开发者网关和健康探针都落在同一个 Kestrel 实例上，
 	# 该实例只监听回环地址。
 	handle /v1/* {
@@ -81,9 +170,12 @@ __DOMAIN__ www.__DOMAIN__ {
 		reverse_proxy 127.0.0.1:5080
 	}
 
-	handle {
+	@publicFiles path / /index.html /robots.txt /favicon.ico /assets/*
+	handle @publicFiles {
 		root * /var/www/fasttranslation
-		try_files {path} /index.html
 		file_server
+	}
+	handle {
+		respond 404
 	}
 }

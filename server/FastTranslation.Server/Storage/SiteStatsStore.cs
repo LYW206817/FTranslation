@@ -8,8 +8,9 @@ namespace FastTranslation.Server.Storage;
 internal sealed record SiteTotals(long Visitors, long Views, long Downloaders, long Downloads, long Intents,
     long Speech, long Full, long Copy);
 internal sealed record SiteBreakdown(string Key, long Visitors, long Downloaders);
+internal sealed record SiteTransfers(long Tracked, long? Started, long? Complete, long? CompletedVisitors);
 internal sealed record SiteDay(DateOnly Day, SiteTotals? Totals, IReadOnlyList<SiteBreakdown> Sources,
-    IReadOnlyList<SiteBreakdown> Devices);
+    IReadOnlyList<SiteBreakdown> Devices, SiteTransfers? Transfer = null);
 internal sealed record SiteReport(long AsOfUnix, long? FirstEventUnix, IReadOnlyList<SiteDay> Days);
 
 /// <summary>官网日统计不关联账号。去重键只用于当天首次归因和首次下载，见管理台指标规格第七节。</summary>
@@ -22,7 +23,8 @@ internal static class SiteStatsStore
 
     private static string Key(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
-    internal static void Record(ServerDatabase database, Guid visitor, string source, string device, string kind)
+    internal static void Record(ServerDatabase database, Guid visitor, string source, string device, string kind,
+        Guid? transfer = null, string? version = null)
     {
         using var connection = database.Open();
         // 先拿写锁再划日，防止午夜前排队的请求在清理后重新创建旧日去重键。
@@ -31,10 +33,16 @@ internal static class SiteStatsStore
         command.Transaction = transaction;
         var now = database.NowUnix;
         var day = Key(DayOf(now));
+        var digest = SHA256.HashData(Encoding.ASCII.GetBytes($"{day}:{visitor:N}"));
+        if (transfer is { } ticket && !DistributionStore.Click(command, ticket, version!, now, digest))
+            return;
+
+        command.Parameters.Clear();
         command.Parameters.AddWithValue("$day", day);
-        command.Parameters.AddWithValue("$digest", SHA256.HashData(Encoding.ASCII.GetBytes($"{day}:{visitor:N}")));
+        command.Parameters.AddWithValue("$digest", digest);
         command.CommandText = """
             DELETE FROM site_visitors WHERE day < $day;
+            DELETE FROM distribution_day_visitors WHERE day < $day;
             SELECT source, device, downloaded FROM site_visitors WHERE day=$day AND digest=$digest;
             """;
         var download = kind == "download";
@@ -87,7 +95,7 @@ internal static class SiteStatsStore
         command.ExecuteNonQuery();
     }
 
-    internal static SiteReport Read(ServerDatabase database, int count)
+    internal static SiteReport Read(ServerDatabase database, int? requestedDays)
     {
         using var connection = database.Open();
         using var transaction = connection.BeginTransaction(deferred: true);
@@ -97,6 +105,8 @@ internal static class SiteStatsStore
         var first = command.ExecuteScalar() as long?;
         var now = database.NowUnix;
         var today = DayOf(now);
+        // “全部”由库内第一条上报决定起点，不允许调用方指定任意大的天数。
+        var count = requestedDays ?? (first is null ? 1 : Math.Max(1, today.DayNumber - DayOf(first.Value).DayNumber + 1));
         var start = today.AddDays(1 - count);
         command.Parameters.AddWithValue("$start", Key(start));
         command.Parameters.AddWithValue("$today", Key(today));
@@ -118,6 +128,7 @@ internal static class SiteStatsStore
                         reader.GetInt64(7), reader.GetInt64(8), reader.GetInt64(9), reader.GetInt64(10))));
             }
         }
+        var transfers = ReadTransfers(command);
         transaction.Commit();
 
         var days = new List<SiteDay>(count);
@@ -125,9 +136,36 @@ internal static class SiteStatsStore
         {
             days.Add(first is null || day < DayOf(first.Value)
                 ? new SiteDay(day, null, [], [])
-                : Summarize(day, rows.GetValueOrDefault(Key(day)) ?? []));
+                : Summarize(day, rows.GetValueOrDefault(Key(day)) ?? []) with
+                {
+                    Transfer = transfers.GetValueOrDefault(Key(day)),
+                });
         }
         return new SiteReport(now, first, days);
+    }
+
+    // 在同一读事务里取汇总。只收到点击、没有匹配过任何传输时，完成量未知。
+    private static Dictionary<string, SiteTransfers> ReadTransfers(SqliteCommand command)
+    {
+        command.CommandText = """
+            SELECT day,
+              SUM(CASE WHEN metric='click' THEN amount ELSE 0 END),
+              SUM(CASE WHEN metric='started' THEN amount ELSE 0 END),
+              SUM(CASE WHEN metric='complete' THEN amount ELSE 0 END),
+              SUM(CASE WHEN metric='completedVisitors' THEN amount ELSE 0 END)
+            FROM distribution_daily
+            WHERE channel='web' AND day BETWEEN $start AND $today GROUP BY day
+            """;
+        var result = new Dictionary<string, SiteTransfers>(StringComparer.Ordinal);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            var started = reader.GetInt64(2);
+            result.Add(reader.GetString(0), started > 0
+                ? new SiteTransfers(reader.GetInt64(1), started, reader.GetInt64(3), reader.GetInt64(4))
+                : new SiteTransfers(reader.GetInt64(1), null, null, null));
+        }
+        return result;
     }
 
     private static SiteDay Summarize(DateOnly day, List<Bucket> rows)

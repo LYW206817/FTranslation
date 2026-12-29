@@ -1,203 +1,429 @@
 'use strict';
+let BASE = 0,
+  TODAY = 0,
+  firstDay = 0,
+  siteReport = null,
+  siteDays = [];
+const iso = (i) => new Date(BASE + i * DAY).toISOString().slice(0, 10);
+const dateIndex = (s) => Math.round((Date.parse(s) - BASE) / DAY);
+const mmdd = (i) => iso(i).slice(5).replace('-', '/');
+const labelDate = (i) => new Date(BASE + i * DAY).getUTCMonth() + 1 + '月' + new Date(BASE + i * DAY).getUTCDate() + '日';
+const sourceNames = {
+  direct: '直接或未知',
+  github: 'GitHub',
+  baidu: '百度',
+  bilibili: '哔哩哔哩',
+  wechat: '微信',
+  bing: '必应',
+  google: 'Google',
+  sogou: '搜狗',
+  zhihu: '知乎',
+  douyin: '抖音',
+  xiaohongshu: '小红书',
+  weibo: '微博',
+  qq: 'QQ',
+  other: '其他外站',
+};
+const deviceNames = { windows: 'Windows', android: 'Android', ios: 'iOS / iPadOS', mac: 'macOS', linux: 'Linux', other: '其他系统' };
+const actNames = {
+  intents: '前往下载区',
+  downloads: '点击安装包',
+  speech: '查看实时同传',
+  full: '展开同传全文',
+  copy: '复制官网链接',
+};
+const deviceColors = ['#3468f4', '#06ad98', '#8c78e8', '#f3ac42', '#6188ba', '#adbed5'];
+const sumKeys = ['visitors', 'downloaders', 'views', ...Object.keys(actNames)];
+const transferLabels = {
+  tracked: '带编号点击',
+  started: '开始传输次数',
+  complete: '完整传输次数',
+  completedVisitors: '完成下载人数（估算）',
+};
+function sumGroups(list, key) {
+  const map = new Map();
+  for (const day of list) {
+    for (const g of day[key]) {
+      const entry = map.get(g.key) || { key: g.key, visitors: 0, downloaders: 0 };
+      entry.visitors += g.visitors;
+      entry.downloaders += g.downloaders;
+      map.set(g.key, entry);
+    }
+  }
+  return [...map.values()].sort((a, b) => b.visitors - a.visitors);
+}
+function aggregate(list) {
+  const known = list.filter((row) => row.visitors != null);
+  const values = Object.fromEntries(sumKeys.map((k) => [k, known.length ? sumItems(known, k) : null]));
+  for (const k of Object.keys(transferLabels)) {
+    const matched = known.filter((d) => d[k] != null);
+    values[k] = matched.length ? sumItems(matched, k) : null;
+  }
+  return { ...values, count: known.length, sources: sumGroups(known, 'sources'), devices: sumGroups(known, 'devices') };
+}
+function sitePreset(value) {
+  const end = value === '-1' ? TODAY - 1 : TODAY;
+  return { start: value === 'all' ? firstDay : end - Math.abs(Number(value)) + 1, end, preset: value };
+}
+function loadSite(report, period) {
+  const { days, asOfUnix, firstEventUnix } = report;
+  if (!days.length) throw failure('官网统计未返回日期。');
+  siteReport = report;
+  const today = Date.parse(day(millis(asOfUnix)));
+  BASE = Math.min(Date.parse(days[0].day), today - 89 * DAY, period?.from ? Date.parse(period.from) : today);
+  TODAY = dateIndex(day(millis(asOfUnix)));
+  firstDay = firstEventUnix == null ? TODAY : dateIndex(day(millis(firstEventUnix)));
+  const map = new Map(days.map((row) => [row.day, row]));
+  const empty = Object.fromEntries(sumKeys.map((k) => [k, null]));
+  siteDays = Array.from({ length: TODAY + 1 }, (_, i) => {
+    const row = map.get(iso(i));
+    return { i, ...(row?.totals ?? empty), ...row?.transfer, sources: row?.sources || [], devices: row?.devices || [] };
+  });
+  if (period?.from && dateIndex(period.from) >= 0 && dateIndex(period.to) <= TODAY) {
+    Object.assign(state, { start: dateIndex(period.from), end: dateIndex(period.to), preset: period.preset || '' });
+  } else Object.assign(state, sitePreset(period?.preset || '30'));
+  $('siteFooter').innerHTML = `<span>${clockLabel}</span><span>${
+    firstEventUnix == null
+      ? '暂无上报记录。'
+      : '自 ' + dt(millis(firstEventUnix)) + ' 起采集。采集前显示“—”，首日和今天仅含已记录时段。'
+  }</span>`;
+  refresh();
+}
+const siteTime = () => dt(millis(siteReport.asOfUnix)).slice(11);
+const coverage = () =>
+  !total.count
+    ? '此时段尚无采集记录'
+    : total.count < periods()
+      ? `仅覆盖 ${total.count} 天，从 ${iso(firstDay)} 起`
+      : state.end === TODAY
+        ? '今天截至 ' + siteTime()
+        : state.start === firstDay
+          ? '包含采集首日'
+          : '按自然日统计';
+const rate = (a) => (a.visitors ? (a.downloaders / a.visitors) * 100 : null);
+const metric = (a, key) => (key === 'rate' ? rate(a) : a[key]);
 
-const siteStats = (() => {
-  const sources = {
-    direct: '直接或未知', baidu: '百度', bing: '必应', google: 'Google', sogou: '搜狗',
-    github: 'GitHub', bilibili: '哔哩哔哩', wechat: '微信', zhihu: '知乎', douyin: '抖音',
-    xiaohongshu: '小红书', weibo: '微博', qq: 'QQ', other: '其他外站',
+const state = {
+  start: TODAY - 29,
+  end: TODAY,
+  preset: '30',
+  series: 'audience',
+  hidden: null,
+  page: 1,
+  sort: 'i',
+  dir: -1,
+  sourceSort: 'visitors',
+  sourceDir: -1,
+};
+const colors = { visitors: '#2c63f1', downloaders: '#00a18c', views: '#8361e7', downloads: '#e88b30', rate: '#009e8a' };
+const palette = { visitors: '#e9f0ff', downloaders: '#e1f7f3', views: '#f1ebff', downloads: '#fff2e2' };
+const tiles = { visitors: 'people', downloaders: 'customer', views: 'eye', downloads: 'click' };
+const names = {
+  visitors: '访客人数',
+  downloaders: '点击下载人数',
+  views: '浏览次数',
+  downloads: '安装包点击次数',
+  rate: '下载点击率',
+};
+const periods = () => state.end - state.start + 1;
+const isUV = () => periods() === 1;
+function nameOf(k) {
+  if (!isUV() && k === 'visitors') return '访客人次';
+  if (!isUV() && k === 'downloaders') return '点击下载人次';
+  if (!isUV() && k === 'completedVisitors') return '完成下载人次（估算）';
+  return names[k] || transferLabels[k];
+}
+let rows, total, previous;
+const dates = () =>
+  iso(state.start).replaceAll('-', '/') + (state.start === state.end ? '' : ' – ' + iso(state.end).replaceAll('-', '/'));
+const modeLabel = () => (isUV() ? '单日去重' : '按日累加');
+function selectButtons(selector, key, active) {
+  all('[' + selector + ']').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset[key] === String(active))));
+}
+function refresh() {
+  rows = siteDays.slice(state.start, state.end + 1);
+  total = aggregate(rows);
+  previous = state.start - periods() > firstDay ? aggregate(siteDays.slice(state.start - periods(), state.start)) : null;
+  state.page = 1;
+  selectButtons('data-range', 'range', state.preset);
+  $('rangeLabel').textContent = dates();
+  $('calendar').setAttribute('aria-label', '自定义日期，' + dates());
+  $('calendar').classList.toggle('custom', !state.preset);
+  $('how').textContent = modeLabel();
+  const span =
+    periods() === 1
+      ? state.end === TODAY
+        ? '今日'
+        : state.end === TODAY - 1
+          ? '昨日'
+          : labelDate(state.end)
+      : state.preset === 'all'
+        ? '全部时段'
+        : state.preset
+          ? '近 ' + periods() + ' 天'
+          : '所选 ' + periods() + ' 天';
+  $('sumTitle').textContent = span + '总计';
+  $('basis').textContent = isUV() ? '同一浏览器只计一次' : '同一浏览器每天计一次';
+  $('finishLabel').textContent = nameOf('completedVisitors');
+  $('finishCount').textContent = fmt(total.completedVisitors);
+  $('asof').innerHTML = ic('clock') + '<span>北京时间，</span>' + coverage();
+  renderMetrics();
+  renderRing();
+  renderChart();
+  renderSources();
+  renderDevices();
+  renderActions();
+  renderDaily();
+}
+function delta(k) {
+  if (periods() === 1 && state.end === TODAY) return '';
+  const before = previous && metric(previous, k),
+    now = metric(total, k);
+  if (before === null || now === null || (!before && k !== 'rate')) return '';
+  const v = k === 'rate' ? now - before : ((now - before) / before) * 100;
+  if (Math.abs(v) < 0.05) return '<span>持平</span>';
+  return (
+    '<span class="delta ' +
+    (v < 0 ? 'negative' : '') +
+    '" aria-label="' +
+    (v < 0 ? '降低' : '增长') +
+    Math.abs(v).toFixed(1) +
+    (k === 'rate' ? ' 个百分点' : '%') +
+    '">' +
+    ic('upRight') +
+    Math.abs(v).toFixed(1) +
+    (k === 'rate' ? ' 个百分点' : '%') +
+    '</span>'
+  );
+}
+const vsText = () => (periods() === 1 ? '较 ' + mmdd(state.start - 1) : '较前 ' + periods() + ' 天');
+function renderMetrics() {
+  $('metrics').innerHTML = Object.keys(tiles)
+    .map((k) => {
+      const d = delta(k);
+      const meta =
+        periods() === 1 && state.end === TODAY && previous
+          ? '昨日全天 ' + fmt(previous[k])
+          : d
+            ? '<span>' + vsText() + '</span>' + d
+            : '<span>暂无可比数据</span>';
+      const title =
+        previous && metric(previous, k) != null
+          ? '上期 ' + iso(state.start - periods()) + ' 至 ' + iso(state.start - 1) + '，共 ' + fmt(previous[k])
+          : '没有完整上期';
+      return (
+        '<article class="kpi" data-css="--tone:' +
+        colors[k] +
+        ';--tint:' +
+        palette[k] +
+        '"><div class="metricTop"><span class="tile">' +
+        ic(tiles[k]) +
+        '</span>' +
+        nameOf(k) +
+        btnHelp(k, nameOf(k)) +
+        '</div><b class="num">' +
+        fmt(total[k]) +
+        '</b><div class="change" title="' +
+        title +
+        '">' +
+        meta +
+        '</div>' +
+        spark(k) +
+        '</article>'
+      );
+    })
+    .join('');
+}
+function sortHead(k, label, src = false) {
+  const sorted = state[src ? 'sourceSort' : 'sort'] === k,
+    dir = state[src ? 'sourceDir' : 'dir'];
+  return (
+    '<th scope="col" ' +
+    (sorted ? 'aria-sort="' + (dir === 1 ? 'ascending' : 'descending') + '"' : '') +
+    '><button data-' +
+    (src ? 'source' : 'sort') +
+    '="' +
+    k +
+    '">' +
+    label +
+    ic(sorted ? 'down' : 'sort') +
+    '</button></th>'
+  );
+}
+function sortedRows(data, key, direction) {
+  return [...data].sort((a, b) => {
+    const x = metric(a, key),
+      y = metric(b, key);
+    if (x == null || y == null) return x == null ? (y == null ? 0 : 1) : -1;
+    return (x - y) * direction;
+  });
+}
+function sourceIcon(key) {
+  const style = {
+    direct: ['#3968d9', '#eaf2ff', ic('direct')],
+    github: ['#fff', '#223042', ic('github')],
+    baidu: ['#fff', '#355cff', '百'],
+    bilibili: ['#f06493', '#fff0f7', ic('bilibili')],
+    wechat: ['#07ab56', '#e6f9ee', ic('wechat')],
+    bing: ['#078c8b', '#ddf8f8', 'b'],
+    other: ['#7585a2', '#eef2fc', ic('globe')],
   };
-  const devices = { windows: 'Windows', android: 'Android', ios: 'iOS / iPadOS', mac: 'macOS', linux: 'Linux', other: '其他系统' };
-  const actions = { intents: '前往下载区', downloads: '点击安装包', speech: '看实时同传', full: '展开全文', copy: '复制链接按钮' };
-  const number = value => value == null ? '—' : formatNumber(value);
-  const percent = totals => totals?.visitors ? (totals.downloaders * 100 / totals.visitors).toFixed(1) + '%' : '—';
-  let span = 7;
-  let controller;
-  let days = [];
-
-  function stop() {
-    controller?.abort();
-  }
-
-  function reset() {
-    stop();
-    days = [];
-    span = 7;
-    setHidden($('site-data'), true);
-    for (const id of ['today', 'rows', 'day', 'chart', 'actions', 'sources', 'devices', 'status', 'coverage']) {
-      $('site-' + id).replaceChildren();
-    }
-  }
-
-  function bind() {
-    for (const button of $('site-range').children) {
-      button.addEventListener('click', () => {
-        span = Number(button.dataset.siteDays);
-        load();
-      });
-    }
-    $('site-day').addEventListener('change', renderBreakdown);
-    if ('ResizeObserver' in window) {
-      new ResizeObserver(() => {
-        if (days.length && $('site-chart').clientWidth) renderChart();
-      }).observe($('site-chart'));
-    }
-  }
-
-  async function load() {
-    // 切换日期或退出后，旧请求不能覆盖更新的结果，也不能把下一次登录踢回登录页。
-    stop();
-    controller = new AbortController();
-    const { signal } = controller;
-    for (const button of $('site-range').children) {
-      const active = Number(button.dataset.siteDays) === span;
-      button.classList.toggle('active', active);
-      button.setAttribute('aria-pressed', active);
-    }
-    const status = $('site-status');
-    status.textContent = '正在读取官网统计…';
-    setHidden($('site-data'), true);
-    try {
-      const report = await api('/api/v1/admin/site-stats?days=' + span, { signal });
-      if (signal.aborted) return;
-      if (report.days.length !== span || !Number.isInteger(report.asOfUnix)) throw new Error('site_data_invalid');
-      days = report.days;
-      const hasData = report.firstEventUnix != null;
-      if (!hasData && report.firstEventUnix !== null) throw new Error('site_data_invalid');
-      status.textContent = '北京时间 · 更新于 ' + beijingTime(report.asOfUnix);
-      $('site-coverage').textContent = hasData
-        ? '自 ' + beijingTime(report.firstEventUnix) + ' 开始记录。首日和今天仅含已记录时段，— 表示尚未采集。'
-        : '尚未收到官网访问数据。开始采集之前的日期无法回填。';
-      renderToday();
-      renderTable();
-      const select = $('site-day');
-      // 刷新跨过北京零点时，“今天”随新日期走，手选的历史日保持不变。
-      const previous = select.selectedIndex === 0 ? '' : select.value;
-      const dates = days.filter(d => d.totals).reverse();
-      select.replaceChildren(...dates.map(({ day }, i) => new Option(i ? day : '今天 · ' + day, day)),
-        new Option('近 ' + span + ' 天 · 按日累加', 'all'));
-      if (previous === 'all' || dates.some(d => d.day === previous)) select.value = previous;
-      select.disabled = !dates.length;
-      renderBreakdown();
-      setHidden($('site-data'), false);
-      renderChart();
-    } catch {
-      if (signal.aborted) return;
-      days = [];
-      setHidden($('site-data'), true);
-      status.textContent = '官网统计暂不可用，请稍后刷新。';
-    }
-  }
-
-  function renderToday() {
-    const today = days.at(-1).totals;
-    const yesterday = days.at(-2).totals;
-    const fields = [
-      ['今日访客', 'visitors'], ['今日浏览', 'views'], ['点击下载人数', 'downloaders'],
-      ['安装包点击', 'downloads'], ['下载点击率', 'rate'],
-    ];
-    $('site-today').replaceChildren(...fields.map(([name, key]) => {
-      const stat = create('div', 'stat');
-      const value = totals => key === 'rate' ? percent(totals) : number(totals?.[key]);
-      stat.append(create('span', '', name), create('strong', '', value(today)), create('small', 'muted', '昨日 ' + value(yesterday)));
-      return stat;
-    }));
-  }
-
-  function renderTable() {
-    $('site-rows').replaceChildren(...days.slice().reverse().map(({ day, totals }) => {
-      const row = create('tr');
-      row.append(labeledCell('日期', '', day), labeledCell('访客 UV', '', number(totals?.visitors)),
-        labeledCell('浏览 PV', '', number(totals?.views)), labeledCell('点击下载人数', '', number(totals?.downloaders)),
-        labeledCell('安装包点击', '', number(totals?.downloads)), labeledCell('点击率', '', percent(totals)));
-      return row;
-    }));
-  }
-
-  function renderBreakdown() {
-    const choice = $('site-day').value;
-    const selected = days.filter(d => d.totals && (choice === 'all' || d.day === choice));
-    const plural = selected.length > 1;
-    for (const [name, labels] of [['sources', sources], ['devices', devices]]) {
-      const groups = new Map();
-      for (const item of selected.flatMap(d => d[name])) {
-        const group = groups.get(item.key) || { key: item.key, visitors: 0, downloaders: 0 };
-        group.visitors += item.visitors;
-        group.downloaders += item.downloaders;
-        groups.set(item.key, group);
-      }
-      const items = [...groups.values()].sort((a, b) => b.visitors - a.visitors || b.downloaders - a.downloaders);
-      const box = $('site-' + name);
-      if (!items.length) {
-        box.replaceChildren(create('span', 'muted', selected.length ? '没有收到访问' : '尚未采集'));
-        continue;
-      }
-      const header = create('div', 'site-rank muted');
-      header.append(create('span', '', '占访客比例'), create('span', '', plural ? '访客人次' : '访客'),
-        create('span', '', plural ? '点击人次' : '点下载人数'));
-      const sum = items.reduce((total, row) => total + row.visitors, 0);
-      box.replaceChildren(header, ...items.map(row => {
-        const line = create('div', 'site-rank');
-        const group = create('div');
-        const progress = create('progress');
-        progress.max = sum;
-        progress.value = row.visitors;
-        progress.setAttribute('aria-label', labels[row.key]);
-        group.append(create('span', '', labels[row.key]), create('small', 'muted', (100 * row.visitors / sum).toFixed(1) + '%'), progress);
-        line.append(group, create('b', '', number(row.visitors)), create('b', '', number(row.downloaders)));
-        return line;
-      }));
-    }
-    $('site-actions').replaceChildren(...Object.entries(actions).map(([key, label]) => {
-      const value = selected.length ? selected.reduce((sum, d) => sum + d.totals[key], 0) : null;
-      return summary(label, number(value));
-    }));
-  }
-
-  function renderChart() {
-    const box = $('site-chart');
-    if (!days.some(d => d.totals)) {
-      box.replaceChildren(emptyState('等待首次访问', '收到上报后，这里会显示每天的访客和下载趋势。'));
-      return;
-    }
-    const width = Math.max(260, box.clientWidth);
-    const svg = svgNode('svg', { viewBox: '0 0 ' + width + ' 205', role: 'img', 'aria-label': '每日访客与点击下载人数，具体数值见每日明细' });
-    const step = Math.max(1, Math.ceil(Math.max(...days.map(d => d.totals?.visitors || 0)) / 4));
-    const y = count => 173 - 40 * count / step;
-    const slot = (width - 64) / days.length;
-    const bar = Math.min(40, slot * 0.55);
-    const every = Math.ceil(50 / slot);
-    const label = (x, top, anchor, text) => {
-      const node = svgNode('text', { x, y: top, 'text-anchor': anchor });
-      node.textContent = text;
-      svg.append(node);
-    };
-    for (let i = 0; i <= 4; i++) {
-      const top = y(step * i);
-      label(34, top + 4, 'end', (step * i).toLocaleString('zh-CN', { notation: 'compact' }));
-      svg.append(svgNode('line', { x1: 40, x2: width - 8, y1: top, y2: top }));
-    }
-    const points = [];
-    const targets = svgNode('g', { fill: 'transparent' });
-    days.forEach(({ day, totals }, i) => {
-      const x = 40 + (i + .5) * slot;
-      if ((days.length - i - 1) % every === 0) label(x, 197, 'middle', day.slice(5));
-      if (!totals) {
-        if (slot >= 18) label(x, 164, 'middle', '—');
-        return;
-      }
-      const top = y(totals.visitors);
-      svg.append(svgNode('rect', { x: x - bar / 2, y: top, width: bar, height: 173 - top, rx: Math.min(5, bar / 3), class: 'site-bar' }));
-      points.push(x + ',' + y(totals.downloaders));
-      if (slot >= 8 || points.length === 1) svg.append(svgNode('circle', { cx: x, cy: y(totals.downloaders), r: 3.5 }));
-      const target = svgNode('rect', { x: x - slot / 2, y: 0, width: slot, height: 180 });
-      const title = createSvg('title');
-      title.textContent = day + '　访客 ' + totals.visitors + '　点下载 ' + totals.downloaders + ' 人';
-      target.append(title);
-      targets.append(target);
-    });
-    svg.append(svgNode('polyline', { points: points.join(' ') }), targets);
-    box.replaceChildren(svg);
-  }
-
-  return { bind, load, stop, reset };
-})();
+  const [fg, bg, sign] = Object.hasOwn(style, key) ? style[key] : style.other;
+  return '<span class="sicon" data-css="--tone:' + fg + ';--tint:' + bg + '">' + sign + '</span>';
+}
+function renderSources() {
+  $('attrib').textContent = isUV() ? '按首次访问归因' : '按每日首次访问归因';
+  const data = sortedRows(total.sources, state.sourceSort, state.sourceDir);
+  const body = data
+    .map(
+      (r) =>
+        '<tr><td><span class="place">' +
+        sourceIcon(r.key) +
+        (sourceNames[r.key] || '其他外站') +
+        '</span></td><td>' +
+        fmt(r.visitors) +
+        '</td><td><div class="barline"><i class="track"><i data-css="--ratio:' +
+        part(r.visitors, total.visitors) +
+        '"></i></i><span>' +
+        part(r.visitors, total.visitors) +
+        '</span></div></td><td>' +
+        fmt(r.downloaders) +
+        '</td><td>' +
+        pct(rate(r)) +
+        '</td></tr>',
+    )
+    .join('');
+  const head =
+    '<thead><tr><th>来源</th>' +
+    sortHead('visitors', nameOf('visitors'), true) +
+    '<th>访客占比</th>' +
+    sortHead('downloaders', nameOf('downloaders'), true) +
+    sortHead('rate', '点击率', true) +
+    '</tr></thead>';
+  $('sourceData').innerHTML = body
+    ? '<table>' + head + '<tbody>' + body + '</tbody></table>'
+    : '<div class="empty">' + (total.count ? '此时段没有访客' : '此时段尚未采集') + '</div>';
+}
+function renderDevices() {
+  const dev = total.devices;
+  const bars = dev
+    .map(
+      (r) =>
+        '<i title="' +
+        deviceNames[r.key] +
+        ' ' +
+        part(r.visitors, total.visitors) +
+        '" data-css="--v:' +
+        r.visitors +
+        ';--tone:' +
+        deviceColors[Object.keys(deviceNames).indexOf(r.key)] +
+        '"></i>',
+    )
+    .join('');
+  const list = dev
+    .map(
+      (r) =>
+        '<div class="device-row">' +
+        dot(deviceColors[Object.keys(deviceNames).indexOf(r.key)]) +
+        deviceNames[r.key] +
+        '<b>' +
+        fmt(r.visitors) +
+        '</b><span>' +
+        part(r.visitors, total.visitors) +
+        '</span></div>',
+    )
+    .join('');
+  const windows = dev.find((d) => d.key === 'windows');
+  const note =
+    windows && total.downloaders
+      ? '<div class="device-note">' +
+        ic('customer') +
+        '<span>点击下载的访客中，<b>' +
+        part(windows.downloaders, total.downloaders) +
+        '</b> 来自 Windows。</span></div>'
+      : '';
+  $('deviceData').innerHTML = list
+    ? '<div class="stack">' + bars + '</div><div class="device-list">' + list + '</div>' + note
+    : '<div class="empty">' + (total.count ? '此时段没有访客' : '此时段尚未采集') + '</div>';
+}
+function renderActions() {
+  const icons = ['direct', 'download', 'speech', 'export', 'copy'];
+  $('actData').innerHTML = Object.entries(actNames)
+    .map(([k, label], i) => '<div><span>' + ic(icons[i]) + label + '</span><b>' + fmt(total[k]) + '</b></div>')
+    .join('');
+}
+function cells(r) {
+  return (
+    '<td>' +
+    fmt(r.visitors) +
+    '</td><td>' +
+    fmt(r.downloaders) +
+    '</td><td>' +
+    pct(rate(r), 2) +
+    '</td><td>' +
+    fmt(r.views) +
+    '</td><td>' +
+    fmt(r.downloads) +
+    '</td><td>' +
+    fmt(r.completedVisitors) +
+    '</td>'
+  );
+}
+const size = 10;
+function renderDaily() {
+  const n = periods(),
+    last = Math.ceil(n / size);
+  $('daysN').textContent = '共 ' + n + ' 天，按北京时间统计';
+  const data = sortedRows(rows, state.sort, state.dir).slice((state.page - 1) * size, state.page * size);
+  const head =
+    '<thead><tr>' +
+    [
+      ['i', '日期'],
+      ['visitors', '访客人数'],
+      ['downloaders', '点击下载人数'],
+      ['rate', '点击率'],
+      ['views', '浏览次数'],
+      ['downloads', '安装包点击次数'],
+      ['completedVisitors', '完成下载（估）'],
+    ]
+      .map(([k, label]) => sortHead(k, label))
+      .join('') +
+    '</tr></thead>';
+  const body = data
+    .map(
+      (r) =>
+        '<tr data-row="' +
+        r.i +
+        '"><td><button>' +
+        iso(r.i) +
+        '</button>' +
+        (r.i === TODAY || r.i === firstDay ? '<span class="today">' + (r.i === TODAY ? '今天' : '首日') + '</span>' : '') +
+        '</td>' +
+        cells(r) +
+        '</tr>',
+    )
+    .join('');
+  const foot = '<tfoot><tr><td>' + modeLabel() + '总计</td>' + cells(total) + '</tr></tfoot>';
+  $('dayData').innerHTML = '<table>' + head + '<tbody>' + body + '</tbody>' + foot + '</table>';
+  const pageBtn = (i, label, extra = '') =>
+    '<button ' +
+    (i === state.page ? 'aria-current="page" ' : '') +
+    (i < 1 || i > last ? 'disabled ' : '') +
+    'data-page="' +
+    i +
+    '" ' +
+    extra +
+    '>' +
+    label +
+    '</button>';
+  const pages = Array.from({ length: last }, (_, i) => i + 1).filter((i) => Math.abs(i - state.page) <= 1 || i === 1 || i === last);
+  const controls =
+    pageBtn(state.page - 1, ic('arrow'), 'class="prev" aria-label="上一页"') +
+    pages.map((i, j) => (j && i > pages[j - 1] + 1 ? '…' : '') + pageBtn(i, i)).join('') +
+    pageBtn(state.page + 1, ic('arrow'), 'aria-label="下一页"');
+  $('pager').innerHTML =
+    '<span>' +
+    (isUV() ? '同一浏览器在北京自然日内只计一次。' : '按日去重后相加，区间总计的单位为人次。') +
+    '</span>' +
+    (last > 1 ? '<div>' + controls + '</div>' : '');
+}

@@ -1,389 +1,163 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <!-- 纯静态页，无构建；Caddy 的 CSP 只允许同源脚本、样式与请求。 -->
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#F8F7FF">
-  <link rel="icon" type="image/x-icon" sizes="16x16 20x20 24x24 32x32 40x40 48x48 64x64 128x128 256x256" href="./assets/favicon.ico?v=84955648d77b">
-  <title>Fast Translation 运营控制台</title>
-  <link rel="stylesheet" href="./admin.css">
-  <link rel="stylesheet" href="./components.css">
-  <link rel="stylesheet" href="./responsive.css">
-  <link rel="stylesheet" href="./overview.css">
-  <link rel="stylesheet" href="./site-stats.css">
-  <link rel="stylesheet" href="./database-health.css">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'">
+<title>运营控制台 · Fast Translation</title>
+<link rel="icon" href="assets/favicon.ico">
+<link rel="stylesheet" href="admin.css?v=20261229-1">
+<link rel="stylesheet" href="responsive.css?v=20261229-1">
+<link rel="stylesheet" href="components.css?v=20261229-1">
+<link rel="stylesheet" href="overview.css?v=20261229-1">
+<link rel="stylesheet" href="server-health.css?v=20261229-1">
+<link rel="stylesheet" href="database-health.css?v=20261229-1">
+<link rel="stylesheet" href="site-stats.css?v=20261229-2">
+<link rel="stylesheet" href="growth.css?v=20261229-2">
+<script defer src="admin.js?v=20261229-1"></script>
+<script defer src="controls.js?v=20261229-2"></script>
+<script defer src="charts.js?v=20261229-1"></script>
+<script defer src="site-stats.js?v=20261229-2"></script>
+<script defer src="site-chart.js?v=20261229-1"></script>
+<script defer src="site-controls.js?v=20261229-2"></script>
+<script defer src="presence.js?v=20261229-1"></script>
+<script defer src="overview.js?v=20261229-2"></script>
+<script defer src="growth.js?v=20261229-2"></script>
+<script defer src="conversion.js?v=20261229-2"></script>
+<script defer src="retention.js?v=20261229-2"></script>
+<script defer src="lists.js?v=20261229-1"></script>
+<script defer src="accounts.js?v=20261229-1"></script>
+<script defer src="codes.js?v=20261229-1"></script>
+<script defer src="database-health.js?v=20261229-1"></script>
+<script defer src="server-health.js?v=20261229-1"></script>
+<script defer src="navigation.js?v=20261229-2"></script>
 </head>
-<body>
-  <div id="login" class="login hidden">
-    <div class="login-layout">
-      <div class="login-intro">
-        <div class="login-brand">
-          <img class="logo" src="./assets/brand-icon.png?v=6853c69dba9a" width="44" height="44" alt="">
-          <div class="brand">Fast Translation</div>
-        </div>
-        <p class="login-display">运营，<br><span>一目了然。</span></p>
-        <p class="login-copy">账号、订单与网关状态，在同一个控制台查看。</p>
-      </div>
-      <form id="login-form" class="login-card" autocomplete="off">
-        <h1>登录控制台</h1>
-        <p class="login-help" id="login-help">管理令牌只保存在当前标签页，关闭后清除。</p>
-        <label for="token-input">管理令牌</label>
-        <input id="token-input" type="password" autocomplete="off" spellcheck="false" aria-describedby="login-help" required>
-        <button type="submit" class="primary">进入控制台</button>
-        <p id="login-error" class="error" role="alert"></p>
-      </form>
-    </div>
+<body class="biz showWelcome">
+<svg aria-hidden="true" width="0" height="0" class="symbols"><defs><symbol id="i-overview" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol><symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2"/><ellipse cx="12" cy="12" rx="4.2" ry="9.2"/><path d="M3 12h18"/></symbol><symbol id="i-receipt" viewBox="0 0 24 24"><path d="M5 21V4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17l-3-2-2 2-2-2-2 2-2-2-3 2ZM9 8h6M9 12h4"/></symbol><symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="7.5" r="3.6"/><path d="M2.5 20v-1.6c0-3.1 2.9-4.8 6.5-4.8s6.5 1.7 6.5 4.8V20M16 4a3.6 3.6 0 0 1 0 7M18.2 14.3c2.1.9 3.3 2.1 3.3 4.6V20"/></symbol><symbol id="i-code" viewBox="0 0 24 24"><path d="M3 5h18v4a3 3 0 0 0 0 6v4H3v-4a3 3 0 0 0 0-6zM14 5v2m0 4v2m0 4v2"/></symbol><symbol id="i-pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol><symbol id="i-arrow" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol><symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol><symbol id="i-fold" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="M9 4v16m7-11-3 3 3 3"/></symbol><symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2"/><path d="M12 7v5l3 2"/></symbol><symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.3"/><path d="M12 11v5m0-9v.1"/></symbol><symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4.5 2.6C12 12.5 12 13 12 13.5M12 17v.05"/></symbol><symbol id="i-export" viewBox="0 0 24 24"><path d="M13 3H5a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V10l-7-7Zm0 0v7h7M8 13h3M8 17h8"/></symbol><symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></symbol><symbol id="i-customer" viewBox="0 0 24 24"><circle cx="9.3" cy="7.3" r="3.8"/><path d="M2.5 20v-1.5c0-2.8 2.7-4.9 6.8-4.9 1.2 0 2.4.2 3.3.6M18 10.8v9m-3.7-3.7L18 20l3.7-3.9"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.3-7 10-7 10 7 10 7-3.3 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3.2"/></symbol><symbol id="i-click" viewBox="0 0 24 24"><path d="m9.7 9 10.8 4.2-4.4 2.2-2.1 4.9L9.7 9ZM18 4l-2.4 2.5M10 2v3M3 4l2.6 2.5M1 11h4M3.5 18l2.8-2.8"/></symbol><symbol id="i-date" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M3 10h18M8 3v4m8-4v4M8 14h.1M12 14h.1M16 14h.1M8 17h.1M12 17h.1"/></symbol><symbol id="i-upRight" viewBox="0 0 24 24"><path d="M5 18 18 5M6 5h12v12"/></symbol><symbol id="i-sort" viewBox="0 0 24 24"><path d="M8 19V5L4 9m12-4v14l4-4"/></symbol><symbol id="i-meter" viewBox="0 0 24 24"><path d="M3 6h5m4 0h9M3 18h9m4 0h5"/><circle cx="10" cy="6" r="2.5"/><circle cx="14" cy="18" r="2.5"/></symbol><symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol><symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol><symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18"/></symbol><symbol id="i-direct" viewBox="0 0 24 24"><path d="m14 5 7 7-7 7M21 12H4"/></symbol><symbol id="i-github" viewBox="0 0 24 24"><path d="M9 21v-3c-2 .8-4 .8-5-2m11 5v-3.6c0-1.1-.4-1.7-1-2.1 3.2-.4 6-1.6 6-6 0-1.3-.4-2.6-1.5-3.6.3-1.2.2-2.3-.2-3.5-1.9 0-3.9 1.3-4.1 1.5a12 12 0 0 0-5.3 0C8.7 3.5 6.8 2 5 2.2c-.5 1.3-.6 2.4-.3 3.6C3.8 6.8 3.3 8 3.3 9.3c0 4.2 2.8 5.6 6.3 6-.3.3-.6.9-.6 1.7v3.9"/></symbol><symbol id="i-bilibili" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="14" rx="4"/><path d="m7 2 4 4m6-4-4 4M8 12v3m8-3v3"/></symbol><symbol id="i-wechat" viewBox="0 0 24 24"><path d="M8 16H7l-4 2 1-4C-1 7 9 1 15 6l1 1"/><path d="M18 19c-7 2-11-5-6-9 5-4 14 2 9 7l.5 3-3.5-1ZM6 9h.1m8 4h.1m4 0h.1"/></symbol><symbol id="i-speech" viewBox="0 0 24 24"><path d="M2 10v4m5-8v12M12 2v20m5-16v12m5-8v4"/></symbol><symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h1"/></symbol><symbol id="i-pie" viewBox="0 0 24 24"><path d="M9 3a9 9 0 1 0 12 12H9V3ZM13 2v9h9a9.5 9.5 0 0 0-9-9Z"/></symbol><symbol id="i-bars" viewBox="0 0 24 24"><path d="M4 19V9m8 10V4m8 15v-6"/></symbol><symbol id="i-table" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M10 10v10"/></symbol></defs></svg>
+<button class="veil" id="veil" aria-label="关闭侧栏"></button>
+<aside id="side">
+  <div class="brand"><img src="assets/brand-icon.png" alt="" width="36" height="36">
+    <div><b>Fast Translation</b><small>运营控制台</small></div>
+    <button class="iconbtn mobile" id="hideNav" aria-label="关闭导航"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button>
   </div>
-
-  <div id="app" class="app hidden">
-    <aside class="sidebar">
-      <div class="sidebar-brand">
-        <img class="logo" src="./assets/brand-icon.png?v=6853c69dba9a" width="38" height="38" alt="">
-        <div class="sidebar-brand-text">
-          <strong>Fast Translation</strong>
-          <span>运营控制台</span>
-        </div>
+  <nav aria-label="后台导航">
+    <h3>数据分析</h3>
+    <button class="nav" id="overviewLink" title="运营概览" data-x="overview"><svg class="ic" aria-hidden="true"><use href="#i-overview"/></svg><span>运营概览</span></button>
+    <button class="nav active" id="site" aria-expanded="true" aria-controls="subnav" title="官网统计"><svg class="ic" aria-hidden="true"><use href="#i-globe"/></svg><span>官网统计</span><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></button>
+    <div id="subnav">
+      <a href="#summary" aria-current="location">数据总览</a>
+      <a href="#breakdown">来源与设备</a>
+      <a href="#events">页面行为</a>
+      <a href="#daily">每日明细</a>
+    </div>
+    <button class="nav" id="conversionLink" title="用户转化" data-x="conversion"><svg class="ic" aria-hidden="true"><use href="#i-conversion"/></svg><span>用户转化</span></button>
+    <button class="nav" id="retentionLink" title="用户留存" data-x="retention"><svg class="ic" aria-hidden="true"><use href="#i-retention"/></svg><span>用户留存</span></button>
+    <h3>业务管理</h3>
+    <button class="nav" id="ordersLink" data-b="orders" title="订单处理"><svg class="ic" aria-hidden="true"><use href="#i-receipt"/></svg><span>订单处理</span><b id="pendingN" hidden></b></button>
+    <button class="nav" id="accountsLink" data-b="accounts" title="账号管理"><svg class="ic" aria-hidden="true"><use href="#i-people"/></svg><span>账号管理</span></button>
+    <button class="nav" id="codesLink" title="激活码" data-x="codes"><svg class="ic" aria-hidden="true"><use href="#i-code"/></svg><span>激活码</span></button>
+    <h3>系统监控</h3>
+    <button class="nav" id="gatewayLink" title="网关健康" data-x="gateway"><svg class="ic" aria-hidden="true"><use href="#i-pulse"/></svg><span>网关健康</span></button>
+    <button class="nav welcomeLink" id="logout" title="退出登录"><svg class="ic" aria-hidden="true"><use href="#i-signin"/></svg><span>退出登录</span></button>
+  </nav>
+  <div class="navEnd"><button class="nav" id="collapse" title="收起侧栏" aria-label="收起侧栏"><svg class="ic" aria-hidden="true"><use href="#i-fold"/></svg><span>收起侧栏</span></button></div>
+</aside>
+<svg width="0" height="0" aria-hidden="true" class="symbols"><defs>
+<symbol id="i-conversion" viewBox="0 0 24 24"><path d="M3 4h18v3l-7 8v4l-4 2v-6L3 7Zm3 5h12"/></symbol>
+<symbol id="i-retention" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.3 7.1M3 5v6h6M12 7v5l3.5 2"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2c3 2 6 3 9 3v6c0 5-4 9-9 11-5-2-9-6-9-11V5c3 0 6-1 9-3Z"/><path d="m8 11 3 3 5-5"/></symbol>
+<symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8m-4 0v-4M6 10h3l2-3 3 6 2-3h2"/></symbol>
+<symbol id="i-newUser" viewBox="0 0 24 24"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2c0-3 3-5 7-5s7 2 7 5v2m3-14v7m-3.5-3.5h7"/></symbol>
+<symbol id="i-ticket" viewBox="0 0 24 24"><path d="M3 5h18v4a3 3 0 0 0 0 6v4H3v-4a3 3 0 0 0 0-6Z"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+<symbol id="i-disk" viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="8.5" ry="3.5"/><path d="M3.5 5.5v13a8.5 3.5 0 0 0 17 0v-13M3.5 12a8.5 3.5 0 0 0 17 0"/></symbol>
+<symbol id="i-signin" viewBox="0 0 24 24"><path d="M14 3h5a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-5m-5-14 5 5-5 5m5-5H2"/></symbol>
+</defs></svg>
+<main>
+  <div id="summary" class="section">
+    <header>
+      <div class="heading">
+        <button class="iconbtn mobile" id="showNav" aria-label="展开导航" aria-controls="side" aria-expanded="false"><svg class="ic" aria-hidden="true"><use href="#i-menu"/></svg></button>
+        <h1>官网统计</h1>
+        <span class="host">ftranslation.cn</span>
       </div>
-
-      <nav class="nav" aria-label="后台导航">
-        <button type="button" class="nav-item" data-view="overview">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z"/></svg>
-          <span>概览</span>
-        </button>
-        <button type="button" class="nav-item" data-view="site">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18 15 15 0 0 1 0-18Z"/></svg>
-          <span>官网统计</span>
-        </button>
-        <button type="button" class="nav-item" data-view="orders">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h6M9 9h6M9 13h4M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/></svg>
-          <span>订单处理</span>
-          <span id="orders-badge" class="nav-badge hidden">0</span>
-        </button>
-        <button type="button" class="nav-item" data-view="accounts">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 19v-1.5A3.5 3.5 0 0 0 12.5 14h-5A3.5 3.5 0 0 0 4 17.5V19M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM17 11a3 3 0 0 0 0-6M20 19v-1.5a3.5 3.5 0 0 0-2.6-3.4"/></svg>
-          <span>账号</span>
-        </button>
-        <button type="button" class="nav-item" data-view="codes">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4V7ZM12 6v2M12 11v2M12 16v2"/></svg>
-          <span>激活码</span>
-        </button>
-        <button type="button" class="nav-item" data-view="gateway">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></svg>
-          <span>网关健康</span>
-        </button>
-      </nav>
-
-      <div class="sidebar-foot">
-        <div class="connection"><span class="dot"></span> 已连接</div>
-        <div id="token-state" class="muted">令牌仅保存在本标签页</div>
-      </div>
-    </aside>
-
-    <header class="topbar">
-      <div class="topbar-title">
-        <h1 id="view-title">运营概览</h1>
-        <p id="view-subtitle"></p>
-      </div>
-      <div class="topbar-actions">
-        <button id="refresh" type="button" class="refresh-button">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5m10.6 0A7.6 7.6 0 0 0 6.4 6.4m-2 5.6a7.6 7.6 0 0 0 13.2 5.6"/></svg>
-          <span>刷新</span>
-        </button>
-        <button id="logout" type="button" class="ghost">退出</button>
+      <div class="tools">
+        <button class="help" data-x="refresh" title="刷新" aria-label="刷新官网统计"><svg class="ic" aria-hidden="true"><use href="#i-restore"/></svg><span>刷新</span></button>
+        <button class="help" data-help="all" title="统计口径" aria-label="统计口径"><svg class="ic" aria-hidden="true"><use href="#i-help"/></svg><span>统计口径</span></button>
+        <button class="primary" id="export" aria-label="导出报表" title="导出报表"><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg><span>导出报表</span></button>
       </div>
     </header>
-
-    <main class="workspace">
-      <section class="view hidden" data-view="site">
-        <div class="view-toolbar">
-          <div class="segmented" id="site-range" role="group" aria-label="统计天数">
-            <button type="button" data-site-days="7">近 7 天</button>
-            <button type="button" data-site-days="30">近 30 天</button>
-            <button type="button" data-site-days="90">近 90 天</button>
-          </div>
-          <span class="muted" id="site-status" role="status"></span>
-        </div>
-        <div id="site-data" class="hidden">
-          <div class="panel snapshot" id="site-today"></div>
-          <div class="panel">
-            <div class="section-head">
-              <h2>每日趋势</h2>
-              <div class="site-legend"><span>访客人数</span><span>点击下载人数</span></div>
-            </div>
-            <div id="site-chart"></div>
-            <p class="muted" id="site-coverage"></p>
-          </div>
-          <div class="view-toolbar">
-            <h2>来源与行为</h2>
-            <select id="site-day" aria-label="按日期查看来源与行为"></select>
-          </div>
-          <div class="site-split">
-            <div class="panel">
-              <div class="section-head"><h2>访客来源</h2><span class="muted">当天首次到访渠道</span></div>
-              <div id="site-sources"></div>
-            </div>
-            <div class="panel">
-              <div class="section-head"><h2>访问设备</h2><span class="muted">按操作系统</span></div>
-              <div id="site-devices"></div>
-            </div>
-          </div>
-          <div class="panel">
-            <div class="section-head"><h2>入口点击次数</h2><span class="muted">跳到下载区不算安装包点击</span></div>
-            <div id="site-actions"></div>
-          </div>
-          <div class="panel">
-            <div class="section-head"><h2>每日明细</h2><span class="muted">点击率 = 点击下载人数 ÷ 访客人数</span></div>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>日期</th><th>访客 UV</th><th>浏览 PV</th><th>点击下载人数</th><th>安装包点击</th><th>点击率</th></tr></thead>
-                <tbody id="site-rows"></tbody>
-              </table>
-            </div>
-            <p class="muted">访客按同一浏览器每日去重，跨日相加为人次。无引荐信息的归入“直接或未知”。拦截上报可能漏计，点击不代表已下载或安装。</p>
-          </div>
-        </div>
-      </section>
-      <section class="view hidden" data-view="orders">
-        <div class="view-toolbar">
-          <div class="segmented" id="order-tabs" role="group" aria-label="订单状态">
-            <button type="button" data-status="pending_review" class="active">待审核</button>
-            <button type="button" data-status="pending_payment">待支付</button>
-            <button type="button" data-status="fulfilled">已开通</button>
-            <button type="button" data-status="cancelled">已取消</button>
-            <button type="button" data-status="all">全部</button>
-          </div>
-          <button id="order-refresh" type="button" class="ghost">刷新</button>
-        </div>
-
-        <div class="panel panel-orders">
-          <div id="orders" class="table-wrap table-wrap-orders"></div>
-          <div class="pager">
-            <button id="orders-prev" type="button" class="ghost">上一页</button>
-            <span id="orders-page" class="muted"></span>
-            <button id="orders-next" type="button" class="ghost">下一页</button>
-          </div>
-        </div>
-      </section>
-
-      <section class="view" data-view="overview">
-        <div class="view-toolbar overview-meta muted">
-          <span id="overview-status" role="status"></span>
-          <span id="presence-status"></span>
-        </div>
-        <div id="overview-data" class="hidden">
-          <div class="snapshot panel" id="snapshot"></div>
-          <div class="insights">
-            <div class="panel trend">
-              <div class="section-head">
-                <h2>增长与活跃</h2>
-                <form id="trend-range">
-                  <input type="date" id="trend-from" aria-label="开始日期" min="1970-01-01" required>
-                  <span>至</span>
-                  <input type="date" id="trend-to" aria-label="结束日期" min="1970-01-01" required>
-                  <button type="submit" class="primary">查询</button>
-                  <button type="button" id="trend-reset" class="ghost">近 14 天</button>
-                </form>
-              </div>
-              <div class="trend-key">
-                <span class="new-mark">新增账号</span>
-                <span class="active-mark">日活账号</span>
-                <span id="trend-total" class="muted"></span>
-              </div>
-              <div id="trend-chart"></div>
-              <details class="daily">
-                <summary>每日明细 · 新增、活跃与订单实收</summary>
-                <div class="daily-scroll">
-                  <table>
-                    <thead><tr><th>北京日期</th><th>新增</th><th>日活</th><th>实收 (CNY)</th></tr></thead>
-                    <tbody id="trend-table"></tbody>
-                  </table>
-                </div>
-              </details>
-            </div>
-            <div class="panel tier-panel">
-              <div class="section-head">
-                <h2>当前有效套餐</h2>
-                <button type="button" class="link" data-tier="">全部账号 ›</button>
-              </div>
-              <div id="tier-summary"></div>
-              <div id="tier-list"></div>
-              <div class="muted">含禁用账号 · 过期归免费，赠送按生效档位</div>
-            </div>
-          </div>
-          <div class="insights">
-            <div class="panel">
-              <div class="section-head">
-                <h2>订阅订单收款</h2>
-                <span class="muted" id="receipt-period"></span>
-              </div>
-              <div id="receipts"></div>
-              <div class="muted" id="receipt-note"></div>
-            </div>
-            <div class="panel">
-              <div class="section-head">
-                <h2>7 日首付转化</h2>
-                <span class="muted">最近 7 个观察期已满的注册日</span>
-              </div>
-              <div id="cohort"></div>
-            </div>
-          </div>
-        </div>
-
-        <div class="grid-2">
-          <div class="panel">
-            <div class="section-head">
-              <h2>网关用量 · UTC</h2>
-              <div class="usage-actions">
-                <a class="billing-link" href="https://bailian.console.aliyun.com/cn-beijing/costing-balance/overview/detail"
-                  target="_blank" rel="noopener noreferrer" aria-label="查看百炼账单（在新标签页打开）">查看百炼账单 ↗</a>
-                <div class="segmented" role="group" aria-label="用量窗口">
-                  <button type="button" data-days="7" class="active">7 天</button>
-                  <button type="button" data-days="30">30 天</button>
-                </div>
-              </div>
-            </div>
-            <div id="usage-summary" class="summary"></div>
-            <div id="usage-chart" class="chart"></div>
-          </div>
-          <div class="panel">
-            <div class="section-head"><h2>用量来源 · UTC</h2></div>
-            <div id="usage-sources" class="table-wrap"></div>
-          </div>
-        </div>
-        <section class="panel" aria-labelledby="budget-heading">
-          <div class="section-head">
-            <h2 id="budget-heading">日预算 · UTC</h2>
-            <span id="usage-budget-note" class="muted">内部预算，不是百炼账单</span>
-          </div>
-          <div id="usage-budgets" class="summary"></div>
-        </section>
-      </section>
-
-      <section class="view hidden" data-view="accounts">
-        <div class="view-toolbar">
-          <form id="account-search" class="inline-form">
-            <input id="account-query" type="search" placeholder="搜索邮箱前缀" autocomplete="off">
-            <select id="account-plan" aria-label="有效套餐筛选">
-              <option value="">全部有效档位</option>
-              <option value="free">免费</option>
-              <option value="light">Lite</option>
-              <option value="standard">Pro</option>
-              <option value="max">Max</option>
-            </select>
-            <button type="submit" class="primary">搜索</button>
-          </form>
-          <span id="account-summary" class="muted" role="status"></span>
-        </div>
-
-        <div class="panel">
-          <div id="accounts" class="table-wrap"></div>
-          <div class="pager">
-            <button id="accounts-prev" type="button" class="ghost">上一页</button>
-            <span id="accounts-page" class="muted"></span>
-            <button id="accounts-next" type="button" class="ghost">下一页</button>
-          </div>
-        </div>
-      </section>
-
-      <section class="view hidden" data-view="codes">
-        <div class="panel">
-          <div class="section-head">
-            <h2>生成激活码</h2>
-            <form id="code-form" class="inline-form">
-              <select id="code-plan" aria-label="套餐">
-                <option value="light">Lite</option>
-                <option value="standard">Pro</option>
-                <option value="max">Max</option>
-              </select>
-              <input id="code-days" type="number" value="30" min="1" max="3650" aria-label="天数" required>
-              <input id="code-count" type="number" value="1" min="1" max="200" aria-label="数量" required>
-              <input id="code-note" type="text" placeholder="备注（可选）" autocomplete="off">
-              <button type="submit" class="primary">生成</button>
-            </form>
-          </div>
-
-          <div id="code-result" class="code-result hidden"></div>
-
-          <div class="view-toolbar">
-            <div class="inline-form">
-              <select id="code-status" aria-label="激活码状态">
-                <option value="open">未兑换</option>
-                <option value="used">已兑换</option>
-                <option value="revoked">已作废</option>
-                <option value="all">全部</option>
-              </select>
-              <button id="code-refresh" type="button" class="ghost">刷新</button>
-            </div>
-          </div>
-
-          <div id="codes" class="table-wrap"></div>
-          <div class="pager">
-            <button id="codes-prev" type="button" class="ghost">上一页</button>
-            <span id="codes-page" class="muted"></span>
-            <button id="codes-next" type="button" class="ghost">下一页</button>
-          </div>
-        </div>
-      </section>
-
-      <section class="view hidden" data-view="gateway">
-        <div class="section-head">
-          <h2>网关运行情况</h2>
-          <span id="diag-updated" role="status" class="muted"></span>
-        </div>
-        <div id="diagnostics" class="cards"></div>
-        <section id="db-health" class="hidden" aria-labelledby="db-heading">
-          <div class="section-head">
-            <h2 id="db-heading">数据库健康</h2>
-            <span class="muted" id="db-notice"></span>
-          </div>
-          <div class="panel" id="db-summary"></div>
-          <div class="panel" id="db-activity"></div>
-          <div class="db-panels">
-            <section class="panel">
-              <div class="section-head"><h2>业务表占用</h2><span class="muted" id="db-asof"></span></div>
-              <p class="muted" id="db-table-note"></p>
-              <div class="db-scroll" tabindex="0" role="region" aria-label="各业务表占用，含索引">
-                <table><thead><tr><th>业务表</th><th>占比</th><th>含索引</th></tr></thead>
-                  <tbody id="db-tables"></tbody>
-                </table>
-              </div>
-            </section>
-            <section class="panel">
-              <div class="section-head"><h2>本地备份与日增长</h2><span class="muted">北京时间</span></div>
-              <div id="db-backup"></div>
-              <p class="muted" id="db-history-note"></p>
-              <div class="db-scroll" tabindex="0" role="region" aria-label="备份大小及每日增长">
-                <table><thead><tr><th>日期</th><th>快照大小</th><th>日增长</th></tr></thead>
-                  <tbody id="db-history"></tbody>
-                </table>
-              </div>
-            </section>
-          </div>
-        </section>
-      </section>
-    </main>
-  </div>
-
-  <div id="dialog" class="dialog-backdrop hidden">
-    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
-      <div class="dialog-head">
-        <h2 id="dialog-title"></h2>
-        <button id="dialog-close" type="button" class="icon-button" aria-label="关闭">×</button>
+    <div class="filters">
+      <div class="seg periods" role="group" aria-label="选择统计时间">
+        <button data-range="1">今日</button><button data-range="-1">昨日</button>
+        <button data-range="7">近 7 天</button><button data-range="30" aria-pressed="true">近 30 天</button>
+        <button data-range="90">近 90 天</button><button data-range="all">全部</button>
       </div>
-      <div id="dialog-body" class="dialog-body"></div>
-      <div id="dialog-actions" class="dialog-actions"></div>
+      <button class="outline" id="calendar" aria-haspopup="dialog"><svg class="ic" aria-hidden="true"><use href="#i-date"/></svg><span id="rangeLabel"></span><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></button>
+      <div class="mode">
+        <button class="outline" id="by" data-help="visitors" title="查看去重口径"><svg class="ic" aria-hidden="true"><use href="#i-meter"/></svg><span id="how">按日累加</span><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button>
+      </div>
+    </div>
+    <div class="sumHead"><h2 id="sumTitle"></h2><span id="basis"></span><span id="asof"></span></div>
+    <div class="metrics" id="metrics" aria-live="polite"></div>
+    <div class="mainRow">
+      <section class="panel trend">
+        <div class="panelHead">
+          <h2 id="chartTitle">访问与下载趋势</h2>
+          <div class="seg compact" role="group" aria-label="选择图表指标">
+            <button data-series="audience" aria-pressed="true">人数</button><button data-series="times">次数</button><button data-series="rate">点击率</button>
+          </div>
+        </div>
+        <div id="legend" class="legend"></div>
+        <div id="plot" tabindex="0" aria-label="每日趋势。左右键切换日期，回车查看单日明细，退出键关闭提示。">
+          <div id="chart"></div><div id="cursor" hidden></div><div id="tooltip" role="status" hidden></div>
+        </div>
+      </section>
+      <section class="panel conversion">
+        <div class="panelHead"><h2>下载转化<button class="info" data-help="rate" aria-label="下载点击率说明"><svg class="ic" aria-hidden="true"><use href="#i-info"/></svg></button></h2><span class="sub" id="delta"></span></div>
+        <div id="ringBox"></div>
+        <div id="split"></div>
+        <button class="note" id="completion" aria-haspopup="dialog"><span id="finishLabel">完成下载人数（估算）</span><span><b id="finishCount">—</b><svg class="ic" aria-hidden="true"><use href="#i-arrow"/></svg></span></button>
+      </section>
     </div>
   </div>
-
-  <div id="toast" class="toast hidden" role="status"></div>
-  <noscript><div class="login"><div class="login-card">运营后台需要启用 JavaScript。</div></div></noscript>
-  <script src="./overview.js"></script>
-  <script src="./site-stats.js"></script>
-  <script src="./database-health.js"></script>
-  <script src="./controls.js"></script>
-  <script src="./lists.js"></script>
-  <script src="./admin.js"></script>
+  <div id="breakdown" class="section mainRow">
+    <section class="panel sources">
+      <div class="panelHead"><h2>访客来源</h2><span class="sub" id="attrib"></span></div>
+      <div id="sourceData"></div>
+    </section>
+    <section class="panel devices">
+      <div class="panelHead"><h2>访问设备</h2><button class="textBtn" id="deviceDetails">查看明细<svg class="ic" aria-hidden="true"><use href="#i-arrow"/></svg></button></div>
+      <div id="deviceData"></div>
+    </section>
+  </div>
+  <section id="events" class="panel section">
+    <div class="panelHead"><h2>页面行为</h2><span class="sub">按实际点击次数统计</span></div>
+    <div id="actData"></div>
+  </section>
+  <section id="daily" class="panel section">
+    <div class="panelHead"><h2>每日明细</h2><span class="sub" id="daysN"></span></div>
+    <div id="dayData"></div>
+    <div id="pager"></div>
+  </section>
+  <footer id="siteFooter"></footer>
+  <div id="business" aria-live="polite"></div>
+  <noscript>请启用 JavaScript 后再登录运营控制台。</noscript>
+</main>
+<svg width="0" height="0" aria-hidden="true" class="symbols"><defs>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15.2 15.2 5.8 5.8"/></symbol>
+<symbol id="i-cash" viewBox="0 0 24 24"><path d="m6 4 6 8 6-8M6 12h12M6 16h12M12 12v9"/></symbol>
+<symbol id="i-restore" viewBox="0 0 24 24"><path d="M3 4v6h6M3.5 9a9 9 0 1 1 1 9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="i-award" viewBox="0 0 24 24"><path d="m3 6 5 5 4-7 4 7 5-5-2 12H5ZM6 21h12"/></symbol>
+<symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2"/><path d="m6 6 12 12"/></symbol>
+</defs></svg>
+<dialog id="customer" aria-labelledby="custTitle"><div class="dialogHeader"><h2 id="custTitle">账号详情</h2><button class="iconbtn" id="customerClose" aria-label="关闭账号详情"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button></div><div id="customerBody"></div></dialog>
+<dialog id="dialog" aria-labelledby="dialogTitle">
+  <div class="dialogHeader"><h2 id="dialogTitle"></h2><button class="iconbtn" id="close" aria-label="关闭"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  <div id="dialogBody"></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
 </body>
 </html>

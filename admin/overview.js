@@ -1,383 +1,324 @@
 'use strict';
-
-// 日期取自服务端，不把浏览器本地时区的午夜当成北京日界。
-let overviewRange = '';
-let overviewRequest = 0;
-const presenceConnectDelayMs = 4000;
-const presenceMaxRetryMs = 30000;
-const presenceIdleTimeoutMs = 12000;
-const presenceMaxFrameChars = 4096;
-const presenceLock = 'ft-admin-presence-v1';
-let presenceReady = false;
-let presenceController;
-let presenceDelayMs = presenceConnectDelayMs;
-let presenceRetryAt = 0;
 const receiptReasons = {
   before_coverage: '早于完整记录起点',
   unclassified: '存在未分类确认单',
   empty: '这批没有新增账号',
 };
+// 预算桶的来源名同时是 usage_events.source；名字来自服务端网关契约，这里只做展示翻译。
+const SOURCE_LABELS = {
+  gateway: '免费非语音',
+  gateway_paid: '会员非语音',
+  speech_free: '免费语音',
+  speech_paid: '会员语音',
+  speech: '语音（历史未拆分）',
+};
 
-function resetOverview() {
-  presenceReady = false;
-  stopPresence();
-  presenceDelayMs = presenceConnectDelayMs;
-  presenceRetryAt = 0;
-  overviewRequest++;
-  overviewRange = '';
-  setHidden($('overview-data'), true);
+function sourceLabel(source) {
+  return Object.hasOwn(SOURCE_LABELS, source) ? SOURCE_LABELS[source] : '其他来源';
+}
+const overview = { from: '', to: '', chart: 'activity', usage: 7 };
+let report = null,
+  usageReport = null,
+  webReport = null;
+const fullAmount = (days) => (days.every((d) => Number.isFinite(d.amount)) ? sumItems(days, 'amount') : null);
+const amountText = (cents) => (cents == null ? '—' : money(cents));
+const costText = (micros) =>
+  micros == null ? '—' : '¥' + (micros / 1000000).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+const shortReason = (r) => receiptReasons[r] || '暂无数据';
+const overviewDays = () =>
+  report.days.map((d) => ({ stamp: d.day, added: d.newUsers, active: d.activeUsers, amount: d.paidCents, reason: d.reason }));
+function webSummary() {
+  if (!webReport) return null;
+  return aggregate(
+    webReport.days
+      .filter((d) => d.day >= overview.from && d.day <= overview.to && d.totals)
+      .map((d) => ({ ...d.totals, ...d.transfer, sources: d.sources, devices: d.devices })),
+  );
+}
+async function loadOverview(signal, snapshot, refreshAll) {
+  const dates = overview.from ? `?from=${overview.from}&to=${overview.to}` : '';
+  const [current, usage, website] = await Promise.all([
+    snapshot || api('/overview' + dates, { signal }),
+    !refreshAll && usageReport?.days === overview.usage
+      ? usageReport
+      : api('/usage?days=' + overview.usage, { signal }).catch(() => null),
+    !refreshAll && webReport ? webReport : api('/site-stats?all=true', { signal }).catch(() => null),
+  ]);
+  if (signal.aborted) throw aborted();
+  setClock(current.asOfUnix);
+  report = current;
+  latestPresence = current;
+  overview.from = current.days[0].day;
+  overview.to = current.days.at(-1).day;
+  usageReport = usage;
+  webReport = website;
+  setPending(current.pendingReview);
 }
 
-function bindOverview() {
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) stopPresence();
-    else startPresence();
-  });
-  window.addEventListener('pagehide', stopPresence);
-  window.addEventListener('pageshow', startPresence);
-  $('trend-range').addEventListener('submit', (event) => {
-    event.preventDefault();
-    const from = $('trend-from').value;
-    const to = $('trend-to').value;
-    const span = $('trend-to').valueAsNumber - $('trend-from').valueAsNumber;
-    if (span < 0 || span >= 90 * 86400000) return toast('请选择先后有序、最多 90 天的日期范围', true);
-    overviewRange = '?' + new URLSearchParams({ from, to });
-    refresh(loadOverview);
-  });
-  $('trend-reset').addEventListener('click', () => {
-    overviewRange = '';
-    refresh(loadOverview);
-  });
-  document.querySelector('.tier-panel').addEventListener('click', (event) => {
-    const button = event.target.closest('[data-tier]');
-    if (!button) return;
-    $('account-query').value = state.accounts.query = '';
-    state.accounts.offset = 0;
-    $('account-plan').value = state.accounts.plan = button.dataset.tier;
-    $('account-plan').dispatchEvent(new Event('change'));
-    showView('accounts');
-  });
+function overviewTop() {
+  const { onlineUsers: online, active5m: active5, pendingReview: pendingN, todayNew: current, active30d: active30 } = report;
+  const oldest = report.orders.oldestSubmittedAt;
+  const waited =
+    oldest == null ? '查看待审核订单' : '最久已等 ' + elapsed(Math.max(0, Math.floor((initialTime - millis(oldest)) / minute)));
+  const tile = (icon, c, label, value, desc, key = '') =>
+    `<${key ? 'button' : 'div'} class="liveStat tone${c}" ${key ? `data-x="${key}"` : ''}><div class="metricTop"><span class="tile">${ic(icon)}</span>${label}${key ? ic('arrow') : ''}</div><b>${value}</b><small>${desc}</small></${key ? 'button' : 'div'}>`;
+  return (
+    '<div class="liveStats">' +
+    tile('monitor', 1, '当前在线', `<span id="onlineUsers">${fmt(online)}</span>`, '2 分钟内有心跳') +
+    tile('pulse', 0, '近 5 分钟活跃', `<span id="active5m">${fmt(active5)}</span>`, '有网关用量的账号') +
+    tile('newUser', 2, '今日新增', current, '今天注册的账号') +
+    tile('bars', 0, '近 30 天活跃', active30, '按账号跨天去重') +
+    tile('receipt', 3, '待审核订单', pendingN, pendingN ? waited : '已全部处理', 'queue') +
+    '</div>'
+  );
 }
-
-async function loadOverview(initial) {
-  // v222：慢查询中切回标签页会启动第二条轮询；只有最新概览渲染完才允许恢复。
-  presenceReady = false;
-  stopPresence();
-  // 连续换日期或退出后，较旧的响应不能覆盖新的查询范围。
-  const request = ++overviewRequest;
-  const badgeRequest = initial?.badgeRequest ?? ++orderBadgeRequest;
-  const status = $('overview-status');
-  $('presence-status').textContent = '';
-  status.textContent = '正在更新概览…';
-  try {
-    const data = initial?.data ?? await api('/api/v1/admin/overview' + overviewRange);
-    if (request !== overviewRequest) return;
-    const { days, today, asOfUnix } = data;
-    $('trend-from').max = $('trend-to').max = today;
-    $('trend-from').value = days[0].day;
-    $('trend-to').value = days.at(-1).day;
-    const time = new Date(asOfUnix * 1000).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
-    status.textContent = `概览更新于 ${today} ${time}（北京时间） · 账号指标不含已注销账号`;
-    renderSnapshot(data);
-    renderTiers(data);
-    renderTrend(days);
-    renderReceipts(days, data.firstReceiptDay);
-    renderCohort(data.cohort);
-    setOrderBadge(data.pendingReview, badgeRequest);
-    setHidden($('overview-data'), false);
-    presenceReady = Number.isInteger(data.onlineUsers);
-    renderPresence(data);
-    startPresence();
-  } catch (error) {
-    if (request !== overviewRequest) return;
-    setHidden($('overview-data'), true);
-    overviewRange = '';
-    status.textContent = '概览暂不可用，请刷新重试';
-    throw error;
-  }
+function currentPlans() {
+  const counts = planKeys.map((k) => report.plans[k]);
+  const count = report.totalUsers;
+  return `<section class="panel pad currentPlans">${statCap('当前套餐分布', jump('openTier', '全部账号', 'all'))}
+    <div class="planGroup"><div class="planRing">${bands(counts, rankColors, 160, 19)}<div class="center"><b>${count}</b><small>账号总数</small></div></div>
+    <div class="planRows">${counts.map((n, i) => smallAction('openTier', `${dot(rankColors[i])}<span>${tierNames[i]}</span><b>${n}</b><em>${part(n, count)}</em>${ic('arrow')}`, i, 'planLine')).join('')}</div></div>
+    <div class="segmentFoot">含禁用账号，过期套餐归入免费。</div></section>`;
 }
-
-function canPollPresence() {
-  return presenceReady && state.token && state.view === 'overview' && !document.hidden;
-}
-
-function stopPresence() {
-  presenceController?.abort();
-  presenceController = undefined;
-}
-
-async function startPresence() {
-  if (!canPollPresence() || presenceController) return;
-  // 缺少共享连接所需的能力才降为手动刷新；不让每个标签页独自请求。
-  if (!globalThis.AbortController || !globalThis.TextDecoderStream || !globalThis.BroadcastChannel
-      || !globalThis.crypto?.subtle || !navigator.locks?.request) {
-    acceptPresence({ manual: true });
-    return;
-  }
-  const controller = new AbortController();
-  presenceController = controller;
-  const { signal } = controller;
-  try {
-    // 同组窗口共享这一条人数连接；订阅名仅由已获授权的页面计算，不传输或存储令牌。
-    const key = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(presenceLock + ':' + state.token));
-    if (signal.aborted) return;
-    const name = Array.from(new Uint8Array(key), (byte) => byte.toString(16).padStart(2, '0')).join('');
-    const channel = new BroadcastChannel(presenceLock + ':' + name);
-    signal.addEventListener('abort', () => channel.close(), { once: true });
-    channel.onmessage = ({ data }) => {
-      if (signal.aborted || !canPollPresence()) return;
-      if (data.forbidden === true) showLogin('令牌无效或后台未开启');
-      else acceptPresence(data);
-    };
-    await navigator.locks.request(presenceLock, { signal }, () => followPresence(channel, signal));
-  } catch {
-    if (signal.aborted) return;
-    // 缺协调能力时宁可保留手动刷新，也不让每个窗口重新打满接口。
-    acceptPresence({ manual: true });
-  }
-}
-
-async function followPresence(channel, signal) {
-  while (!signal.aborted && canPollPresence()) {
-    // v226：切页和交接也稍候再连接，不用刚释放的窗口反复消耗建立连接的额度。
-    await waitForPresence(Math.max(presenceConnectDelayMs, presenceRetryAt - performance.now()), signal);
-    if (signal.aborted || !canPollPresence()) return;
-    try {
-      await readPresenceStream(channel, signal);
-    } catch (error) {
-      if (signal.aborted) return;
-      if (error.status === 404) {
-        // 旧服务端没有事件流；只留手动刷新，避免恢复到跨浏览器各自轮询。
-        channel.postMessage({ manual: true });
-        acceptPresence({ manual: true });
-        return;
-      }
-    }
-    if (signal.aborted) return;
-    // 断流或静默过久不是无人在线；所有窗口一起标记暂不可用，共享重连退避。
-    const snapshot = { retryMs: Math.min(presenceDelayMs * 2, presenceMaxRetryMs) };
-    acceptPresence(snapshot);
-    channel.postMessage(snapshot);
-  }
-}
-
-async function readPresenceStream(channel, signal) {
-  if (signal.aborted) return;
-  const controller = new AbortController();
-  // 较旧浏览器仍能共享事件流。页面离开和空闲超时都取消本次请求，不依赖较新的 AbortSignal.any。
-  const abort = () => controller.abort();
-  signal.addEventListener('abort', abort, { once: true });
-  let reader;
-  let timer;
-  const resetTimeout = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => controller.abort(), presenceIdleTimeoutMs);
-  };
-  try {
-    resetTimeout();
-    // 用 fetch 保留已有授权请求头，不把令牌放进 EventSource 的 URL。
-    const response = await api('/api/v1/admin/presence/stream', {
-      headers: { Accept: 'text/event-stream' },
-      signal: controller.signal,
-      stream: true,
-      cache: 'no-store',
-      onForbidden: () => channel.postMessage({ forbidden: true }),
-    });
-    if (!response.headers.get('Content-Type')?.startsWith('text/event-stream') || !response.body) {
-      throw new Error('Invalid presence stream response.');
-    }
-    reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-    let pending = '';
-    while (!controller.signal.aborted) {
-      const { value, done } = await reader.read();
-      if (done || controller.signal.aborted) return;
-      const frames = (pending + value).split(/\r?\n\r?\n/);
-      pending = frames.pop();
-      if (pending.length > presenceMaxFrameChars) throw new Error('Presence frame too large.');
-      for (const frame of frames) {
-        if (frame.length > presenceMaxFrameChars) throw new Error('Presence frame too large.');
-        // 服务端每个事件只发一行紧凑 JSON；一个事件可以跨多个网络分片。
-        const payload = frame.split(/\r?\n/).find((line) => line.startsWith('data:'));
-        if (!payload) continue;
-        const { onlineUsers, active5m, asOfUnix } = JSON.parse(payload.slice(5));
-        if (![onlineUsers, active5m, asOfUnix].every(Number.isInteger)) throw new Error('Invalid presence snapshot.');
-        const snapshot = { onlineUsers, active5m, asOfUnix };
-        resetTimeout();
-        acceptPresence(snapshot);
-        channel.postMessage(snapshot);
-      }
-    }
-  } finally {
-    signal.removeEventListener('abort', abort);
-    clearTimeout(timer);
-    controller.abort();
-    reader?.releaseLock();
-  }
-}
-
-function waitForPresence(ms, signal) {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', cancel);
-      resolve();
-    }, ms);
-    function cancel() {
-      clearTimeout(timer);
-      resolve();
-    }
-    signal.addEventListener('abort', cancel, { once: true });
-  });
-}
-
-function acceptPresence(data) {
-  if (data.manual) {
-    stopPresence();
-    $('presence-status').textContent = '人数不自动刷新 · 请使用刷新按钮';
-    return;
-  }
-  presenceDelayMs = data.retryMs || presenceConnectDelayMs;
-  presenceRetryAt = performance.now() + presenceDelayMs;
-  renderPresence(data);
-}
-
-function renderPresence(data) {
-  const keys = ['onlineUsers', 'active5m'];
-  for (const key of keys) {
-    const node = $(key);
-    const value = Number.isInteger(data?.[key]) ? formatNumber(data[key]) : '暂不可用';
-    if (node.textContent !== value) node.textContent = value;
-  }
-  const status = $('presence-status');
-  if (data.retryMs) {
-    status.textContent = `人数刷新失败 · ${data.retryMs / 1000} 秒后重试`;
-  } else if (data.asOfUnix && keys.every((key) => Number.isInteger(data[key]))) {
-    const time = new Date(data.asOfUnix * 1000)
-      .toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
-    status.textContent = `在线与 5 分钟活跃 · ${time} 更新 · 实时同步`;
-  } else {
-    status.textContent = '在线数据暂不可用';
-  }
-}
-
-function renderSnapshot(data) {
-  const stats = [
-    ['当前在线', data.onlineUsers, '2 分钟内有心跳的登录账号', 'M4 4h16v12H4zM12 16v4M8 20h8M8 10h2l1.5-3 2 6 1.5-3h2', 'onlineUsers'],
-    ['近 5 分钟活跃', data.active5m, '按网关记账账号去重', 'M2 12h5l3-8 4 16 3-8h5', 'active5m'],
-    ['今日新增', data.todayNew, '按账号创建时间', 'M15 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M3 20v-1a5 5 0 0 1 5-5h5a5 5 0 0 1 5 5v1M19 5v6M16 8h6'],
-    ['近 30 天活跃', data.active30d, '跨天、跨端按账号去重', 'M4 20V4M4 20h16M9 16v-5M14 16V6M19 16V9'],
-    ['待审核订单', data.pendingReview, '前往订单处理 ›', 'M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2M8 8h8M8 13h5M8 17h3', 'pendingReview'],
+function overviewMain(days) {
+  const selected = overview.from === prior(days.length - 1) && overview.to === prior() ? days.length : 0;
+  const dates = `${overview.from.replaceAll('-', '/')} – ${overview.to.replaceAll('-', '/')}`;
+  const entries = [
+    ['activity', '日均活跃账号', fmt(+(sumItems(days, 'active') / days.length).toFixed(1)), '人'],
+    ['added', '区间新增', sumItems(days, 'added'), '人'],
+    ['amount', '区间实收', amountText(fullAmount(days)), ''],
   ];
-  $('snapshot').replaceChildren(...stats.map(([label, count, hint, path, key]) => {
-    const orders = key === 'pendingReview';
-    const node = create(orders ? 'button' : 'div', 'stat');
-    if (orders) node.addEventListener('click', () => {
-      selectOrderStatus('pending_review');
-      showView('orders');
-    });
-    const icon = svgNode('svg', { viewBox: '0 0 24 24', 'aria-hidden': true });
-    icon.append(svgNode('path', { d: path }));
-    const value = create('strong', '', count == null ? '暂不可用' : formatNumber(count));
-    if (key) value.id = key;
-    node.append(icon, create('span', '', label), value, create('small', 'muted', hint));
-    return node;
-  }));
+  return `<section class="panel pad growth">
+    ${statCap('增长与收入', jump('dailyReport', '每日明细'))}
+    <div class="overviewRange">${pills('ovRange', { 7: '7 天', 14: '14 天', 30: '30 天', 90: '90 天' }, selected, '运营趋势时间')}${smallAction('dateRange', ic('date') + `<span>${dates}</span>` + ic('down'), '', 'rangeChoice')}</div>
+    <div class="seriesTabs">${entries.map(([key, label, val, unit], i) => `<button data-x="ovChart" data-value="${key}" aria-pressed="${key === overview.chart}" data-css="--c:${['#2f67f1', '#009e8a', '#8365d4'][i]}"><span>${label}</span><b>${val}<small>${unit}</small></b></button>`).join('')}</div>
+    ${canvasFor('growthPlot', '增长与收入')}
+    <div class="dataHint"><span>${dot({ activity: '#2f67f1', added: '#009e8a', amount: '#8365d4' }[overview.chart])}${{ activity: '每日活跃账号', added: '每日新增账号', amount: '每日实收（元）' }[overview.chart]}</span><span>${overview.to === prior() ? '今天截至 ' + dt(initialTime).slice(11) : '北京时间'}</span></div>
+    </section>`;
 }
-
-function svgNode(tag, attrs) {
-  const element = createSvg(tag);
-  for (const [name, value] of Object.entries(attrs)) element.setAttribute(name, value);
-  return element;
+function siteStrip() {
+  const r = webSummary();
+  const single = overview.from === overview.to,
+    unit = single ? '人数' : '人次';
+  const label = single ? overview.from : overview.from.slice(5) + ' 至 ' + overview.to.slice(5);
+  const coverage = !r
+    ? '官网统计暂不可用'
+    : !r.count
+      ? '该时段尚未采集'
+      : r.count < report.days.length
+        ? '覆盖 ' + r.count + ' 天'
+        : single
+          ? '单日去重'
+          : '按日累加';
+  return `<section class="panel pad webStrip"><div class="stripHead"><span class="webIcon">${ic('globe')}</span><div><h2>官网访问与下载</h2><small>${label}，${coverage}</small></div></div>
+    <div class="stripKpi">${pair('访客' + unit, fmt(r?.visitors))}${pair('点击下载' + unit, fmt(r?.downloaders))}
+    ${pair('安装包点击次数', fmt(r?.downloads))}${pair('下载点击率', r ? pct(rate(r), 2) : '—')}
+    ${pair('完成' + unit + '（估）', fmt(r?.completedVisitors))}</div>
+    ${jump('toWebsite', '查看官网统计')}</section>`;
 }
-
-function renderTiers({ totalUsers, plans }) {
-  const summary = $('tier-summary');
-  const bar = svgNode('svg', { viewBox: '0 0 100 1', preserveAspectRatio: 'none', 'aria-hidden': true });
-  let left = 0;
-  const rows = Object.entries(plans).map(([tier, count]) => {
-    const percent = totalUsers ? 100 * count / totalUsers : 0;
-    bar.append(svgNode('rect', { x: left, y: 0, width: percent, height: 1, class: tier }));
-    left += percent;
-    const row = create('button', tier);
-    row.dataset.tier = tier;
-    row.append(create('span', '', planName(tier)), create('strong', '', formatNumber(count)),
-      create('span', 'muted', totalUsers ? percent.toFixed(1) + '%' : '—'), create('span', 'muted', '›'));
-    return row;
-  });
-  summary.replaceChildren(create('strong', '', formatNumber(totalUsers)), create('span', 'muted', ' 个账号'), bar);
-  $('tier-list').replaceChildren(...rows);
+function overviewMoney(days) {
+  const c = report.cohort,
+    ratio = c.reason ? '—' : part(c.converted, c.registered);
+  const info = c.reason ? shortReason(c.reason) : `${c.registered} 人注册，${c.converted} 人首付`;
+  const o = report.orders,
+    total = fullAmount(days);
+  const firstBad = days.find((d) => d.reason);
+  const explain =
+    firstBad?.reason === 'before_coverage'
+      ? '自 ' + report.firstReceiptDay + ' 起整日记录'
+      : firstBad
+        ? shortReason(firstBad.reason)
+        : o.periodPaidOrders + ' 笔明细';
+  return `<div class="splitOverview">
+    <section class="panel pad">${statCap('订阅订单收款', jump('fulfilled', '查看已开通订单'))}
+      <div class="even three">${pair('今日实收', amountText(o.todayPaidCents), o.todayPaidCents == null ? '当日账目不完整' : o.todayPaidOrders + ' 笔明细')}
+      ${pair('区间实收', amountText(total), explain)}${pair('退款及净额', '暂不可用', '未接入退款记录')}</div>
+      <div class="segmentFoot">按确认日统计实收，不含测试单。笔数仅含保留的订单明细。</div></section>
+    <section class="panel pad">${statCap('7 日首付转化', smallAction('ovExplain', ic('info'), '', 'info'))}
+      <div class="payRate"><b>${ratio}</b><span>${info}</span></div>
+      ${tinyBar(c.reason ? 0 : (c.converted / c.registered) * 100, '#08a58f')}
+      <div class="segmentFoot">${c.from.slice(5)} 至 ${c.to.slice(5)} 注册，168 小时内首次付费。</div></section></div>`;
 }
-
-function money(cents) {
-  return cents == null ? '暂不可用' : '¥' + (cents / 100).toLocaleString('zh-CN', {
-    minimumFractionDigits: 2, maximumFractionDigits: 2,
-  });
+function usagePanels() {
+  const title = `<div class="blockHead"><h2>网关用量 <small>按 UTC 自然日</small></h2>${pills('usage', { 7: '近 7 天', 30: '近 30 天' }, overview.usage, '网关用量时间')}</div>`;
+  if (!usageReport) return title + unavailable('网关用量暂不可用');
+  const { total, bySource, buckets } = usageReport;
+  const sources = bySource
+    .map(
+      (g, i) => `<div>${dot(rankColors[i % 4])}<span>${sourceLabel(g.source)}
+    <small>${fmt(g.chars)} 字符</small></span><span><b>${fmt(g.requests)} 次</b>
+    <small>${costText(g.costMicros)}</small></span></div>`,
+    )
+    .join('');
+  return (
+    title +
+    `<div class="splitOverview"><section class="panel pad">
+    ${statCap('网关请求趋势', jump('toGateway', '网关健康'))}
+    <div class="even three">${pair('请求次数', fmt(total.requests))}${pair('使用字符', fmt(total.chars))}${pair('成本估算', costText(total.costMicros))}</div>
+    ${canvasFor('usePlot', '按日请求次数')}<div class="dataHint">内部成本估算，实际费用请以供应商账单为准。</div></section>
+    <section class="panel pad">${statCap('用量来源', subtle('请求与成本估算'))}<div class="sourceRows">${sources || '<p class="empty">本期无记账请求</p>'}</div></section></div>
+    <section class="panel pad budgetBox">${statCap('今日预算', subtle('内部预算，按 UTC 重置'))}
+    <div class="even four">${buckets.map(budgetRow).join('')}</div></section>`
+  );
 }
-
-function renderReceipts(days, first) {
-  $('receipt-period').textContent = `${days[0].day} 至 ${days.at(-1).day} · 人民币`;
-  // 存在未知日时不能将其当成 0 元相加；明细仍可查看其他完整日期。
-  const missing = days.find(row => row.paidCents == null);
-  const total = missing ? null : days.reduce((sum, row) => sum + row.paidCents, 0);
-  $('receipts').replaceChildren(summary('区间实收', money(total)), summary('退款', '暂不可用'), summary('净额', '暂不可用'));
-  const hint = missing ? `${receiptReasons[missing.reason]}（完整记录起于 ${first}）。` : '';
-  $('receipt-note').textContent = hint + '按足额到账确认日统计，不含测试和站外收款。未接入退款记录。';
+function budgetRow(bucket, i) {
+  const { source, costMicros: cost, budgetMicros: limit, pendingCostMicros: pending } = bucket;
+  const bar = limit ? tinyBar(((cost + pending) / limit) * 100, rankColors[i % 4]) : '<small>无单日预算上限</small>';
+  return `<div class="entry"><span>${sourceLabel(source)}</span>
+    <b>${costText(cost)} <small>${limit ? '/ ' + costText(limit) : ''}</small></b>
+    ${bar}${pending ? `<small>待核对 ${costText(pending)}</small>` : ''}</div>`;
 }
-
-function renderCohort({ from, to, registered, converted, reason }) {
-  const available = registered > 0 && converted != null;
-  const ratio = available ? (converted * 100 / registered).toFixed(1) + '%' : '暂不可用';
-  const caption = available ? `${formatNumber(converted)} 人首付 / ${formatNumber(registered)} 人注册` : receiptReasons[reason];
-  $('cohort').replaceChildren(create('strong', '', ratio), create('span', '', caption),
-    create('div', 'muted', `${from} 至 ${to} 注册，168 小时内首次实付`));
-}
-
-function renderTrend(days) {
-  const added = days.reduce((sum, row) => sum + row.newUsers, 0);
-  $('trend-total').textContent = `区间新增 ${formatNumber(added)} 人`;
-  $('trend-table').replaceChildren(...days.map(row => {
-    const tr = create('tr');
-    for (const value of [row.day, formatNumber(row.newUsers), formatNumber(row.activeUsers), money(row.paidCents)]) {
-      tr.append(create('td', '', value));
-    }
-    if (row.reason) tr.lastChild.title = receiptReasons[row.reason];
-    return tr;
-  }));
-  const chart = $('trend-chart');
-  const max = Math.max(...days.map(row => Math.max(row.newUsers, row.activeUsers)));
-  if (!max) {
-    chart.replaceChildren(create('div', 'muted', '所选日期没有新增或记账活跃'));
-    return;
+function renderOverview() {
+  const days = overviewDays();
+  $('business').innerHTML =
+    extHeader('overview', tool('ovExplain', '统计口径', 'help') + tool('report', '导出报表', 'download', true)) +
+    overviewTop() +
+    `<div class="splitOverview"><div class="overviewLeft">${overviewMain(days)}</div>${currentPlans()}</div>` +
+    siteStrip() +
+    overviewMoney(days) +
+    usagePanels() +
+    stamped('<span id="presence-status">在线与 5 分钟活跃 · 正在同步</span>');
+  const k = overview.chart,
+    seriesInfo = {
+      activity: { name: '活跃账号', color: '#2f67f1', data: days.map((d) => d.active), format: fmt },
+      added: { name: '新增账号', color: '#009e8a', data: days.map((d) => d.added), bars: true, format: fmt },
+      amount: {
+        name: '实收金额',
+        color: '#8365d4',
+        data: days.map((d) => (d.amount == null ? null : d.amount / 100)),
+        bars: true,
+        format: (x) => money(Math.round(x * 100)),
+      },
+    };
+  chartHost('growthPlot', dateMarks(days), [{ ...seriesInfo[k], partial: overview.to === prior() }]);
+  if (usageReport) {
+    const records = usageReport.byDay;
+    chartHost('usePlot', dateMarks(records.map((r) => ({ stamp: r.day }))), [
+      { name: '网关请求', color: '#5883f8', bars: true, partial: true, data: records.map((r) => r.requests), format: fmt },
+    ]);
   }
-  const svg = svgNode('svg', { viewBox: '0 0 700 208', role: 'img', 'aria-label': '新增账号柱状图与日活折线图，具体数值见每日明细' });
-  const scale = Math.ceil(max / 4);
-  const slot = 634 / days.length;
-  const y = n => 176 - n / scale * 39;
-  for (let i = 0; i <= 4; i++) {
-    const top = y(i * scale);
-    const label = svgNode('text', { x: 35, y: top + 4, 'text-anchor': 'end' });
-    label.textContent = (i * scale).toLocaleString('zh-CN', { notation: 'compact' });
-    svg.append(label, svgNode('line', { x1: 45, x2: 680, y1: top, y2: top }));
-  }
-  const width = Math.min(32, slot * 0.56);
-  const points = [];
-  const labelEvery = Math.ceil(days.length / 8);
-  const targets = svgNode('g', { class: 'targets' });
-  days.forEach((row, i) => {
-    const x = 45 + (i + 0.5) * slot;
-    points.push(x + ',' + y(row.activeUsers));
-    svg.append(svgNode('rect', { x: x - width / 2, y: y(row.newUsers), width, height: 176 - y(row.newUsers), rx: 3 }));
-    if (days.length <= 31) svg.append(svgNode('circle', { cx: x, cy: y(row.activeUsers), r: 3.5 }));
-    if (i === days.length - 1 || (i % labelEvery === 0 && days.length - 1 - i >= labelEvery)) {
-      const label = svgNode('text', { x, y: 199, 'text-anchor': 'middle' });
-      label.textContent = row.day.slice(5);
-      svg.append(label);
+  presenceReady = true;
+  renderPresence(latestPresence);
+  startPresence();
+}
+function dailyReport() {
+  const days = overviewDays();
+  openDialog(
+    '运营每日明细',
+    `<p>按北京时间统计，今天截至 ${dt(initialTime).slice(11)}，实收缺失时显示原因。</p><table class="miniTable"><thead><tr><th>日期</th><th>新增</th><th>日活</th><th>实收</th></tr></thead><tbody>${days
+      .reverse()
+      .map(
+        (d) =>
+          `<tr><td>${d.stamp}</td><td>${d.added}</td><td>${d.active}</td><td>${d.reason ? shortReason(d.reason) : money(d.amount)}</td></tr>`,
+      )
+      .join('')}</tbody></table><div class="dialogActions">${smallAction('report', '导出报表', '', 'primary')}</div>`,
+  );
+}
+function pickPeriod(range = overview, onSelect = null) {
+  openDialog(
+    '选择运营统计区间',
+    `<p>按北京时间统计，包含起止日期，最多可选 90 天。</p><div class="days-range"><label>开始日期<input id="ovStart" type="date" min="1970-01-01" max="${prior()}" value="${range.from}"></label><label>结束日期<input id="ovEnd" type="date" min="1970-01-01" max="${prior()}" value="${range.to}"></label></div><p id="ovError"></p>` +
+      actions('应用日期'),
+  );
+  $('agree').onclick = () => {
+    const a = $('ovStart').value,
+      b = $('ovEnd').value;
+    if (!a || !b || a > b || a < '1970-01-01' || b > prior() || Date.parse(b) - Date.parse(a) >= 90 * DAY) {
+      $('ovError').textContent = '请选择不晚于今天且不超过 90 天的区间。';
+      return;
     }
-    const target = svgNode('rect', { x: x - slot / 2, y: 0, width: slot, height: 180 });
-    const title = createSvg('title');
-    title.textContent = `${row.day}　新增 ${row.newUsers}　日活 ${row.activeUsers}　实收 ${money(row.paidCents)}`;
-    target.append(title);
-    targets.append(target);
-  });
-  svg.append(svgNode('polyline', { points: points.join(' ') }), targets);
-  chart.replaceChildren(svg);
+    range.from = a;
+    range.to = b;
+    onSelect?.();
+    $('dialog').close();
+    reload(false);
+  };
+}
+function ovExplain() {
+  openDialog(
+    '运营概览统计口径',
+    hint('顶部指标和套餐分布来自当前快照。官网统计跟随趋势日期，单日按浏览器去重，多日累计人次。安装包链接点击无法证明下载完成。') +
+      '<h3>在线与活跃</h3><p>当前在线按 2 分钟内仍有登录心跳的账号去重。近期活跃按网关记账的账号去重。仅打开客户端的用户可能在线但没有用量。</p>' +
+      '<h3>新增、日活与首付</h3><p>按账号创建时间统计新增。日活按当日有网关用量的账号去重。首付转化只看已完整观察 168 小时的注册用户，以注册后 168 小时内有首次实收的账号数除以同期注册账号数。</p>' +
+      '<h3>实收与成本</h3><p>仅计足额到账的订阅订单。未接入退款，无法计算净额。网关用量采用 UTC 日，估算成本与供应商账单可能有差异。</p>' +
+      closeModal(),
+  );
+}
+function saveOverview() {
+  const snapshot = all('.liveStat').map((el) => [el.querySelector('.metricTop').innerText, el.querySelector('b').innerText]);
+  const days = overviewDays(),
+    g = report.cohort,
+    r = webSummary(),
+    unit = overview.from === overview.to ? '人数' : '人次';
+  const data = [
+    ...snapshot,
+    ['套餐', '当前账号数'],
+    ...tierNames.map((name, i) => [name, report.plans[planKeys[i]]]),
+    ['官网访问与下载', '访客' + unit, '点击下载' + unit, '安装包点击次数', '下载点击率', '已采集天数', '完成下载' + unit + '（估算）', '完整传输次数'],
+    [
+      overview.from + ' 至 ' + overview.to,
+      r?.visitors ?? '—',
+      r?.downloaders ?? '—',
+      r?.downloads ?? '—',
+      r ? pct(rate(r), 2) : '—',
+      r?.count ?? '—',
+      r?.completedVisitors ?? '—',
+      r?.complete ?? '—',
+    ],
+    ['日期（北京时间）', '新增账号', '日活账号', '订阅实收（元）'],
+    ...days.map((d) => [d.stamp, d.added, d.active, d.reason ? shortReason(d.reason) : (d.amount / 100).toFixed(2)]),
+    ['区间合计', sumItems(days, 'added'), '不跨天相加', amountText(fullAmount(days))],
+    ['首付转化', g.from, g.to, g.converted ?? '—', g.registered, g.reason ? shortReason(g.reason) : part(g.converted, g.registered)],
+    ['网关用量（UTC）', '请求数', '字符', '估算成本（元）'],
+  ];
+  if (usageReport) data.push(...usageReport.byDay.map((d) => [d.day, d.requests, d.chars, (d.costMicros / 1e6).toFixed(6)]));
+  else data.push(['网关用量不可用']);
+  saveCSV('运营概览', data);
+  $('dialog').close();
+}
+function overviewAction(cmd, value) {
+  switch (cmd) {
+    case 'queue':
+      openOrderGroup('review');
+      break;
+    case 'fulfilled':
+      openOrderGroup('done');
+      break;
+    case 'openTier':
+      Object.assign(accountsState, { tile: 'all', plan: value === 'all' ? '' : value, query: '', page: 1 });
+      goto('accounts');
+      break;
+    case 'ovChart':
+      overview.chart = value;
+      paint();
+      break;
+    case 'ovRange':
+      overview.from = prior(Number(value) - 1);
+      overview.to = prior();
+      reload(false);
+      break;
+    case 'usage':
+      overview.usage = Number(value);
+      reload(false);
+      break;
+    case 'toWebsite':
+      sitePeriod = { from: overview.from, to: overview.to };
+      goto('site');
+      break;
+    case 'toGateway':
+      goto('gateway');
+      break;
+    case 'dateRange':
+      pickPeriod();
+      break;
+    case 'ovExplain':
+      ovExplain();
+      break;
+    case 'dailyReport':
+      dailyReport();
+      break;
+    case 'report':
+      saveOverview();
+      break;
+  }
 }

@@ -30,6 +30,9 @@ public sealed class ServerOptions
     /// <summary>/api/v1/admin 的共享密钥（通过 X-Admin-Token 请求头发送）。为空则关闭该接口面。</summary>
     public string AdminToken { get; set; } = string.Empty;
 
+    /// <summary>监测摘要只读目录，独立于访问日志和业务数据库。</summary>
+    public string HostHealthDirectory { get; set; } = "/var/lib/fasttranslation-host";
+
     /// <summary>认证类接口的每 IP 每分钟请求预算。</summary>
     public int AuthRequestsPerMinute { get; set; } = 20;
 

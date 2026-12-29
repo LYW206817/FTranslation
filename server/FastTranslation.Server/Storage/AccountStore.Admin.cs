@@ -170,7 +170,7 @@ public sealed partial class AccountStore
         return filters.Count == 0 ? string.Empty : "WHERE " + string.Join(" AND ", filters);
     }
 
-    private static List<AdminAccountRow> ReadAccountRows(SqliteCommand accounts, SqliteCommand monthly, long now)
+    internal static List<AdminAccountRow> ReadAccountRows(SqliteCommand accounts, SqliteCommand monthly, long now)
     {
         // 每个账号的月末夹取规则由 QuotaCycle 统一处理。两条只读命令共用分页快照，
         // 每行按自己的锚点取用量，直接生成完整记录，不暂存整页再复制。

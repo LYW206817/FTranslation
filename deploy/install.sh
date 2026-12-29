@@ -12,6 +12,9 @@
 #   /tmp/ftdeploy/ft-alert.sh           飞书告警库（被下面两个脚本 source）
 #   /tmp/ftdeploy/ft-probe.sh           合成翻译探测
 #   /tmp/ftdeploy/ft-monitor.sh         资源检查与每日摘要
+#   /tmp/ftdeploy/ft-web-watch.py       脱敏访问日志异常检查
+#   /tmp/ftdeploy/ft-host-health.py     服务器资源和趋势摘要
+#   /tmp/ftdeploy/ft-downloads.py       匿名下载日志汇入（配置后启用）
 #   /tmp/ftdeploy/provision-probe.sh    一次性创建探针账号
 #   /tmp/ftdeploy/fasttranslation-monitor.cron  监控定时任务
 #   /tmp/ftdeploy/monitor.env.example   监控配置模板
@@ -45,7 +48,7 @@ echo "==> files"
 required_files=(
 	fasttranslation.service Caddyfile backup.sh fasttranslation-backup.cron
 	fasttranslation-logrotate backup.env.example ft-alert.sh ft-probe.sh ft-monitor.sh
-	provision-probe.sh fasttranslation-monitor.cron monitor.env.example
+	provision-probe.sh fasttranslation-monitor.cron monitor.env.example ft-web-watch.py ft-host-health.py ft-downloads.py
 	ft-tailscale-workbench-allow.sh tailscaled-workbench.conf
 )
 required_dirs=(server site admin)
@@ -90,7 +93,8 @@ echo "==> static site"
 install -d -m 0755 "$WEB_DIR"
 if [ -d "$HERE/site" ]; then
 	rm -rf "${WEB_DIR:?}"/*
-	cp -r "$HERE/site/." "$WEB_DIR/"
+	# 官网图片由 CDN 从私有 OSS 读取，整站部署也不回填 ECS 上的图片副本。
+	tar -C "$HERE/site" --exclude='./assets/img' -cf - . | tar -C "$WEB_DIR" -xf -
 	chown -R root:root "$WEB_DIR"
 else
 	echo "    (no site/ in $HERE — skipping)"
@@ -139,6 +143,10 @@ if [ -f "$HERE/ft-probe.sh" ]; then
 	install -d -m 0700 /var/lib/fasttranslation-monitor
 	install -m 0755 "$HERE/ft-probe.sh" /usr/local/bin/ft-probe.sh
 	install -m 0755 "$HERE/ft-monitor.sh" /usr/local/bin/ft-monitor.sh
+	install -m 0755 "$HERE/ft-web-watch.py" /usr/local/bin/ft-web-watch.py
+	install -m 0755 "$HERE/ft-host-health.py" /usr/local/bin/ft-host-health.py
+	install -m 0755 "$HERE/ft-downloads.py" /usr/local/bin/ft-downloads.py
+	install -d -m 2750 -o caddy -g ftserver /var/lib/fasttranslation-host
 	install -m 0755 "$HERE/provision-probe.sh" /usr/local/bin/ft-provision-probe.sh
 	install -m 0644 "$HERE/ft-alert.sh" /usr/local/lib/ft-alert.sh
 	install -m 0644 "$HERE/fasttranslation-monitor.cron" /etc/cron.d/fasttranslation-monitor
@@ -170,6 +178,9 @@ else
 fi
 
 echo "==> Caddy"
+if [ ! -d /var/log/caddy ]; then
+	install -d -o caddy -g caddy -m 0750 /var/log/caddy
+fi
 # 已经配好（没有占位符）的 Caddyfile 不能被升级覆盖：拷贝过来会带回占位符，
 # 下面那段检测就会把 caddy 停掉，网站跟着下线。要重新铺模板用
 # FT_FORCE_CADDYFILE=1 bash install.sh。
@@ -187,7 +198,8 @@ if grep -q '__DOMAIN__\|__ACME_EMAIL__' /etc/caddy/Caddyfile; then
 	echo "    !! placeholder domain."
 	systemctl disable --now caddy 2>/dev/null || true
 else
-	caddy validate --config /etc/caddy/Caddyfile
+	# validate 会打开日志文件，避免 root 创建出 caddy 无权追加的 0600 文件。
+	runuser -u caddy -- caddy validate --config /etc/caddy/Caddyfile
 	systemctl enable caddy
 	echo "    Caddyfile looks good. Start it with: systemctl reload-or-restart caddy"
 fi
