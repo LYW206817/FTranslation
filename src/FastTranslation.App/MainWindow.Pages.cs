@@ -14,6 +14,7 @@ public partial class MainWindow
 {
     // 页面 ID 已经区分三种书架。预构建和按需访问必须经过同一缓存，避免重复订阅和丢失编辑状态。
     private readonly Dictionary<MainPageId, UserControl> _pages = [];
+    private Task _documentEnding = Task.CompletedTask;
     private bool _prebuildScheduled;
     private bool _prebuildDone;
     private bool _speechTargetLocked;
@@ -35,6 +36,20 @@ public partial class MainWindow
 
     /// <summary>FT_UITEST 探针与侧栏共用同一首页，即使探针在页面显示前读控件。</summary>
     public MainPage PageHome => (MainPage)Build(MainPageId.Home);
+
+    internal bool IsTranslating => !_documentEnding.IsCompleted || CachedDocument is { IsRunning: true }
+        || _pages.GetValueOrDefault(MainPageId.Home) is MainPage { IsTranslating: true };
+
+    internal bool CanRestartFromSettings => _current == MainPageId.Settings
+        && CachedSettings is { IsVisible: true, HasUnsavedPreferences: false }
+        && _pages.GetValueOrDefault(MainPageId.Home) is not MainPage { HasInput: true };
+
+    // 切号后旧页已离开视觉树。立即退出时仍须等那一轮断点收尾，不能只查当前页。
+    internal Task StopDocumentsAsync()
+    {
+        if (CachedDocument is { } page) _documentEnding = Task.WhenAll(_documentEnding, page.DetachAsync());
+        return _documentEnding;
+    }
 
     internal void RefreshTargetLanguage(string previous)
     {
@@ -67,14 +82,8 @@ public partial class MainWindow
         CachedHistory?.Launcher.SetState(text, isError);
     }
 
-    // v72: 文档作业的三个回调从 App 一路转到这里，再由页面落到控件上。转一层是为了让
-    // App 不必知道页面是否已经构造过——窗口藏在托盘里时作业照样能跑完，只是没人画它。
+    // 离线界面探针只向已创建的页面投递示例数据。真实作业绑定各自的页面。
     public void PresentDocument(DocumentJobResult result) => CachedDocument?.Present(result);
-
-    /// <summary>登出时取消正在跑的文档作业；页面还没构造说明也没作业在跑。</summary>
-    public void CancelDocumentRun() => CachedDocument?.CancelRunning();
-
-    public void ReportDocumentError(string message) => CachedDocument?.ReportError(message);
 
     public void ReportDocumentProgress(double fraction, int done, int total) =>
         CachedDocument?.ReportProgress(fraction, done, total);
@@ -90,6 +99,24 @@ public partial class MainWindow
         };
         if (Build(page) is NotesPage notes) notes.ShowDemo(note);
         ShowPage(page);
+    }
+
+    /// <summary>只在身份切换时清掉个人内容。普通切页和同一账号续签仍保留编辑、复习状态。</summary>
+    internal void ResetAccountPages()
+    {
+        SetBadge(ReviewBadge, ReviewBadgeText, 0);
+        _ = StopDocumentsAsync();
+        if (_pages.GetValueOrDefault(MainPageId.Home) is MainPage home) home.ResetForAccountChange();
+        foreach (var id in new[] { MainPageId.Word, MainPageId.Phrase, MainPageId.Sentence,
+                     MainPageId.Review, MainPageId.Document })
+        {
+            if (!_pages.Remove(id, out var page)) continue;
+            if (page is NotesPage notes) notes.Detach();
+            page.Visibility = Visibility.Collapsed;
+            PageHost.Children.Remove(page);
+            if (ReferenceEquals(_activePage, page)) _activePage = null;
+        }
+        if (_activePage is null && _account.IsSignedIn) ShowPage(MainPageId.Home);
     }
 
     private void SchedulePrebuild()
@@ -287,7 +314,7 @@ public partial class MainWindow
 
     private SettingsPage CreateSettings()
     {
-        var page = new SettingsPage(_settings(), _settingsService, _secrets, _hotkey, _checkUpdates);
+        var page = new SettingsPage(_settings(), _settingsService, _secrets, _hotkey, _imageHotkey, _checkUpdates);
         page.Closed += () => ShowPage(MainPageId.Home);
         return page;
     }
@@ -311,7 +338,7 @@ public partial class MainWindow
     }
 
     // 切换和重复点击都刷新当前实例。复习页自己判断是否正在练习，不在这里重建队列。
-    private static void RefreshPage(UserControl page)
+    private void RefreshPage(UserControl page)
     {
         switch (page)
         {
@@ -325,6 +352,7 @@ public partial class MainWindow
             case DocumentPage document: document.Reload(); break;
             case MainPage home:
                 home.RefreshTargetLanguage();
+                home.RefreshHotkeys(_imageHotkey.IsRegistered);
                 home.RefreshKeyStatus();
                 break;
         }

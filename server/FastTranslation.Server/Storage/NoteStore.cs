@@ -42,10 +42,42 @@ public sealed class NoteStore(ServerDatabase database)
         "model, origin_app, note, created_at, updated_at, " +
         "stage, due_at, last_grade, review_count, lapses, reviewed_at, dictionary_json";
 
+    /// <summary>新增或复用已有词条。只有新增且账号没有空位时才返回 null。</summary>
+    public NoteRecord? Save(
+        Guid userId, NoteKind kind, string sourceText, string targetText,
+        string sourceLang, string targetLang, string model, string originApp,
+        string dictionaryJson = "")
+    {
+        using var connection = database.Open();
+        // 查重、补词典、占用最后一个名额必须串行。延迟事务在读完后才抢写锁，无法保证这点。
+        using var transaction = connection.BeginTransaction(deferred: false);
+        var saved = FindLive(connection, transaction, userId, kind, sourceText);
+        if (saved is not null)
+        {
+            if (saved.DictionaryJson.Length == 0 && dictionaryJson.Length > 0)
+                saved = BackfillDictionary(connection, transaction, saved, dictionaryJson);
+        }
+        else if (CountLive(connection, transaction, userId, null, null) < MaxNotesPerAccount)
+        {
+            saved = Insert(connection, transaction, userId, kind, sourceText, targetText,
+                sourceLang, targetLang, model, originApp, dictionaryJson);
+        }
+        transaction.Commit();
+        return saved;
+    }
+
     public NoteRecord Create(
         Guid userId, NoteKind kind, string sourceText, string targetText,
         string sourceLang, string targetLang, string model, string originApp,
         string dictionaryJson = "")
+        => Save(userId, kind, sourceText, targetText, sourceLang, targetLang, model, originApp, dictionaryJson)
+            ?? throw new InvalidOperationException("notes_limit_reached");
+
+    private NoteRecord Insert(
+        SqliteConnection connection, SqliteTransaction transaction,
+        Guid userId, NoteKind kind, string sourceText, string targetText,
+        string sourceLang, string targetLang, string model, string originApp,
+        string dictionaryJson)
     {
         var now = database.NowUnix;
         var record = new NoteRecord(
@@ -54,8 +86,8 @@ public sealed class NoteStore(ServerDatabase database)
             Trim(sourceLang, 16), Trim(targetLang, 16), Trim(model, 64), Trim(originApp, 128), string.Empty,
             now, now, DictionaryJson: Trim(dictionaryJson, 8192));
 
-        using var connection = database.Open();
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = """
             INSERT INTO notes (id, user_id, kind, source_text, target_text, source_lang, target_lang,
                                model, origin_app, note, created_at, updated_at, deleted_at,
@@ -79,14 +111,11 @@ public sealed class NoteStore(ServerDatabase database)
         return record;
     }
 
-    /// <summary>
-    /// 同一条翻译保存两次只算一条记录：客户端的「保存」按钮很容易被连点，
-    /// 而单词本里重复的单词是噪声，不是数据。
-    /// </summary>
-    public NoteRecord? FindLive(Guid userId, NoteKind kind, string sourceText)
+    private static NoteRecord? FindLive(SqliteConnection connection, SqliteTransaction transaction,
+        Guid userId, NoteKind kind, string sourceText)
     {
-        using var connection = database.Open();
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = $"""
             SELECT {SelectColumns}
             FROM notes
@@ -108,7 +137,14 @@ public sealed class NoteStore(ServerDatabase database)
     public int CountLive(Guid userId, NoteKind? kind = null, string? query = null)
     {
         using var connection = database.Open();
+        return CountLive(connection, null, userId, kind, query);
+    }
+
+    private static int CountLive(SqliteConnection connection, SqliteTransaction? transaction,
+        Guid userId, NoteKind? kind, string? query)
+    {
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         var sql = new System.Text.StringBuilder(
             "SELECT COUNT(*) FROM notes WHERE user_id = $userId AND deleted_at IS NULL");
         command.Parameters.AddWithValue("$userId", userId.ToString("D"));
@@ -182,44 +218,39 @@ public sealed class NoteStore(ServerDatabase database)
     /// 只补词典快照，不动 updated_at。用于老词条第一次从词典卡重新保存时补齐——
     /// 用户看不出这是一次写操作，不该改变「更新时间」。
     /// </summary>
-    public NoteRecord? SetDictionary(Guid userId, Guid id, string dictionaryJson)
+    private static NoteRecord BackfillDictionary(SqliteConnection connection, SqliteTransaction transaction,
+        NoteRecord existing, string dictionaryJson)
     {
-        var existing = FindById(userId, id);
-        if (existing is null) return null;
-
-        using var connection = database.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE notes SET dictionary_json = $json WHERE id = $id AND user_id = $userId";
-        command.Parameters.AddWithValue("$json", Trim(dictionaryJson, 8192));
-        command.Parameters.AddWithValue("$id", id.ToString("D"));
-        command.Parameters.AddWithValue("$userId", userId.ToString("D"));
-        command.ExecuteNonQuery();
-        return existing with { DictionaryJson = Trim(dictionaryJson, 8192) };
+        command.Transaction = transaction;
+        command.CommandText = """
+            UPDATE notes SET dictionary_json = $json
+            WHERE id = $id AND user_id = $userId AND deleted_at IS NULL AND dictionary_json = ''
+            """;
+        var json = Trim(dictionaryJson, 8192);
+        command.Parameters.AddWithValue("$json", json);
+        command.Parameters.AddWithValue("$id", existing.Id.ToString("D"));
+        command.Parameters.AddWithValue("$userId", existing.UserId.ToString("D"));
+        return command.ExecuteNonQuery() == 1 ? existing with { DictionaryJson = json } : existing;
     }
 
-    /// <summary>部分更新：参数为 null 时该列保持不变（客户端只发送变化的部分）。</summary>
+    /// <summary>只写请求中指定的列，回传同一次写入的结果。记录已删除时返回 null。</summary>
     public NoteRecord? Update(Guid userId, Guid id, NoteKind? kind, string? note)
     {
-        var existing = FindById(userId, id);
-        if (existing is null) return null;
-
-        var updated = existing with
-        {
-            Kind = kind ?? existing.Kind,
-            Note = note is null ? existing.Note : Trim(note, 2000),
-            UpdatedAt = database.NowUnix,
-        };
-
         using var connection = database.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE notes SET kind = $kind, note = $note, updated_at = $now WHERE id = $id AND user_id = $userId";
-        command.Parameters.AddWithValue("$kind", NoteKinds.ToWire(updated.Kind));
-        command.Parameters.AddWithValue("$note", updated.Note);
-        command.Parameters.AddWithValue("$now", updated.UpdatedAt);
+        command.CommandText = $"""
+            UPDATE notes SET kind = COALESCE($kind, kind), note = COALESCE($note, note), updated_at = $now
+            WHERE id = $id AND user_id = $userId AND deleted_at IS NULL
+            RETURNING {SelectColumns}
+            """;
+        command.Parameters.AddWithValue("$kind", kind is { } shelf ? NoteKinds.ToWire(shelf) : DBNull.Value);
+        command.Parameters.AddWithValue("$note", note is null ? DBNull.Value : Trim(note, NoteLimits.MaxAnnotationLength));
+        command.Parameters.AddWithValue("$now", database.NowUnix);
         command.Parameters.AddWithValue("$id", id.ToString("D"));
         command.Parameters.AddWithValue("$userId", userId.ToString("D"));
-        command.ExecuteNonQuery();
-        return updated;
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? ReadNote(reader) : null;
     }
 
     public bool SoftDelete(Guid userId, Guid id)

@@ -7,12 +7,12 @@ using Xunit;
 
 namespace FastTranslation.Server.Tests;
 
-public sealed partial class LiveTranslationTests
+public sealed partial class LiveTranslationSwitchTests
 {
     [Fact]
     public async Task Replacement_first_pair_is_not_mistaken_for_a_late_tailAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var socket = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;
@@ -41,7 +41,7 @@ public sealed partial class LiveTranslationTests
     [InlineData(FinishedStream)]
     public async Task Old_upstream_failure_during_switch_does_not_discard_accepted_audioAsync(string oldFailure)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var socket = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;
@@ -129,7 +129,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Small_packet_limit_returns_each_pending_packet_to_the_old_link_onceAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var socket = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;
@@ -149,7 +149,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Premature_session_finished_uses_the_same_fallback_as_an_abnormal_disconnectAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var socket = await OpenSwitchAsync(factory, http, 20);
         using var upstream = factory.UpstreamSocket;
@@ -164,7 +164,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Recovery_during_a_stall_handshake_keeps_the_working_connectionAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var socket = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;
@@ -231,7 +231,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Actual_source_text_without_a_speech_event_keeps_the_current_connection()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var client = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;
@@ -280,7 +280,7 @@ public sealed partial class LiveTranslationTests
     [InlineData(true)]
     public async Task Audio_only_receipts_do_not_turn_silence_or_sustained_bass_into_a_recovery(bool music)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var client = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;
@@ -299,7 +299,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Switching_after_bass_and_silence_keeps_the_onset_filter_and_old_client_contractAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var socket = await ConnectAsync(factory, http);
         using var old = factory.UpstreamSocket;

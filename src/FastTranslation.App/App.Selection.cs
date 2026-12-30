@@ -20,6 +20,7 @@ public partial class App
     // v138：取词为空的提示 24 小时最多一次（规格 §6.6）。只记在进程内——重启后最多再提示一次，
     // 不值得为一条提示改 settings.json 的存储结构。
     private readonly CaptureEmptyHintThrottle _captureEmptyHint = new();
+    private readonly Dictionary<CaptureEmptyReason, long> _gestureHints = [];
 
     private bool TryInitializeSelection(TranslationService translation)
     {
@@ -42,8 +43,9 @@ public partial class App
             Dispatcher,
             fallbackEnabled: () => _settings.ClipboardFallbackEnabled && _captureEnabled,
             log: m => System.Diagnostics.Debug.WriteLine(m),
-            isExcluded: processName => _settings.ExcludedProcesses
-                .Any(n => string.Equals(n, processName, StringComparison.OrdinalIgnoreCase)),
+            isExcluded: processName => !_captureEnabled || _account is not { IsSignedIn: true }
+                || _imageCoordinator is { IsPicking: true }
+                || _settings.ExcludedProcesses.Any(n => string.Equals(n, processName, StringComparison.OrdinalIgnoreCase)),
             isHandledLocally: hwnd => hwnd != 0 && (hwnd == SpeechWindowHandle() || _card.OwnsWindow(hwnd)));
         _writeBack = new WriteBackService(_capture.Reader);
         // 日志落到 %TEMP%\ft-uitest-errors.log：卡片上的「翻译失败,请重试」是兜底文案，
@@ -60,6 +62,13 @@ public partial class App
             _toolbar?.ShowAt(captured);
         };
         _capture.RawMouseDown += OnRawMouseDown; // 点击外部时收起工具栏与结果卡
+        _capture.GestureUnavailable += ShowGestureHint;
+        _capture.MonitorAvailabilityChanged += available =>
+        {
+            if (!_reallyExiting && _captureEnabled)
+                _tray?.ShowBalloon("Fast Translation", available ? "鼠标监听已恢复。"
+                    : $"鼠标监听暂时不可用，正在重试。也可用 {_settings.Hotkey} 翻译选区。");
+        };
         try
         {
             _capture.Start();
@@ -90,7 +99,7 @@ public partial class App
     private void SetCaptureEnabled(bool enabled, bool fromTray)
     {
         _captureEnabled = enabled;
-        if (fromTray && !enabled) HideSelectionWindows();
+        if (!enabled) HideSelectionWindows();
         _tray?.SetTooltip(enabled ? "Fast Translation — 取词已开启" : "Fast Translation — 已暂停");
     }
 
@@ -149,7 +158,8 @@ public partial class App
             capture = await _capture!.RereadAsync(capture, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrEmpty(capture.Text)
-            && _settings.ClipboardFallbackEnabled
+            && capture.Failure is null && _settings.ClipboardFallbackEnabled
+            && capture.ReadOnlyHitRuntimeId is null
             && capture.SourceElementRuntimeId is { Length: > 0 }
             && capture.SourceWindowHandle != 0
             && !SelectionCoordinator.IsClipboardRisky(ProcessNameOf(capture.SourceWindowHandle)))
@@ -163,14 +173,17 @@ public partial class App
                 await Task.Delay(200, cancellationToken);
             var fallback = await _capture!.ReadViaClipboardAsync(capture, copy, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            if (!string.IsNullOrEmpty(fallback.Text)) capture = fallback;
+            if (!string.IsNullOrEmpty(fallback.Text) || fallback.Failure is not null) capture = fallback;
         }
 
         if (capture.Text.Length == 0)
         {
-            if (copy) ToastWindow.Show("没复制到，请重新选择后再试");
-            else if (capture.SourceWindowHandle == 0) ToastWindow.Show("未能确认原选区，请重新划选");
-            else ShowCaptureEmptyHint(SelectionCoordinator.EmptyReason(_settings, capture.SourceProcessName));
+            if (capture.Failure is { } reason) ShowCaptureFailure(reason);
+            else if (copy) ToastWindow.Show("没复制到，请重新选择后再试");
+            else if (capture.SourceWindowHandle == 0) ShowCaptureFailure(CaptureEmptyReason.SourceChanged);
+            else if (capture.ReadOnlyHitRuntimeId is not null || capture.SourceElementRuntimeId is not { Length: > 0 })
+                ShowCaptureFailure(CaptureEmptyReason.Unsupported);
+            else ShowCaptureFailure(SelectionCoordinator.EmptyReason(_settings, capture.SourceProcessName));
             return null;
         }
         if (!copy) return capture;
@@ -183,35 +196,45 @@ public partial class App
         return null;
     }
 
-    /// <summary>
-    /// 取词为空时的唯一反馈（工具栏点击与热键共用）。规格 §L4 要求提示一次、
-    /// 24 小时内不重复；用右下角提示条而不是托盘气泡——Win11 通知设置会把气泡吞掉（v93）。
-    /// 文案按失败原因区分：未开兜底去设置，应用不支持复制或终端则引导截图翻译。
-    /// </summary>
+    // 鼠标手势只提示已知的权限差和超时，每类每分钟至多一次。受保护字段保持静默。
+    private void ShowGestureHint(CaptureEmptyReason reason)
+    {
+        if (!_captureEnabled || _account is not { IsSignedIn: true } || _imageCoordinator is { IsPicking: true }) return;
+        var now = Environment.TickCount64;
+        if (_gestureHints.TryGetValue(reason, out var previous) && now - previous < 60_000) return;
+        _gestureHints[reason] = now;
+        ShowCaptureFailure(reason);
+    }
+
     private void ShowCaptureEmptyHint(CaptureEmptyReason reason)
     {
-        if (!_captureEmptyHint.ShouldShow()) return;
-        switch (reason)
+        // 热键空选区按原规则限频，明确的超时、权限或来源变化每次都应说明。
+        if (reason is CaptureEmptyReason.ClipboardDisabled or CaptureEmptyReason.ClipboardNoText
+            or CaptureEmptyReason.ClipboardRisky && !_captureEmptyHint.ShouldShow()) return;
+        ShowCaptureFailure(reason);
+    }
+
+    private void ShowCaptureFailure(CaptureEmptyReason reason)
+    {
+        if (reason == CaptureEmptyReason.Protected)
         {
-            case CaptureEmptyReason.ClipboardDisabled:
-                ToastWindow.Show(
-                    "没读到选中的文字。设置里的「取词」剪贴板兜底是关着的，打开后再试。",
-                    "打开设置",
-                    ShowSettings);
-                break;
-            case CaptureEmptyReason.ClipboardRisky:
-                ToastWindow.Show(
-                    "没读到选中的文字。这个应用不能自动复制，可以选中后点工具条上的「截图翻译」。",
-                    "截图翻译",
-                    RunScreenshotTranslation);
-                break;
-            default:
-                ToastWindow.Show(
-                    "没读到选中的文字。这个应用可能不支持复制，可以选中后点工具条上的「截图翻译」。",
-                    "截图翻译",
-                    RunScreenshotTranslation);
-                break;
+            ToastWindow.Show("此处可能包含受保护的内容，已停止取词。");
+            return;
         }
+        var message = reason switch
+        {
+            CaptureEmptyReason.HigherPrivilege when !WindowPrivilege.IsElevated =>
+                "该窗口权限更高。可在「设置 → 取词与写回」选择以管理员身份重启。",
+            CaptureEmptyReason.HigherPrivilege => "该窗口的权限高于当前进程，无法读取选区。",
+            CaptureEmptyReason.ReadTimeout => "应用响应超时，请重新划选。若仍无响应，可用截图翻译。",
+            CaptureEmptyReason.SourceChanged => "原选区已变化或窗口已切换，请重新划选。",
+            CaptureEmptyReason.Unsupported => "这个控件没有提供可读取的选区，可框选画面翻译。",
+            CaptureEmptyReason.ClipboardDisabled => "没有读到选区。可在「设置 → 取词与写回」开启剪贴板兜底。",
+            CaptureEmptyReason.ClipboardRisky => "为避免中断终端命令，已跳过自动复制。可框选画面翻译。",
+            CaptureEmptyReason.ClipboardBusy => "剪贴板正在使用或无法安全还原，已跳过自动复制。",
+            _ => "应用没有返回选中的文字，请重新划选或使用截图翻译。",
+        };
+        ToastWindow.Show(message, "截图翻译", RunScreenshotTranslation);
     }
 
     private static string ProcessNameOf(long hwnd)

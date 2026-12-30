@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net.WebSockets;
 
 namespace FastTranslation.Server.Gateway;
@@ -9,20 +8,24 @@ internal sealed partial class DashScopeLiveTranslationGateway
     private sealed class PreparedConnection : IAsyncDisposable
     {
         private static readonly TimeSpan MaxAge = TimeSpan.FromSeconds(12);
-        private readonly long _created = Stopwatch.GetTimestamp();
+        private readonly TimeProvider _clock;
+        private readonly long _created;
         private readonly TaskCompletionSource _allowUpgrade = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private readonly CancellationTokenSource _timeout = new(SwitchTimeout);
+        private readonly CancellationTokenSource _timeout;
         private Task<WebSocket>? _connecting;
 
         internal PreparedConnection(ILiveTranslationConnector connector, Uri endpoint, string apiKey)
         {
+            _clock = connector.PreparationClock;
+            _created = _clock.GetTimestamp();
+            _timeout = new CancellationTokenSource(SwitchTimeout, _clock);
             _connecting = connector.ConnectAsync(endpoint, apiKey, _allowUpgrade.Task, _timeout.Token);
         }
 
         // 慢链在连续送音时允许多等一会儿。停发仍在 2.5 秒内回收，绝不无限续期。
         internal bool KeepWarm()
         {
-            var left = MaxAge - Stopwatch.GetElapsedTime(_created);
+            var left = MaxAge - _clock.GetElapsedTime(_created);
             if (left <= TimeSpan.Zero || _timeout.IsCancellationRequested || _connecting!.IsCompleted) return false;
             _timeout.CancelAfter(left < SwitchTimeout ? left : SwitchTimeout);
             return true;

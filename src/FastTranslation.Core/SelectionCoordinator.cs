@@ -11,6 +11,12 @@ public enum CaptureEmptyReason
 
     /// <summary>按了 Ctrl+C，但应用没有把选中的文字写进剪贴板。</summary>
     ClipboardNoText,
+    HigherPrivilege,
+    ReadTimeout,
+    SourceChanged,
+    Unsupported,
+    Protected,
+    ClipboardBusy,
 }
 
 /// <summary>
@@ -28,7 +34,13 @@ public sealed class SelectionCoordinator : IDisposable
     private readonly Action<string>? _log;
     private readonly Action<CaptureEmptyReason>? _captureEmptyHint;
 
+    // 网关读到响应头之后，正文流可能迟迟不结束。整个划词请求仍需有独立的等待上限。
+    internal TimeSpan TranslationTimeout { get; init; } = TimeSpan.FromSeconds(60);
+
     private CancellationTokenSource? _sessionCts;
+
+    /// <summary>取词或翻译尚未结束时，宿主应推迟会退出进程的应用内更新。</summary>
+    public bool IsBusy => Volatile.Read(ref _sessionCts) is not null;
 
     public SelectionCoordinator(
         ISelectionCapture capture,
@@ -101,18 +113,22 @@ public sealed class SelectionCoordinator : IDisposable
             if (selection.Text.Length == 0)
             {
                 _presenter.HideCard();
-                if (triggerProcess is not null) _captureEmptyHint?.Invoke(EmptyReason(settings, triggerProcess));
+                if (triggerProcess is not null) _captureEmptyHint?.Invoke(selection.Failure ?? EmptyReason(settings, triggerProcess));
                 return;
             }
 
             _presenter.ShowLoading(selection.Text, selection);
-            var result = await _translation.TranslateSelectionAsync(selection.Text, settings, cts.Token);
+            var result = await TranslateWithTimeoutAsync(selection.Text, settings, cts.Token);
             if (cts.Token.IsCancellationRequested) return;
             _presenter.ShowCard(result with { RequestText = selection.Text }, selection);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
             // 被取代或正在关闭——不需要展示
+        }
+        catch (OperationCanceledException)
+        {
+            _presenter.ShowTransientError("读取选区中断，请重新划选");
         }
         catch (Exception ex)
         {
@@ -126,18 +142,39 @@ public sealed class SelectionCoordinator : IDisposable
         }
     }
 
+    private async Task<TranslationResult> TranslateWithTimeoutAsync(string text, AppSettings settings, CancellationToken ct)
+    {
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        try
+        {
+            var translation = _translation.TranslateSelectionAsync(text, settings, request.Token);
+            return await translation.WaitAsync(TranslationTimeout, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is TimeoutException or OperationCanceledException)
+        {
+            // 只有用户取消、切换选区才静默退出。传输层中断时仍需结束加载，且不能自动重发可能已计费的请求。
+            request.Cancel();
+            var reason = ex is TimeoutException ? "等待译文超时" : "翻译中断，未收到结果";
+            return new TranslationResult(text, "", settings.SourceLanguage, settings.TargetLanguage, settings.Model, 0, false)
+            {
+                Error = new TranslationError(TranslationErrorCode.GatewayResultUnavailable, reason),
+            };
+        }
+    }
+
     private async Task<CapturedSelection?> CaptureAsync(TriggerEvent trigger, AppSettings settings, CancellationToken ct)
     {
         var selection = await _capture.ReadSelectionAsync(trigger, ct);
         ct.ThrowIfCancellationRequested();
         if (!string.IsNullOrEmpty(selection.Text)) return selection;
 
-        if (!settings.ClipboardFallbackEnabled || selection.SourceWindowHandle == 0) return selection;
-        if (IsClipboardRisky(trigger.SourceProcessName)) return selection;
+        if (selection.Failure is not null || selection.SourceWindowHandle == 0) return selection;
+        if (selection.ReadOnlyHitRuntimeId is not null) return selection with { Failure = CaptureEmptyReason.Unsupported };
+        if (!settings.ClipboardFallbackEnabled || IsClipboardRisky(trigger.SourceProcessName)) return selection;
 
         // 剪贴板快照需要回到调用方的 STA 线程，保留取词时的控件标识供重新定位。
         var fallback = await _capture.ReadViaClipboardAsync(selection, ct).ConfigureAwait(false);
-        return string.IsNullOrEmpty(fallback.Text) ? selection : fallback;
+        return string.IsNullOrEmpty(fallback.Text) && fallback.Failure is null ? selection : fallback;
     }
 
     private static bool IsExcluded(string processName, AppSettings settings)

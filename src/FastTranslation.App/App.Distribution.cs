@@ -43,17 +43,7 @@ public partial class App
         window.ContentRendered -= Window_ContentRendered;
         if (_firstWindowShown || _reallyExiting || !window.IsVisible || _distribution is null) return;
         _firstWindowShown = true;
-        var version = UpdateCoordinator.CurrentVersion.ToString();
-        if (_launchSource != "auto" && _distribution.HasUpgradeOffer(version))
-        {
-            var allowed = NoticeWindow.Confirm(window, "允许匿名使用统计吗？",
-                "开启后会报告本次升级成功、首次打开和后续安装、更新、启动方式与版本。"
-                + "不含账号、设备名称或翻译内容。可在设置中关闭，不开启也能正常使用。",
-                "允许统计", "不开启");
-            _distribution?.ResolveUpgradeOffer(version, allowed);
-        }
-        if (_reallyExiting || _distribution is null) return;
-        _distribution.WindowShown(version, _launchSource);
+        _distribution.WindowShown(UpdateCoordinator.CurrentVersion.ToString(), _launchSource);
         _distributionTimer?.Start();
         _ = _distribution.FlushAsync(CancellationToken.None);
     }

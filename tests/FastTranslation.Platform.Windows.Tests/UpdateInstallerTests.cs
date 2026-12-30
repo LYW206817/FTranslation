@@ -191,6 +191,7 @@ public class UpdateInstallerTests
     }
 
     [Theory]
+    [InlineData(2)]
     [InlineData(3)]
     [InlineData(4)]
     public async Task DownloadAsync_RejectsWrongLengthOrHashAndRemovesPart(int expectedSize)
@@ -265,10 +266,122 @@ public class UpdateInstallerTests
         }
     }
 
+    [Fact]
+    public async Task DownloadAsync_after_partial_reset_resumes_at_first_unwritten_byte()
+    {
+        var output = Directory.CreateTempSubdirectory("ft-resume-");
+        try
+        {
+            var bytes = new byte[9 * 1024 * 1024];
+            Random.Shared.NextBytes(bytes);
+            var manifest = Manifest(bytes.LongLength, Convert.ToHexStringLower(SHA256.HashData(bytes)));
+            var handler = new ResetHandler(bytes);
+            using var http = new HttpClient(handler);
+            var progress = new Reports();
+            var result = await UpdateInstaller.DownloadAsync(http, manifest, progress, default, output.FullName);
+
+            Assert.True(result.Success, result.Detail);
+            Assert.EndsWith("(segmented)", result.Detail, StringComparison.Ordinal);
+            Assert.Equal(new long[] { 0, 1024 }, handler.Requests);
+            Assert.Equal(1, progress.Values.Count(value => value == 1));
+            Assert.Equal(progress.Values.Order(), progress.Values);
+            Assert.Single(output.EnumerateFiles());
+        }
+        finally
+        {
+            output.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(5000)]
+    [InlineData(9000000)]
+    public async Task DownloadAsync_bounds_a_stalled_body_on_both_routes(long size)
+    {
+        var output = Directory.CreateTempSubdirectory("ft-stalled-");
+        try
+        {
+            using var http = new HttpClient(new RangedStallHandler(size)) { Timeout = TimeSpan.FromMilliseconds(250) };
+            using var safety = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var result = await UpdateInstaller.DownloadAsync(http, Manifest(size, new string('0', 64)), null,
+                safety.Token, output.FullName);
+            Assert.False(result.Success);
+            Assert.Contains("TimeoutException", result.Detail, StringComparison.Ordinal);
+            Assert.Empty(output.EnumerateFiles());
+        }
+        finally
+        {
+            output.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Falling_back_after_a_bad_hash_restarts_whole_file_progress()
+    {
+        var output = Directory.CreateTempSubdirectory("ft-fallback-");
+        try
+        {
+            var bytes = new byte[9 * 1024 * 1024];
+            bytes[0] = 1;
+            var manifest = Manifest(bytes.LongLength, Convert.ToHexStringLower(SHA256.HashData(bytes)));
+            var progress = new Reports();
+            using var http = new HttpClient(new DownloadHandler(bytes, supportsRanges: true, corruptRanges: true));
+            var result = await UpdateInstaller.DownloadAsync(http, manifest, progress, default, output.FullName);
+            Assert.True(result.Success, result.Detail);
+            var restart = progress.Values.IndexOf(0);
+            Assert.True(restart > 0);
+            Assert.Equal(0.99, progress.Values[restart - 1]);
+            Assert.InRange(progress.Values[restart + 1], 0.001, 0.1);
+            Assert.Equal(1, progress.Values.Count(value => value == 1));
+            Assert.Equal(1, progress.Values[^1]);
+        }
+        finally
+        {
+            output.Delete(recursive: true);
+        }
+    }
+
+    private sealed class Reports : IProgress<double>
+    {
+        public readonly List<double> Values = [];
+        public void Report(double value)
+        {
+            lock (Values) Values.Add(value);
+        }
+    }
+
+    private sealed class ResetHandler(byte[] bytes) : HttpMessageHandler
+    {
+        internal readonly List<long> Requests = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var range = request.Headers.Range!.Ranges.Single();
+            var from = (int)range.From!.Value;
+            var to = (int)range.To!.Value;
+            var firstSegment = from < 1024 * 1024 && to > 0;
+            if (firstSegment) Requests.Add(from);
+            var response = new HttpResponseMessage(HttpStatusCode.PartialContent)
+            {
+                Content = firstSegment && Requests.Count == 1
+                    ? new StreamContent(new ResetStream(bytes))
+                    : new ByteArrayContent(bytes, from, to - from + 1),
+            };
+            response.Content.Headers.ContentRange = new ContentRangeHeaderValue(from, to, bytes.LongLength);
+            return Task.FromResult(response);
+        }
+    }
+
+    private sealed class ResetStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            Position == 0 ? base.ReadAsync(buffer[..1024], cancellationToken) : throw new IOException("connection reset");
+    }
+
     private static UpdateManifest Manifest(long size, string hash) =>
         new(ReleaseVersion.Parse("9.9.9"), "https://example.com/FastTranslation-9.9.9-Setup.exe", hash, size, "");
 
-    private sealed class DownloadHandler(byte[] body, bool supportsRanges) : HttpMessageHandler
+    private sealed class DownloadHandler(byte[] body, bool supportsRanges, bool corruptRanges = false) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
@@ -286,7 +399,9 @@ public class UpdateInstallerTests
             var to = (int)range.To!.Value;
             var response = new HttpResponseMessage(HttpStatusCode.PartialContent)
             {
-                Content = new ByteArrayContent(body, from, to - from + 1),
+                Content = corruptRanges
+                    ? new ByteArrayContent(new byte[to - from + 1])
+                    : new ByteArrayContent(body, from, to - from + 1),
             };
             response.Content.Headers.ContentRange = new ContentRangeHeaderValue(from, to, body.Length);
             return Task.FromResult(response);

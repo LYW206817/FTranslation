@@ -11,7 +11,7 @@ namespace FastTranslation.Platform.Windows;
 /// 重建实例（IAudioClient 绑死了失效的端点，对旧实例重试只会一直拿到 DEVICE_INVALIDATED）。
 /// </para>
 /// </summary>
-public sealed class WasapiLoopbackCapture : IDisposable
+public sealed class WasapiLoopbackCapture : ILoopbackCapture
 {
     /// <summary>设备混音格式。IsFloat 对应 IEEE float 采样（共享模式混音的常态）。</summary>
     public sealed record CaptureFormat(int SampleRate, int Channels, int BitsPerSample, bool IsFloat);
@@ -121,9 +121,7 @@ public sealed class WasapiLoopbackCapture : IDisposable
     [MemberNotNull(nameof(Format))]
     private short InitializeLoopback(NativeMethodsAudio.IAudioClient client)
     {
-        // v76: 混音格式按字节偏移读而不是结构体——WAVEFORMATEX 天然 18 字节，但 WAVEFORMATEXTENSIBLE
-        // 在 C 里因 4 字节对齐要在 18 后垫 2 字节（SubFormat 落在偏移 24、总长 40，cbSize=22 说的就是它）。
-        // .NET 结构体无论 Pack=2 还是默认都复现不出这套嵌套对齐，显式偏移是唯一不踩坑的读法。
+        // WAVEFORMATEX 固定头 18 字节。扩展头先读有效位数和声道掩码，SubFormat 位于偏移 24。
         Check(client.GetMixFormat(out IntPtr mixFormat), "GetMixFormat");
         try
         {
@@ -132,13 +130,10 @@ public sealed class WasapiLoopbackCapture : IDisposable
             int sampleRate = Marshal.ReadInt32(mixFormat, 4);
             short blockAlign = Marshal.ReadInt16(mixFormat, 12);
             short bits = Marshal.ReadInt16(mixFormat, 14);
-            bool isFloat = tag == NativeMethodsAudio.WAVE_FORMAT_IEEE_FLOAT;
-            if (tag == NativeMethodsAudio.WAVE_FORMAT_EXTENSIBLE)
-            {
-                var subFormat = Marshal.PtrToStructure<Guid>(mixFormat + 24);
-                isFloat = subFormat == NativeMethodsAudio.KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
-            }
-            Format = new CaptureFormat(sampleRate, channels, bits, isFloat);
+            Guid? subFormat = null;
+            if (tag == NativeMethodsAudio.WAVE_FORMAT_EXTENSIBLE && Marshal.ReadInt16(mixFormat, 16) >= 22)
+                subFormat = Marshal.PtrToStructure<Guid>(mixFormat + 24);
+            Format = ParseFormat(tag, sampleRate, channels, bits, blockAlign, subFormat);
 
             // v76: 事件驱动共享模式要求 bufferDuration 与 periodicity 都是 0——periodicity 传正值
             // 在共享模式必拿 AUDCLNT_E_INVALID_DEVICE_PERIOD，时长 0 让 WASAPI 自己挑设备周期两倍的缓冲。
@@ -156,6 +151,20 @@ public sealed class WasapiLoopbackCapture : IDisposable
         }
     }
 
+    internal static CaptureFormat ParseFormat(short tag, int sampleRate, int channels, int bits,
+        int blockAlign, Guid? subFormat)
+    {
+        var extended = tag == NativeMethodsAudio.WAVE_FORMAT_EXTENSIBLE;
+        var floating = tag == NativeMethodsAudio.WAVE_FORMAT_IEEE_FLOAT ||
+                       (extended && subFormat == NativeMethodsAudio.KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
+        var pcm = tag == NativeMethodsAudio.WAVE_FORMAT_PCM ||
+                  (extended && subFormat == NativeMethodsAudio.KSDATAFORMAT_SUBTYPE_PCM);
+        if (sampleRate < 8000 || channels <= 0 || blockAlign != channels * (bits / 8) ||
+            !(floating && bits == 32 || pcm && bits is 16 or 24 or 32))
+            throw new NotSupportedException($"Unsupported WASAPI format {tag}, {sampleRate} Hz, {channels} ch, {bits} bits.");
+        return new CaptureFormat(sampleRate, channels, bits, floating);
+    }
+
     internal enum PacketAction { Read, Wait, Rebind }
 
     internal static PacketAction PacketState(int hr, string api)
@@ -169,7 +178,7 @@ public sealed class WasapiLoopbackCapture : IDisposable
     }
 
     /// <summary>取包循环，返回是否因设备失效退出（false = 正常停止）。</summary>
-    private bool CaptureLoop(NativeMethodsAudio.IAudioCaptureClient capture, AutoResetEvent bufferReady, int blockAlign)
+    internal bool CaptureLoop(NativeMethodsAudio.IAudioCaptureClient capture, AutoResetEvent bufferReady, int blockAlign)
     {
         var waits = new WaitHandle[] { _quit, bufferReady };
         while (true)
@@ -205,8 +214,10 @@ public sealed class WasapiLoopbackCapture : IDisposable
                 {
                     release = capture.ReleaseBuffer(frames);
                 }
-                if (PacketState(release, nameof(capture.ReleaseBuffer)) == PacketAction.Rebind) return true;
+                // 已完成复制的最后一包不再依赖设备。若恰在归还缓冲时失效，应先交付再重绑。
+                var state = PacketState(release, nameof(capture.ReleaseBuffer));
                 DataAvailable?.Invoke(block);
+                if (state == PacketAction.Rebind) return true;
             }
         }
     }
@@ -225,6 +236,7 @@ internal static class NativeMethodsAudio
     public const int AUDCLNT_E_RESOURCES_INVALIDATED = unchecked((int)0x88890026);
     public const int AUDCLNT_S_BUFFER_EMPTY = 0x08890001;
     public const int AUDCLNT_BUFFERFLAGS_SILENT = 0x2;
+    public const short WAVE_FORMAT_PCM = 1;
     public const short WAVE_FORMAT_IEEE_FLOAT = 3;
     public const short WAVE_FORMAT_EXTENSIBLE = unchecked((short)0xFFFE);
     public const int COINIT_MULTITHREADED = 0;
@@ -232,6 +244,7 @@ internal static class NativeMethodsAudio
     public static readonly Guid IID_IMMDevice = new("D666063F-1587-4E43-81F1-B948E807363F");
     public static readonly Guid IID_IAudioClient = new("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2");
     public static readonly Guid IID_IAudioCaptureClient = new("C8ADBD64-E71E-48a0-A4DE-185C395CD317");
+    public static readonly Guid KSDATAFORMAT_SUBTYPE_PCM = new("00000001-0000-0010-8000-00AA00389B71");
     public static readonly Guid KSDATAFORMAT_SUBTYPE_IEEE_FLOAT = new("00000003-0000-0010-8000-00AA00389B71");
 
     [DllImport("ole32.dll")]

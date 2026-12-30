@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import time
 import urllib.error
 import urllib.request
+from ft_release_timing import timed
 
 from ft_release_local import (
     ACCESS, CDN, LEGACY, PIN, PS, QA, ROOT, SITE, SOURCE, STATIC, TOOL, UPDATES,
@@ -17,6 +19,21 @@ from ft_release_ssh import OLD, V2
 REPOS = (SOURCE, UPDATES)
 REFERRER = "https://example.org/"
 REVIEW_RE = r"[A-Za-z0-9][A-Za-z0-9._-]{0,126}"
+
+
+def parallel(keys, operation):
+    """只用于相互独立的任务。返回前等待在途请求结束，任何异常都阻止后续阶段。"""
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        jobs = {key: pool.submit(operation, key) for key in keys}
+        try:
+            return {key: pending.result() for key, pending in jobs.items()}
+        finally:
+            for pending in jobs.values():
+                pending.cancel()
+
+
+def read_together(**checks):
+    return parallel(checks, lambda name: checks[name]())
 
 
 def encode(data):
@@ -83,16 +100,21 @@ def http(url, *, method="GET", headers=None, status=200, limit=5 * 1024 * 1024, 
         raise Stop(f"无法读取 {url}，停止本次操作") from exc
 
 
-def poll_bytes(url, before, desired, seconds):
+def poll_bytes(url, before, desired, seconds, confirm=None):
     deadline = time.monotonic() + seconds
     while True:
+        # 利用首轮缓存等待时间核对更新仓实际提交。已命中新字节时同样必须核对。
+        tick = time.perf_counter()
         _, current = http(url, limit=65536)
+        require(current in (before, desired), f"{url} 返回第三种内容，停止")
+        if confirm is not None:
+            confirm()
+            confirm = None
         if current == desired:
             return
-        require(current == before, f"{url} 返回第三种内容，停止")
         left = deadline - time.monotonic()
         require(left > 0, f"{url} 尚未切换，请回查并续跑，不要再次覆盖")
-        time.sleep(min(10, left))
+        time.sleep(min(max(0, 10 - (time.perf_counter() - tick)), left))
 
 
 def check_download(candidate):
@@ -110,20 +132,24 @@ def check_download(candidate):
 
 
 def check_site(files):
-    for path, data in files.items():
+    def check(path):
+        data = files[path]
         url = SITE if path == "index.html" else SITE + path + "?v=" + digest(data)[:12]
         headers, body = http(url)
         require(body == data, f"官网内容不同 {path}")
         if path == "index.html":
             policy = headers.get("Content-Security-Policy", "")
             require(STATIC.rstrip("/") in policy, "官网 CSP 未放行图片 CDN")
+    parallel(files, check)
 
 
-def oss_file(path, candidate=None):
+def existing_object(path):
     result = run(*PS, ACCESS, "-Action", "Verify", "-File", path, missing=True,
                  timeout=420, label="读取 OSS " + path.name)
-    if result is not None:
-        return
+    return result is not None
+
+
+def upload_object(path, candidate=None):
     parts = ["-Action", "Upload", "-File", path]
     if candidate:
         parts += ["-AppDll", candidate.dll, "-Manifest", candidate.signed, "-OtherManifest", candidate.other]
@@ -131,15 +157,24 @@ def oss_file(path, candidate=None):
 
 
 def check_images(images, upload=False):
-    for key, sha in images.items():
+    def check(key, allow_missing=False):
+        sha = images[key]
         url = STATIC + key + "?v=" + sha[:12]
-        _, data = http(url, headers={"Referer": SITE}, missing=upload)
-        if data is None:
+        _, data = http(url, headers={"Referer": SITE}, missing=allow_missing)
+        if data is None and allow_missing:
+            return False
+        require(data is not None and digest(data) == sha, f"CDN 图片不同，禁止覆盖同名对象 {key}")
+        return True
+
+    # 先并行核对全部已存在图片，再按顺序补齐明确返回 404 的文件。
+    found = parallel(images, lambda key: check(key, upload))
+    for key, present in found.items():
+        if not present:
             path = ROOT / "site" / key
-            require(file_sha(path) == sha, f"本地图像已变化 {key}")
-            oss_file(path)
-            _, data = http(url, headers={"Referer": SITE})
-        require(digest(data) == sha, f"CDN 图片不同，禁止覆盖同名对象 {key}")
+            require(file_sha(path) == images[key], f"本地图像已变化 {key}")
+            if not existing_object(path):
+                upload_object(path)
+            check(key)
     print(f"官网图片 {len(images)} 个摘要一致")
 
 
@@ -185,11 +220,13 @@ def assert_pages_commit(previous, current):
 
 
 def frozen(host):
-    old_sha, old_gh = content(OLD)
-    local = read_ecs(host, [OLD])[OLD]
+    old = read_together(repo=lambda: content(OLD), ecs=lambda: read_ecs(host, [OLD])[OLD],
+                        site=lambda: http(LEGACY[0], limit=65536)[1], pages=lambda: http(LEGACY[1], limit=65536)[1])
+    old_sha, old_gh = old["repo"]
+    local = old["ecs"]
     require(local is not None, "ECS 原有清单缺失")
     return {"repo": encode(old_gh), "blob": old_sha, "ecs": encode(local),
-            "self": encode(http(LEGACY[0], limit=65536)[1]), "pages": encode(http(LEGACY[1], limit=65536)[1])}
+            "self": encode(old["site"]), "pages": encode(old["pages"])}
 
 
 def latest(repo):
@@ -246,7 +283,7 @@ def validate_release(repo, item, expected, candidate, *, allow_empty=False):
             f"{repo} Release 附件不完整或摘要不同，不删除、不覆盖")
 
 
-def stage_release(repo, target, candidate):
+def inspect_release(repo, target, candidate):
     expected = release_fields(candidate, target)
     tag = expected["tag_name"]
     found = release_for(repo, tag)
@@ -254,6 +291,15 @@ def stage_release(repo, target, candidate):
     require(tag_target in (None, target), f"{repo} 的标签指向不同提交")
     if found is None:
         require(tag_target is None, f"{repo} 标签已存在但未看到对应 Release")
+    else:
+        validate_release(repo, found, expected, candidate, allow_empty=True)
+    return found
+
+
+def stage_release(repo, target, candidate, found):
+    expected = release_fields(candidate, target)
+    tag = expected["tag_name"]
+    if found is None:
         found = api(f"repos/{repo}/releases", "POST", {**expected, "draft": True})
     validate_release(repo, found, expected, candidate, allow_empty=True)
     if not found["assets"]:
@@ -265,16 +311,48 @@ def stage_release(repo, target, candidate):
     return found["id"]
 
 
-def publish_releases(candidate, targets):
-    ids = {repo: stage_release(repo, targets[repo], candidate) for repo in REPOS}
-    # 两份附件均齐全才允许把任一草稿公开。断点恢复时已公开且匹配的版本只做校验。
-    for repo, release_id in ids.items():
-        path = f"repos/{repo}/releases/{release_id}"
-        item = api(path)
+def stage_channels(candidate, targets, images):
+    """三路先查冲突再写入。任何一侧失败，等待在途请求结束，绝不公开新草稿。"""
+    keys = (*REPOS, "oss")
+
+    def inspect(key):
+        if key == "oss":
+            return existing_object(candidate.setup)
+        return inspect_release(key, targets[key], candidate)
+
+    found = parallel(keys, inspect)
+
+    def stage(key):
+        if key == "oss":
+            with timed(candidate.work, "OSS 上传与 CDN 回读"):
+                if not found[key]:
+                    candidate.check_artifacts()
+                    upload_object(candidate.setup, candidate)
+                check_download(candidate)
+                check_images(images, upload=True)
+            return None
+        with timed(candidate.work, "主仓草稿附件" if key == SOURCE else "更新仓草稿附件"):
+            return stage_release(key, targets[key], candidate, found[key])
+
+    staged = parallel(keys, stage)
+    return {repo: staged[repo] for repo in REPOS}
+
+
+def publish_releases(candidate, targets, ids):
+    # 两边上传可能相差数分钟，公开前再次成对回读，防止先完成的一侧已经漂移。
+    def recheck(repo):
+        item = api(f"repos/{repo}/releases/{ids[repo]}")
         validate_release(repo, item, release_fields(candidate, targets[repo]), candidate)
+        tag = ref(repo, "tags/v" + candidate.v, missing=True)
+        require(tag == targets[repo] or (tag is None and item["draft"]), f"{repo} 标签在上传期间变化")
         if item["draft"]:
             require(ref(repo) == targets[repo], f"{repo} main 已变化，不能公开草稿")
-            api(path, "PATCH", {"draft": False, "make_latest": "true"})
+        return item
+
+    parallel(REPOS, recheck)
+    for repo, release_id in ids.items():
+        if recheck(repo)["draft"]:
+            api(f"repos/{repo}/releases/{release_id}", "PATCH", {"draft": False, "make_latest": "true"})
         verify_release(repo, targets[repo], candidate)
     return ids
 

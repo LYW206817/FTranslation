@@ -13,6 +13,9 @@ public static class ClipboardService
 {
     internal static SemaphoreSlim OperationGate { get; } = new(1, 1);
 
+    /// <summary>取消选区并不代表已恢复剪贴板；管理员重启必须等到复制或写回真正收尾。</summary>
+    public static bool HasPendingOperation => OperationGate.CurrentCount == 0;
+
     internal static bool SendCopyToSource(long sourceWindowHandle)
     {
         try

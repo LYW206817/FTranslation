@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using FastTranslation.Core;
 
@@ -24,7 +23,7 @@ public sealed class RawMouseSnapshot
 /// M0 已证明：异常从钩子回调里漏出会打崩进程(c000041d)，
 /// 而且 UIA 调用可能超过 LowLevelHooksTimeout。
 /// </summary>
-public sealed class LowLevelMouseMonitor : IDisposable
+public sealed partial class LowLevelMouseMonitor : IDisposable
 {
     private readonly object _gate = new();
     private Thread? _hookThread;
@@ -33,7 +32,9 @@ public sealed class LowLevelMouseMonitor : IDisposable
     private readonly int _dragThreshold = NativeMethods.GetSystemMetrics(NativeMethods.SM_CXDRAG);
     private readonly int _doubleClickPx = NativeMethods.GetSystemMetrics(NativeMethods.SM_CXDOUBLECLK);
     private readonly uint _doubleClickMs = GetDoubleClickTime();
-    private IntPtr _ibeam = NativeMethods.LoadCursor(IntPtr.Zero, NativeMethods.IDC_IBEAM);
+    private readonly IntPtr _ibeam = NativeMethods.LoadCursor(IntPtr.Zero, NativeMethods.IDC_IBEAM);
+    private bool _buttonDown;
+    private long _heartbeat;
 
     // 点击串状态(仅钩子线程访问)
     private int _clickCount;
@@ -54,38 +55,15 @@ public sealed class LowLevelMouseMonitor : IDisposable
         return GetDoubleClickTime();
     }
 
-    public void Start()
-    {
-        lock (_gate)
-        {
-            if (_hookThread is { IsAlive: true }) return;
-            var ready = new ManualResetEventSlim(false);
-            _hookThread = new Thread(() =>
-            {
-                _proc = HookProc;
-                _hook = NativeMethods.SetWindowsHookEx(NativeMethods.WH_MOUSE_LL, _proc,
-                    NativeMethods.GetModuleHandle(null), 0);
-                ready.Set();
-                if (_hook == IntPtr.Zero) return;
-                System.Windows.Threading.Dispatcher.Run();
-            })
-            { IsBackground = true, Name = "FT.MouseHook" };
-            _hookThread.SetApartmentState(ApartmentState.STA);
-            _hookThread.Start();
-            ready.Wait(TimeSpan.FromSeconds(5));
-            if (_hook == IntPtr.Zero)
-            {
-                throw new InvalidOperationException($"SetWindowsHookEx failed: {Marshal.GetLastWin32Error()}");
-            }
-        }
-    }
-
     private IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam)
     {
         try
         {
-            if (nCode >= 0)
+            if (nCode >= 0 && !_disposed)
             {
+                _heartbeat++;
+                if ((int)wParam is not (NativeMethods.WM_LBUTTONDOWN or NativeMethods.WM_LBUTTONUP))
+                    return NativeMethods.CallNextHookEx(_hook, nCode, wParam, lParam);
                 var msg = (int)wParam;
                 NativeMethods.MSLLHOOKSTRUCT data;
                 try { data = Marshal.PtrToStructure<NativeMethods.MSLLHOOKSTRUCT>(lParam); }
@@ -94,10 +72,12 @@ public sealed class LowLevelMouseMonitor : IDisposable
                 switch (msg)
                 {
                     case NativeMethods.WM_LBUTTONDOWN:
+                        _buttonDown = true;
                         OnDown(new ScreenPoint(data.pt.X, data.pt.Y), data.time);
                         MouseButtonDown?.Invoke(new ScreenPoint(data.pt.X, data.pt.Y));
                         break;
-                    case NativeMethods.WM_LBUTTONUP:
+                    case NativeMethods.WM_LBUTTONUP when _buttonDown:
+                        _buttonDown = false;
                         OnUp(new ScreenPoint(data.pt.X, data.pt.Y), data.time);
                         break;
                 }
@@ -171,17 +151,6 @@ public sealed class LowLevelMouseMonitor : IDisposable
         return dx > _dragThreshold || dy > _dragThreshold;
     }
 
-    public void Dispose()
-    {
-        lock (_gate)
-        {
-            if (_hook != IntPtr.Zero)
-            {
-                NativeMethods.UnhookWindowsHookEx(_hook);
-                _hook = IntPtr.Zero;
-            }
-        }
-    }
 }
 
 internal static partial class NativeExtensions

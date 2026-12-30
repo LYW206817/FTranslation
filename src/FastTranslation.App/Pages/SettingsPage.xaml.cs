@@ -18,6 +18,7 @@ public partial class SettingsPage : UserControl
     private readonly SettingsService _service;
     private readonly ISecretStore _secrets;
     private readonly HotkeyService _hotkey;
+    private readonly HotkeyService _imageHotkey;
     private readonly Func<Task>? _checkUpdates;
 
     // 强调色是「待保存」的页面状态：点保存才落盘。界面本身在点选时就预览（v84），
@@ -40,6 +41,7 @@ public partial class SettingsPage : UserControl
         SettingsService service,
         ISecretStore secrets,
         HotkeyService hotkey,
+        HotkeyService imageHotkey,
         Func<Task>? checkUpdates = null)
     {
         InitializeComponent();
@@ -48,8 +50,14 @@ public partial class SettingsPage : UserControl
         _service = service;
         _secrets = secrets;
         _hotkey = hotkey;
+        _imageHotkey = imageHotkey;
         _checkUpdates = checkUpdates;
         CheckUpdateButton.IsEnabled = checkUpdates is not null;
+        if (WindowPrivilege.IsElevated)
+        {
+            PrivilegeHint.Text = "当前以管理员身份运行。退出后从普通入口重新打开，即可恢复普通权限。";
+            RestartElevatedButton.Visibility = Visibility.Collapsed;
+        }
 
         // 目标语言下拉框：自动 + 目录
         TargetCombo.Items.Add(new ComboBoxItem { Content = "自动（中英互译）", Tag = "auto" });
@@ -99,6 +107,10 @@ public partial class SettingsPage : UserControl
             _accent = ThemePalette.ResolveAccent(_settings.Accent);
             UpdateAccentChips();
             HotkeyBox.Text = _settings.Hotkey;
+            ImageHotkeyBox.Text = _settings.ImageHotkey;
+            ImageHotkeyHint.Text = _imageHotkey.IsRegistered
+                ? "输入组合键，保存后在任意窗口按下即可框选。"
+                : "当前未注册成功。请更换组合键，或释放占用后重新保存。";
             ClipboardFallbackCheck.IsChecked = _settings.ClipboardFallbackEnabled;
             WriteBackCheck.IsChecked = _settings.WriteBackEnabled;
             BaseUrlBox.Text = _settings.OverrideBaseUrl;
@@ -120,6 +132,35 @@ public partial class SettingsPage : UserControl
         {
             _reloading = false;
         }
+    }
+
+    // 不把管理员模式写进设置或启动项。重启前后都检查草稿，尤其不能丢掉新输入的密钥。
+    internal bool HasUnsavedPreferences
+    {
+        get
+        {
+            using var key = KeyBox.SecurePassword;
+            return _checkingUpdate || key.Length != 0 || ExclusionInput.Text.Length > 0
+                || ((TargetCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "auto") != _settings.TargetLanguage
+                || ((ModelCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "qwen-mt-flash") != _settings.Model
+                || SelectedThemeSetting != _settings.Theme || _accent != ThemePalette.ResolveAccent(_settings.Accent)
+                || HotkeyBox.Text != _settings.Hotkey || ImageHotkeyBox.Text != _settings.ImageHotkey
+                || ClipboardFallbackCheck.IsChecked != _settings.ClipboardFallbackEnabled
+                || WriteBackCheck.IsChecked != _settings.WriteBackEnabled
+                || SoftwareRenderingCheck.IsChecked != _settings.SoftwareRendering
+                || BaseUrlBox.Text != _settings.OverrideBaseUrl || AccountUrlBox.Text != _settings.AccountBaseUrl
+                || AutoStartCheck.IsChecked != StartupRegistration.IsEnabled()
+                || StatisticsCheck.IsChecked != (App.Distribution?.Enabled == true)
+                || !_excluded.SequenceEqual(_settings.ExcludedProcesses);
+        }
+    }
+
+    private async void RestartElevatedButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (Application.Current is not App app || !RestartElevatedButton.IsEnabled) return;
+        RestartElevatedButton.IsEnabled = false;
+        try { await app.RestartElevatedAsync(); }
+        finally { RestartElevatedButton.IsEnabled = !WindowPrivilege.IsElevated; }
     }
 
     private static string AboutLine()
@@ -253,13 +294,44 @@ public partial class SettingsPage : UserControl
             HotkeyError.Visibility = Visibility.Visible;
             return;
         }
+        var textKey = HotkeyBox.Text.Trim();
+        var imageKey = ImageHotkeyBox.Text.Trim();
+        if (!ValidateHotkeys(textKey, imageKey)) return;
+
+        // 两项都预留成功并且写盘成功才切换。中途失败时由 using 释放预留，旧组合键始终有效。
+        using var textChange = _hotkey.Prepare(textKey);
+        if (textChange is null && textKey != _settings.Hotkey)
+        {
+            HotkeyFailure("划词热键被占用，请更换组合键。", HotkeyBox);
+            return;
+        }
+        using var imageChange = _imageHotkey.Prepare(imageKey);
+        if (imageChange is null && imageKey != _settings.ImageHotkey)
+        {
+            HotkeyFailure("截图翻译热键被占用，请更换组合键。", ImageHotkeyBox);
+            return;
+        }
+        ApplyPreferences();
+        var previous = (_settings.Hotkey, _settings.ImageHotkey);
+        (_settings.Hotkey, _settings.ImageHotkey) = (textKey, imageKey);
+        if (!_service.TrySave(_settings))
+        {
+            (_settings.Hotkey, _settings.ImageHotkey) = previous;
+            HotkeyFailure("本机设置未保存，热键未更改。请检查存储空间和文件权限后重试。");
+            return;
+        }
+        textChange?.Apply();
+        imageChange?.Apply();
+        CompleteSave();
+    }
+
+    private void ApplyPreferences()
+    {
         _settings.TargetLanguage = (TargetCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "auto";
         // Tag 是设置里的真实模型名；不能用 SelectedIndex，Lite 插进来后索引不再固定。
         _settings.Model = (ModelCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "qwen-mt-flash";
         _settings.Theme = SelectedThemeSetting;
         _settings.Accent = ThemePalette.AccentSetting(_accent);
-
-        if (!TryApplyHotkey()) return;
 
         _settings.ClipboardFallbackEnabled = ClipboardFallbackCheck.IsChecked == true;
         _settings.WriteBackEnabled = WriteBackCheck.IsChecked == true;
@@ -275,8 +347,11 @@ public partial class SettingsPage : UserControl
             _secrets.SaveSecret(Providers.QwenMt.QwenMtProvider.ApiKeySecretName, key);
             KeyBox.Clear();
         }
+    }
 
-        // 开机自启写的是注册表，失败时仍要保存其它设置，但不能让回填清掉错误提示。
+    private void CompleteSave()
+    {
+        // 开机自启写的是注册表，失败时其它设置已保存，不能让回填清掉错误提示。
         var wantAutoStart = AutoStartCheck.IsChecked == true;
         var autoStartFailed = StartupRegistration.IsEnabled() != wantAutoStart
             && !StartupRegistration.SetEnabled(wantAutoStart);
@@ -286,16 +361,12 @@ public partial class SettingsPage : UserControl
             HotkeyError.Visibility = Visibility.Visible;
         }
 
-        if (!_service.TrySave(_settings))
-        {
-            HotkeyError.Text = "本机设置未保存，部分更改可能已生效。请检查存储空间和文件权限后重试。";
-            HotkeyError.Visibility = Visibility.Visible;
-            return;
-        }
         // v149：保存后留在设置页；先应用外观再回填控件，确保界面与落盘设置一致。
         App.ApplyAppearance(_settings.Theme, _settings.Accent);
-        if (App.Distribution is { } statistics && statistics.Enabled != (StatisticsCheck.IsChecked == true)
-            && !statistics.TrySetEnabled(StatisticsCheck.IsChecked == true))
+        // 上次清理未完成时开关已经是关，用户再次保存仍要重试。
+        var allowStatistics = StatisticsCheck.IsChecked == true;
+        if (App.Distribution is { } statistics && (!allowStatistics || !statistics.Enabled)
+            && !statistics.TrySetEnabled(allowStatistics))
         {
             HotkeyError.Text = "匿名统计选项保存失败，请检查本机用户权限。";
             HotkeyError.Visibility = Visibility.Visible;
@@ -304,27 +375,42 @@ public partial class SettingsPage : UserControl
         if (autoStartFailed) return;
 
         ReloadFromSettings();
+        if (!_imageHotkey.IsRegistered || !_hotkey.IsRegistered)
+        {
+            var name = _imageHotkey.IsRegistered ? "划词" : "截图翻译";
+            HotkeyFailure($"其他设置已保存，{name}热键仍未生效，请更换组合键。");
+            return;
+        }
         // 回填之后才显示：ReloadFromSettings 会清掉各条临时提示，先显示会被一并清掉。
         ShowSaveHint();
     }
 
-    private bool TryApplyHotkey()
+    private bool ValidateHotkeys(string text, string image)
     {
-        var newHotkey = HotkeyBox.Text.Trim();
-        if (!string.Equals(newHotkey, _settings.Hotkey, System.StringComparison.OrdinalIgnoreCase))
-        {
-            if (_hotkey.Register(newHotkey)) _settings.Hotkey = newHotkey;
-            else
-            {
-                // 内联的非模态错误（在这里用 MessageBox 会阻塞整个应用的托盘流程）
-                HotkeyBox.Text = _settings.Hotkey;
-                HotkeyError.Text = "热键注册失败（可能被其他程序占用），已保留原热键。";
-                HotkeyError.Visibility = Visibility.Visible;
-                return false;
-            }
-        }
         HotkeyError.Visibility = Visibility.Collapsed;
+        if (text == _settings.Hotkey && image == _settings.ImageHotkey) return true;
+        if (text != _settings.Hotkey && !HotkeyService.TryParse(text, out _, out _))
+            return HotkeyFailure("划词热键无效，请输入组合键，例如 Ctrl+Alt+T。", HotkeyBox);
+        if (image != _settings.ImageHotkey && !HotkeyService.TryParse(image, out _, out _))
+            return HotkeyFailure("截图翻译热键无效，请输入组合键，例如 Ctrl+Alt+S。", ImageHotkeyBox);
+        if (HotkeyService.AreEquivalent(text, image))
+            return HotkeyFailure("截图翻译与划词不能使用同一个热键。", ImageHotkeyBox);
+        // 语音页可能已保存下次启动才生效的新键，单靠本次进程中的占用检查无法识别。
+        if (image != _settings.ImageHotkey && HotkeyService.AreEquivalent(_settings.SpeechHotkey, image))
+            return HotkeyFailure("截图翻译与语音翻译不能使用同一个热键。", ImageHotkeyBox);
+        if (text != _settings.Hotkey && HotkeyService.AreEquivalent(_settings.SpeechHotkey, text))
+            return HotkeyFailure("划词与语音翻译不能使用同一个热键。", HotkeyBox);
         return true;
+    }
+
+    private bool HotkeyFailure(string message, TextBox? box = null)
+    {
+        HotkeyError.Text = message;
+        HotkeyError.Visibility = Visibility.Visible;
+        box?.Focus();
+        box?.SelectAll();
+        HotkeyError.BringIntoView();
+        return false;
     }
 
     /// <summary>

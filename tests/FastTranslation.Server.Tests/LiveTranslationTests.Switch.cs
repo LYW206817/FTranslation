@@ -10,7 +10,7 @@ using Xunit;
 
 namespace FastTranslation.Server.Tests;
 
-public sealed partial class LiveTranslationTests
+public sealed partial class LiveTranslationSwitchTests
 {
     private const string SwitchStart = """{"type":"start","sampleRate":16000,"notifyResume":true}""";
     private const string StopStream = """{"type":"stop"}""";
@@ -19,7 +19,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Continued_originals_cannot_mask_a_stalled_translation_after_a_working_pairAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var client = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;
@@ -86,7 +86,7 @@ public sealed partial class LiveTranslationTests
     [InlineData(true)]
     public async Task First_visible_draft_after_an_empty_replacement_turn_starts_the_new_pictureAsync(bool targetFirst)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var client = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;
@@ -153,7 +153,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Video_switch_merges_unreported_pcm_with_observed_audio_before_rounding_onceAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var socket = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;
@@ -174,7 +174,7 @@ public sealed partial class LiveTranslationTests
     [InlineData(false)]
     public async Task Video_switch_handshake_failure_sends_pending_audio_only_to_the_original_sessionAsync(bool reject)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var socket = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;
@@ -263,7 +263,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Video_switch_keeps_old_captions_flowing_during_setup_and_drains_queued_audio_in_orderAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var socket = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;
@@ -287,7 +287,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Video_switch_stop_cancels_pending_setup_and_finishes_all_accepted_audio_on_old_socketAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var socket = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;
@@ -312,7 +312,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Video_switch_preserves_queued_audio_when_old_socket_disconnects_during_setupAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var socket = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;
@@ -345,7 +345,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Video_switch_limits_pending_packets_and_does_not_skip_the_overflow_packetAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var socket = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;
@@ -392,7 +392,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Video_switch_lost_tail_allows_new_audio_but_does_not_report_a_clean_finishAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var socket = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;

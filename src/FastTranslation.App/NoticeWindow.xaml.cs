@@ -59,13 +59,8 @@ public partial class NoticeWindow : Window
 
     /// <summary>阻塞到用户作答。用户点了肯定按钮时返回 true。</summary>
     public static bool Confirm(Window? owner, string title, string body)
-        => Confirm(owner, title, body, "继续", "取消");
-
-    internal static bool Confirm(Window? owner, string title, string body, string accept, string decline)
     {
         var window = new NoticeWindow(title, body, null, null, confirm: true);
-        window.PrimaryAction.Content = accept;
-        window.CancelAction.Content = decline;
         return window.ShowFor(owner) == true;
     }
 

@@ -132,7 +132,7 @@ public static class SegmentTranslator
             IReadOnlyList<DocumentSegment> done;
             try
             {
-                done = await TranslateUnitAsync(unit, translate, _pacer, stop.Token).ConfigureAwait(false);
+                done = await TranslateUnitAsync(unit, translate, _pacer, onUnitCompleted, stop.Token).ConfigureAwait(false);
             }
             catch (QuotaExhaustedException ex)
             {
@@ -158,6 +158,7 @@ public static class SegmentTranslator
         IReadOnlyList<DocumentSegment> unit,
         Func<string, Guid, CancellationToken, Task<string>> translate,
         RequestPacer pacer,
+        Func<IReadOnlyList<DocumentSegment>, Task>? onInterrupted,
         CancellationToken cancellationToken)
     {
         var done = await TryTranslateUnitAsync(unit, translate, pacer, cancellationToken).ConfigureAwait(false);
@@ -166,9 +167,20 @@ public static class SegmentTranslator
 
         // 先译左半包再译右半包：既能隔离坏段，又不会把一次失败放大成并发逐段重试。
         var half = unit.Count / 2;
-        var left = await TranslateUnitAsync([.. unit.Take(half)], translate, pacer, cancellationToken).ConfigureAwait(false);
-        var right = await TranslateUnitAsync([.. unit.Skip(half)], translate, pacer, cancellationToken).ConfigureAwait(false);
-        return [.. left, .. right];
+        var left = await TranslateUnitAsync([.. unit.Take(half)], translate, pacer, onInterrupted, cancellationToken)
+            .ConfigureAwait(false);
+        try
+        {
+            var right = await TranslateUnitAsync([.. unit.Skip(half)], translate, pacer, onInterrupted, cancellationToken)
+                .ConfigureAwait(false);
+            return [.. left, .. right];
+        }
+        catch (Exception error) when (onInterrupted is not null && error is OperationCanceledException or QuotaExhaustedException)
+        {
+            // 正常合包只报告一次。右半包中断时，已完成的左半包没有机会随原包返回，单独交给断点。
+            await onInterrupted(left).ConfigureAwait(false);
+            throw;
+        }
     }
 
     private static async Task<IReadOnlyList<DocumentSegment>?> TryTranslateUnitAsync(

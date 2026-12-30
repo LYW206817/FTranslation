@@ -30,7 +30,7 @@ public partial class App : Application, IResultPresenter
     {
         base.OnStartup(e);
 
-        if (!TryStartSingleInstance())
+        if (SelectionReaderProcess.TryRun(e.Args) || !ElevationHandoff.CanStart(e.Args) || !TryStartSingleInstance())
         {
             Shutdown();
             return;
@@ -43,7 +43,7 @@ public partial class App : Application, IResultPresenter
         var captureStarted = TryInitializeSelection(_translation);
         RegisterSelectionHotkey();
         InitializeTray(captureStarted);
-        InitializeScreenshots(_translation);
+        InitializeScreenshots();
         RegisterToolHotkeys(_tray);
 
         _ = Task.Run(RunGatewayProbeLoopAsync);
@@ -58,7 +58,14 @@ public partial class App : Application, IResultPresenter
 
     private bool TryStartSingleInstance()
     {
-        _mutex = new Mutex(true, SingleInstanceMutexName, out var isNew);
+        bool isNew;
+        try { _mutex = new Mutex(true, SingleInstanceMutexName, out isNew); }
+        catch (UnauthorizedAccessException)
+        {
+            // 普通权限再次启动时可能无权打开已提升实例的互斥体，不能另开一套取词与设置。
+            MessageBox.Show("已有较高权限的实例在运行，请从托盘打开或退出后再启动。", "Fast Translation");
+            return false;
+        }
         if (!isNew)
         {
             // 第二次启动：唤醒已存在实例的窗口，而不是静默退出
@@ -146,7 +153,7 @@ public partial class App : Application, IResultPresenter
             _tray.ShowBalloon("本机设置读取失败", "已暂停保存语音记录和本机设置，请检查设置文件后重启。");
         if (!captureStarted)
         {
-            _tray.ShowBalloon("Fast Translation", "全局鼠标钩子安装失败，取词不可用。");
+            _tray.ShowBalloon("Fast Translation", "正在重试鼠标监听，仍可使用划词和截图热键。");
         }
     }
 
@@ -156,7 +163,8 @@ public partial class App : Application, IResultPresenter
         tray.SpeechRequested += RunSpeechTranslation;
 
         // 每项热键单独持有消息窗口，避免重注册时互相覆盖。先显示托盘，注册失败才有气泡。
-        _imageHotkey = RegisterToolHotkey(tray, "截图翻译", _settings.ImageHotkey, RunScreenshotTranslation);
+        _imageHotkey = RegisterToolHotkey(tray, "截图翻译", _settings.ImageHotkey, RunScreenshotTranslation,
+            suppressRepeat: true);
         _speechHotkey = RegisterToolHotkey(tray, "语音翻译", _settings.SpeechHotkey, OnSpeechHotkeyPressed,
             suppressRepeat: true);
     }
@@ -315,6 +323,7 @@ public partial class App : Application, IResultPresenter
         _imageHotkey?.Dispose();
         _speechHotkey?.Dispose();
         EndSpeechSession(null);
+        var documentEnding = _mainWindow?.StopDocumentsAsync() ?? Task.CompletedTask;
         _coordinator?.Dispose();
         _capture?.Dispose();
         _hotkey?.Dispose();
@@ -334,10 +343,10 @@ public partial class App : Application, IResultPresenter
             window.IsEnabled = false;
             if (window.IsVisible) window.Hide();
         }
-        _ = FinishExitAsync();
+        _ = FinishExitAsync(documentEnding);
     }
 
-    private async Task FinishExitAsync()
+    private async Task FinishExitAsync(Task documentEnding)
     {
         // 已发的续签仍使用账号客户端原有超时；不阻塞 Dispatcher，否则无法处理应答并持久化新令牌。
         try
@@ -349,8 +358,15 @@ public partial class App : Application, IResultPresenter
             Trace($"heartbeat cleanup: {ex.GetType().Name}");
         }
 
-        // 正常退出也要让最后一句走完已有的限时收尾，并等待本机文字原子写入。
-        await _historySaving.ConfigureAwait(true);
+        // 语音历史关闭时也要等上游结算。文档取消还会补写已完成段，必须在释放网络与退出前等待。
+        try
+        {
+            await Task.WhenAll(documentEnding, _speechEnding, _historySaving).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Trace($"translation cleanup: {ex.GetType().Name}");
+        }
         _accountHttp?.Dispose();
         _accountHttp = null;
         // 文档和划词共用一个文本 provider。退出时不单独释放其中一路，避免打断另一条在途请求。

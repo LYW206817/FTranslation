@@ -12,27 +12,56 @@ public partial class App
     private IImageTranslationProvider? _imageProvider;
     private IImageOcrProvider? _ocrProvider;
 
-    private void InitializeScreenshots(TranslationService translation)
+    private void InitializeScreenshots()
     {
         // 译图和 OCR 并发执行，各自独立重试与计费；只有识别后的文字回到文本翻译链路。
         _imageProvider = new GatewayImageTranslationProvider(
             GatewayTranslateImageAsync, new QwenMtImageTranslator(LoadTranslationKey));
         _ocrProvider = new GatewayOcrProvider(GatewayRecognizeImageAsync, new QwenOcrClient(LoadTranslationKey));
+    }
+
+    private void CancelScreenshot()
+    {
+        var old = _imageCoordinator;
+        _imageCoordinator = null;
+        _speechHiddenForCapture = false;
+        old?.Dispose();
+        if (_imageWindow is not { } window) return;
+        _imageWindow = null;
+        window.SaveRequested -= SaveScreenshotText;
+        window.Hide();
+        window.Dispose();
+    }
+
+    private ImageResultWindow EnsureImageWindow()
+    {
+        if (_imageWindow is not null) return _imageWindow;
         _imageWindow = new ImageResultWindow(ReadAloud);
         _imageWindow.SaveRequested += SaveScreenshotText;
+        return _imageWindow;
+    }
 
-        // 协调器可能从线程池回调，所有触及 WPF 的路径都必须在这里切回 UI 线程。
-        _imageCoordinator = new ImageTranslationCoordinator(
-            _imageProvider,
-            _ocrProvider,
-            translation,
-            () => _settings,
-            result => OnUiThread(() => ShowScreenshotResult(result)),
-            message => OnUiThread(() => ShowScreenshotError(message)),
-            // 框选一结束就把浮窗开成等待态：译图 + OCR + 文字翻译三段串起来要好几秒
-            () => OnUiThread(() => _imageWindow?.ShowLoading("截图翻译 · 正在翻译")),
-            // 选框结束（截到或取消）后把临时收起的语音浮窗放回来
-            () => OnUiThread(RestoreSpeechWindowAfterCapture));
+    private ImageTranslationCoordinator CreateScreenshot(AccountCoordinator account)
+    {
+        var window = EnsureImageWindow();
+        var generation = account.SessionGeneration;
+        ImageTranslationCoordinator? run = null;
+        bool IsCurrent() => !_reallyExiting && IsCurrentSession(account, generation)
+            && ReferenceEquals(run, _imageCoordinator);
+
+        // 后台拿到结果和 Dispatcher 真正执行之间也可能换号或开始了下一张截图。
+        void Dispatch(Action action) => OnUiThread(() =>
+        {
+            if (IsCurrent()) action();
+        });
+
+        run = new ImageTranslationCoordinator(
+            _imageProvider!, _ocrProvider!, _translation!, () => _settings, IsCurrent,
+            result => Dispatch(() => ShowScreenshotResult(result)),
+            message => Dispatch(() => ShowScreenshotError(message)),
+            () => Dispatch(() => window.ShowLoading("截图翻译 · 正在翻译")),
+            () => Dispatch(RestoreSpeechWindowAfterCapture));
+        return run;
     }
 
     /// <summary>三个入口（工具栏按钮 / 托盘菜单 / Ctrl+Alt+S）都只调这一个方法。</summary>
@@ -42,7 +71,7 @@ public partial class App
         // v184：截图翻译（含 OCR）与文本翻译同一前置条件——必须登录。原来这里查的是
         // 本机有没有自带 Key，而 v45 起图片已经能走网关，登录用户不配 Key 也被拦，
         // 与账号模型矛盾；改成登录判定后，未登录连取图都不开始。
-        if (_account is not { IsSignedIn: true })
+        if (_account is not { IsSignedIn: true } account)
         {
             _tray?.ShowBalloon("截图翻译", "先登录账号再翻译");
             ToastWindow.Show("未登录：先登录后再翻译。", "去登录", ShowAuthWindow);
@@ -52,8 +81,7 @@ public partial class App
         WindowsSelectionCapture.Diag(
             $"screenshot: requested, coordinator={(_imageCoordinator is not null ? "set" : "NULL")}");
 
-        var coordinator = _imageCoordinator!;
-        if (coordinator.IsBusy)
+        if (_imageCoordinator is { IsBusy: true })
         {
             // v110: 以前先把等待窗收起来，再进协调器才发现忙——用户看到的是「窗没了、
             // 选框也没起来」，以为热键失灵。忙时在收起任何窗口之前就明确提示。
@@ -64,7 +92,9 @@ public partial class App
         HideSelectionWindows();
         _imageWindow?.Hide(); // 浮窗是 Topmost，不先收起会被截进下一张图
         HideSpeechWindowForCapture(); // 语音浮窗同样置顶，落在选区里会被 BitBlt 一起截进去
-        _ = coordinator.RunAsync();
+        _imageCoordinator?.Dispose();
+        _imageCoordinator = CreateScreenshot(account);
+        _ = _imageCoordinator.RunAsync();
     }
 
     private void ShowScreenshotResult(ImageCaptureResult result)

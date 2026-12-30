@@ -26,10 +26,11 @@ public partial class MainWindow : Window
     private readonly SettingsService _settingsService;
     private readonly ISecretStore _secrets;
     private readonly HotkeyService _hotkey;
+    private readonly HotkeyService _imageHotkey;
     private readonly Func<Task>? _checkUpdates;
     private readonly Action<bool> _setCaptureEnabled;
     private readonly Func<bool> _isCaptureEnabled;
-    private readonly DocumentTranslationCoordinator _documents;
+    private readonly DocumentCoordinatorFactory _documents;
 
     private MainPageId _current = MainPageId.Home;
     private UserControl? _activePage;
@@ -56,7 +57,8 @@ public partial class MainWindow : Window
         SettingsService settingsService,
         ISecretStore secrets,
         HotkeyService hotkey,
-        DocumentTranslationCoordinator documents,
+        HotkeyService imageHotkey,
+        DocumentCoordinatorFactory documents,
         Action<bool> setCaptureEnabled,
         Func<bool> isCaptureEnabled,
         Func<Task>? checkUpdates = null,
@@ -75,6 +77,7 @@ public partial class MainWindow : Window
         _settingsService = settingsService;
         _secrets = secrets;
         _hotkey = hotkey;
+        _imageHotkey = imageHotkey;
         _documents = documents;
         _checkUpdates = checkUpdates;
         _setCaptureEnabled = setCaptureEnabled;
@@ -205,6 +208,7 @@ public partial class MainWindow : Window
     /// </summary>
     public async Task RefreshReviewBadgeAsync()
     {
+        var generation = _account.SessionGeneration;
         if (_account.Session is null)
         {
             SetBadge(ReviewBadge, ReviewBadgeText, 0);
@@ -223,6 +227,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (generation != _account.SessionGeneration) return;
         SetBadge(ReviewBadge, ReviewBadgeText, result.Succeeded ? result.Value!.Count : 0);
     }
 

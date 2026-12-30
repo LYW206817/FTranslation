@@ -28,6 +28,7 @@ internal sealed class ImageTranslationCoordinator(
     IImageOcrProvider ocr,
     TranslationService translation,
     Func<AppSettings> settings,
+    Func<bool> isCurrent,
     Action<ImageCaptureResult> present,
     Action<string> reportError,
     Action waiting,
@@ -69,11 +70,11 @@ internal sealed class ImageTranslationCoordinator(
             WindowsSelectionCapture.Diag(captured is null
                 ? "image: pick cancelled or produced no region"
                 : $"image: picked {captured.Width}x{captured.Height} at {captured.Left},{captured.Top}, {captured.PngBytes.Length}B");
-            if (captured is null) return;
+            if (captured is null || !isCurrent()) return;
 
             // 框选完成后立刻给出等待态，不能让用户在首个网络请求返回前看着空屏。
             waiting();
-            await TranslateAndPresentAsync(captured.PngBytes, originApp).ConfigureAwait(false);
+            await TranslateAndPresentAsync(captured.PngBytes, originApp, _lifetime.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -85,7 +86,7 @@ internal sealed class ImageTranslationCoordinator(
             // 已知的网络/上游错误在上面的分支里已有业务文案；走到这里的是意外异常，
             // 英文异常只进诊断日志，界面上给一句可行动的中文。
             WindowsSelectionCapture.Diag($"image: failed {ex.GetType().Name}: {ex.Message}");
-            reportError("截图翻译遇到意外错误，请重试。");
+            if (isCurrent()) reportError("截图翻译遇到意外错误，请重试。");
         }
         finally
         {
@@ -109,14 +110,14 @@ internal sealed class ImageTranslationCoordinator(
         }
     }
 
-    private async Task TranslateAndPresentAsync(byte[] pngBytes, string originApp)
+    private async Task TranslateAndPresentAsync(byte[] pngBytes, string originApp, CancellationToken token)
     {
         var snapshot = settings();
         var started = Environment.TickCount64;
-        var recognition = ocr.RecognizeAsync(new ImageOcrRequest(pngBytes), _lifetime.Token);
+        var recognition = ocr.RecognizeAsync(new ImageOcrRequest(pngBytes), token);
         // 自动方向等 OCR，指定方向与 OCR 并行；文字翻译不必等译图完成。
-        var imageTask = TranslateImageAsync(pngBytes, snapshot, recognition);
-        var textTask = TranslateRecognizedAsync(recognition, snapshot);
+        var imageTask = TranslateImageAsync(pngBytes, snapshot, recognition, token);
+        var textTask = TranslateRecognizedAsync(recognition, snapshot, token);
         var imageFirst = await Task.WhenAny(imageTask, textTask).ConfigureAwait(false) == imageTask;
 
         if (imageFirst)
@@ -168,7 +169,7 @@ internal sealed class ImageTranslationCoordinator(
     private async Task<ImageTranslationResult> TranslateImageAsync(
         byte[] pngBytes,
         AppSettings settings,
-        Task<ImageOcrResult> ocrTask)
+        Task<ImageOcrResult> ocrTask, CancellationToken token)
     {
         string? sampleText = null;
         if (ImageTranslationPolicy.IsAuto(settings.TargetLanguage))
@@ -180,7 +181,8 @@ internal sealed class ImageTranslationCoordinator(
         var (source, target) = ImageTranslationPolicy.Resolve(settings.SourceLanguage, settings.TargetLanguage, sampleText);
         // Model 留空：设置页里的 Model 是文本模型，图片翻译要用适配器自己的默认模型
         var request = new ImageTranslationRequest(pngBytes, source, target, string.Empty);
-        return await provider.TranslateImageAsync(request, _lifetime.Token).ConfigureAwait(false);
+        EnsureCurrent(token);
+        return await provider.TranslateImageAsync(request, token).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -190,13 +192,21 @@ internal sealed class ImageTranslationCoordinator(
     /// </summary>
     private async Task<(ImageOcrResult Ocr, TranslationResult? Text)> TranslateRecognizedAsync(
         Task<ImageOcrResult> ocrTask,
-        AppSettings settings)
+        AppSettings settings, CancellationToken token)
     {
         var recognized = await ocrTask.ConfigureAwait(false);
         if (!recognized.Succeeded) return (recognized, null);
 
-        var text = await translation.TranslateScreenshotAsync(recognized.Text, settings, _lifetime.Token).ConfigureAwait(false);
+        EnsureCurrent(token);
+        var text = await translation.TranslateScreenshotAsync(recognized.Text, settings, token).ConfigureAwait(false);
         return (recognized, text);
+    }
+
+    // OCR 供应方可能忽略取消信号。旧图片和文字都不能继续使用下一个账号的凭据。
+    private void EnsureCurrent(CancellationToken token)
+    {
+        if (!isCurrent()) throw new OperationCanceledException(token);
+        token.ThrowIfCancellationRequested();
     }
 
     public void Dispose()

@@ -15,12 +15,18 @@ internal static class UiaEditor
     private const int MaxRawDepth = 64;
 
     // 密码标记可能只在复合输入框的外壳上。必须在读取任何选区文字前完成检查。
-    internal static bool IsProtected(AutomationElement element)
+    internal static bool IsProtected(AutomationElement element) => IsProtected(element, out _);
+
+    // 命中浮层可能在校验期间消失。沿同一条原始父链取得实际宿主，不能只凭稍后鼠标底下的窗口认领文字。
+    internal static bool IsProtected(AutomationElement element, out long owner)
     {
+        owner = 0;
         for (var depth = 0; depth < MaxRawDepth && element is not null; depth++)
         {
             var state = element.Current;
             if (state.IsPassword) return true;
+            if (owner == 0 && state.NativeWindowHandle is var handle && handle != 0)
+                owner = RootWindow(handle);
             if (state.ControlType == ControlType.Window) return false;
             element = TreeWalker.RawViewWalker.GetParent(element);
         }

@@ -446,6 +446,24 @@ public class SelectionCoordinatorTests
     }
 
     [Fact]
+    public async Task ReplacementKeepsUpdateBlockedUntilTheCurrentReadFinishes()
+    {
+        using var coordinator = new SelectionCoordinator(new FakeCapture(), new FakePresenter(),
+            new TranslationService(new FakeProvider()), AppSettings.Default);
+        var first = new TaskCompletionSource<CapturedSelection?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = new TaskCompletionSource<CapturedSelection?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Assert.False(coordinator.IsBusy);
+        var previous = coordinator.HandleToolbarAsync(_ => first.Task);
+        var current = coordinator.HandleToolbarAsync(_ => second.Task);
+        first.SetResult(null);
+        await previous;
+        Assert.True(coordinator.IsBusy);
+        second.SetResult(null);
+        await current;
+        Assert.False(coordinator.IsBusy);
+    }
+
+    [Fact]
     public async Task ClosingDuringToolbarReadDismissesResultAndCancelsPendingCopy()
     {
         var presenter = new FakePresenter();

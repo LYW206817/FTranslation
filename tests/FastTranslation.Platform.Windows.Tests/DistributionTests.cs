@@ -16,6 +16,7 @@ public sealed class DistributionTests
     public async Task Opt_out_clears_the_marker_and_retries_without_starting_a_request()
     {
         var capture = new Capture();
+        _store.Set("Enabled", "0");
         using var client = new DistributionClient(_store, capture, _clock);
         _store.Set("FirstOpen", $"{Version}|new|{_attempt:D}");
         client.WindowShown(Version, "manual");
@@ -24,11 +25,18 @@ public sealed class DistributionTests
         Assert.Empty(_store.Pending());
         Assert.True(client.TrySetEnabled(true));
         client.WindowShown(Version, "manual");
-        Assert.Equal(2, _store.Pending().Count);
+        Assert.EndsWith(".active", Assert.Single(_store.Pending()), StringComparison.Ordinal);
+        _store.Set("FirstOpen", $"{Version}|upgrade|{_attempt:D}");
         Assert.True(client.TrySetEnabled(false));
         Assert.Empty(_store.Pending());
         Assert.Null(_store.Get("FirstOpen"));
+        Assert.Equal($"{Version}|{(_clock.Unix + 28_800) / 86_400}", _store.Get("LastSample"));
         await client.FlushAsync(CancellationToken.None);
+        using var restarted = new DistributionClient(_store, capture, _clock);
+        Assert.False(restarted.Enabled);
+        restarted.WindowShown(Version, "update");
+        restarted.UpdateVerified(Version);
+        await restarted.FlushAsync(CancellationToken.None);
         Assert.Empty(capture.Sent);
     }
 
@@ -86,26 +94,41 @@ public sealed class DistributionTests
     }
 
     [Theory]
-    [InlineData(true, 3)]
-    [InlineData(false, 0)]
-    public async Task Silent_upgrade_from_versions_without_statistics_only_reports_after_opt_in(bool allow, int count)
+    [InlineData("new", "setup")]
+    [InlineData("upgrade", "update")]
+    public async Task No_saved_choice_defaults_to_enabled_and_consumes_a_matching_receipt_once(string channel, string launch)
     {
         var capture = new Capture();
+        _store.Set("FirstOpen", $"{Version}|{channel}|{_attempt:D}");
         using var client = new DistributionClient(_store, capture, _clock);
+        Assert.True(client.Enabled);
+        client.WindowShown(Version, launch);
+        client.WindowShown(Version, "manual");
+        await client.FlushAsync(CancellationToken.None);
+        Assert.Equal(2, capture.Sent.Count);
+        var first = Assert.Single(capture.Sent, e => e.GetProperty("kind").GetString() == "firstOpen");
+        Assert.Equal(_attempt, first.GetProperty("attempt").GetGuid());
+        Assert.Equal(channel, first.GetProperty("channel").GetString());
+        Assert.Equal(launch, first.GetProperty("launch").GetString());
+        Assert.Null(_store.Get("FirstOpen"));
+    }
+
+    [Theory]
+    [InlineData(null, 1)]
+    [InlineData("1", 1)]
+    [InlineData("0", 0)]
+    [InlineData("invalid", 0)]
+    public async Task Obsolete_upgrade_offer_never_creates_install_or_first_open_events(string? choice, int samples)
+    {
+        var capture = new Capture();
+        _store.Set("Enabled", choice);
         _store.Set("UpgradeOffer", $"{Version}|{_clock.Unix}");
-        Assert.False(client.HasUpgradeOffer("1.5.16"));
-        Assert.True(client.HasUpgradeOffer(Version));
-        client.ResolveUpgradeOffer(Version, allow);
-        client.ResolveUpgradeOffer(Version, true);
-        Assert.False(client.HasUpgradeOffer(Version));
+        using var client = new DistributionClient(_store, capture, _clock);
         client.WindowShown(Version, "update");
         await client.FlushAsync(CancellationToken.None);
-        Assert.Equal(count, capture.Sent.Count);
-        Assert.DoesNotContain(capture.Sent, x => x.GetProperty("channel").GetString() == "new");
-        if (!allow) return;
-        var pair = capture.Sent.Where(e => e.GetProperty("channel").GetString() == "upgrade").ToList();
-        Assert.Equal(2, pair.Count);
-        Assert.Single(pair.Select(x => x.GetProperty("attempt").GetGuid()).Distinct());
+        Assert.Equal(choice, _store.Get("Enabled"));
+        Assert.Equal(samples, capture.Sent.Count);
+        Assert.All(capture.Sent, e => Assert.Equal("active", e.GetProperty("kind").GetString()));
     }
 
     [Fact]
@@ -148,6 +171,98 @@ public sealed class DistributionTests
         Assert.Single(capture.Sent);
     }
 
+    [Theory]
+    [InlineData("UpgradeOffer")]
+    [InlineData("Pending")]
+    [InlineData("FirstOpen")]
+    public async Task A_partial_opt_out_cannot_replay_old_events_on_reenable(string failingKey)
+    {
+        var capture = new Capture();
+        using (var original = new DistributionClient(_store, new Capture(), _clock))
+        {
+            original.UpdateVerified(Version);
+            _store.Set("FirstOpen", $"{Version}|new|{_attempt:D}");
+            _store.FailRemoval = failingKey;
+            Assert.False(original.TrySetEnabled(false));
+            Assert.False(original.Enabled);
+        }
+        using var restarted = new DistributionClient(_store, capture, _clock);
+        Assert.False(restarted.Enabled);
+        Assert.False(restarted.TrySetEnabled(true));
+        Assert.False(restarted.Enabled);
+        _store.FailRemoval = null;
+        Assert.True(restarted.TrySetEnabled(true));
+        Assert.Empty(_store.Pending());
+        Assert.Null(_store.Get("FirstOpen"));
+        await restarted.FlushAsync(default);
+        Assert.Empty(capture.Sent);
+    }
+
+    [Fact]
+    public async Task Opt_out_interrupts_an_inflight_send_even_when_storage_cleanup_fails()
+    {
+        var capture = new Capture { Hold = true };
+        using var client = new DistributionClient(_store, capture, _clock);
+        client.UpdateVerified(Version);
+        var sending = client.FlushAsync(default);
+        await capture.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        _store.FailRemoval = "UpgradeOffer";
+        Assert.False(client.TrySetEnabled(false));
+        await sending.WaitAsync(TimeSpan.FromSeconds(1));
+        _store.FailRemoval = null;
+        Assert.True(client.TrySetEnabled(false));
+        Assert.Empty(_store.Pending());
+    }
+
+    [Fact]
+    public async Task Opt_out_and_reenable_keep_same_day_sample_deduplication_without_an_identifier()
+    {
+        var capture = new Capture();
+        using (var first = new DistributionClient(_store, capture, _clock))
+        {
+            first.WindowShown(Version, "manual");
+            await first.FlushAsync(default);
+            Assert.Single(capture.Sent);
+            Assert.True(first.TrySetEnabled(false));
+            Assert.Empty(_store.Pending());
+            Assert.True(first.TrySetEnabled(true));
+        }
+        var after = new Capture();
+        using var restarted = new DistributionClient(_store, after, _clock);
+        restarted.WindowShown(Version, "manual");
+        await restarted.FlushAsync(default);
+        Assert.Empty(after.Sent);
+        _clock.Unix += 2;
+        restarted.WindowShown(Version, "auto");
+        await restarted.FlushAsync(default);
+        Assert.Equal("active", Assert.Single(after.Sent).GetProperty("kind").GetString());
+    }
+
+    [Fact]
+    public async Task Returning_to_a_previous_version_after_reenable_does_not_sample_it_twice()
+    {
+        var day = (_clock.Unix + 28_800) / 86_400;
+        _store.Set("LastSample", $"{Version}|{day}");
+        using (var newer = new DistributionClient(_store, new Capture(), _clock))
+        {
+            newer.WindowShown("1.5.16", "update");
+            Assert.Single(_store.Pending());
+            Assert.True(newer.TrySetEnabled(false));
+            Assert.True(newer.TrySetEnabled(true));
+        }
+        var capture = new Capture();
+        using var client = new DistributionClient(_store, capture, _clock);
+        client.WindowShown(Version, "manual");
+        client.WindowShown("1.5.16", "auto");
+        await client.FlushAsync(default);
+        Assert.Empty(capture.Sent);
+        _clock.Unix += 2;
+        client.WindowShown(Version, "manual");
+        await client.FlushAsync(default);
+        Assert.Single(capture.Sent);
+        Assert.Equal($"{Version}|{day + 1}", _store.Get("LastSample"));
+    }
+
     private sealed class Clock : TimeProvider
     {
         public long Unix { get; set; } = new DateTimeOffset(2026, 10, 1, 15, 59, 59, TimeSpan.Zero).ToUnixTimeSeconds();
@@ -156,16 +271,19 @@ public sealed class DistributionTests
 
     private sealed class MemoryStore : IDistributionStorage
     {
+        public string? FailRemoval { get; set; }
         private readonly Dictionary<string, string> _state = new(StringComparer.Ordinal);
         public string? Get(string key) => _state.GetValueOrDefault(key);
         public void Set(string key, string? value)
         {
+            if (value is null && FailRemoval == key) throw new UnauthorizedAccessException();
             if (value is null) _state.Remove(key);
             else _state[key] = value;
         }
         public IReadOnlyList<string> Pending() => _state.Keys.Where(k => k.Contains('.')).ToArray();
         public void ClearPending()
         {
+            if (FailRemoval == "Pending") throw new UnauthorizedAccessException();
             foreach (var key in Pending()) _state.Remove(key);
         }
     }

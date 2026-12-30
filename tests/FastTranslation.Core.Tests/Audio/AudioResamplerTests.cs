@@ -140,6 +140,28 @@ public class AudioResamplerTests
         Assert.Equal(2, tail);
     }
 
+    [Theory]
+    [InlineData(8000)]
+    [InlineData(11025)]
+    [InlineData(12000)]
+    [InlineData(44100)]
+    [InlineData(48000)]
+    public void Interpolation_keeps_the_left_frame_until_the_next_position_passes_it(int rate)
+    {
+        float[] source = [0, 0, 1, -1, 0.25f, 0.125f, -0.5f];
+        var output = Run(new AudioResampler(rate, 1), source, 1);
+        Assert.Equal(Run(new AudioResampler(rate, 1), source, source.Length), output);
+        Assert.Equal((int)Math.Ceiling(source.Length * 16000d / rate) * 2, output.Length);
+        for (var i = 0; i < output.Length / 2; i++)
+        {
+            var position = i * rate / 16000f;
+            var left = (int)position;
+            var right = Math.Min(left + 1, source.Length - 1);
+            var interpolated = source[left] + (source[right] - source[left]) * (position - left);
+            Assert.InRange(Math.Abs(Pcm16(output, i) - (int)Math.Round(interpolated * 32767f)), 0, 1);
+        }
+    }
+
     private static byte[] Run(AudioResampler resampler, float[] input, int chunk)
     {
         var buffer = new List<byte>();

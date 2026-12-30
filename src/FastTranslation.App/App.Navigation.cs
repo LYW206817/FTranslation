@@ -19,6 +19,7 @@ public partial class App
     private bool _hasEnteredSignedInWindow;
     private bool _activateAfterRestore;
     private AccountCoordinator? _account;
+    private long _visibleAccountGeneration;
     private AccountHeartbeat? _heartbeat;
     private HttpClient? _accountHttp;
 
@@ -66,7 +67,8 @@ public partial class App
             _settingsService,
             _secrets,
             _hotkey!,
-            _documents!,
+            _imageHotkey!,
+            CreateDocuments,
             enabled => SetCaptureEnabled(enabled, fromTray: false),
             () => _captureEnabled,
             () => _updates?.CheckAsync(interactive: true) ?? Task.CompletedTask,
@@ -199,6 +201,15 @@ public partial class App
             _ = Dispatcher.BeginInvoke(new Action(OnAccountChanged));
             return;
         }
+        var generation = _account?.SessionGeneration ?? 0;
+        if (_visibleAccountGeneration != generation)
+        {
+            _visibleAccountGeneration = generation;
+            _ = _readAloud?.StopAllAsync();
+            HideSelectionWindows();
+            CancelScreenshot();
+            _mainWindow?.ResetAccountPages();
+        }
         SyncSpeechHistoryOwner();
         var profile = _account?.Session?.Profile;
         _mainWindow?.RefreshAccountStatus(profile?.Email, profile?.PlanDisplay);
@@ -297,13 +308,8 @@ public partial class App
         }
 
         _hasEnteredSignedInWindow = false;
-        _ = _readAloud?.StopAllAsync();
-        // v210: 登出先收尾会话型任务。语音按秒计费、窗口还压在登录窗之上；
-        // 文档会继续跑；截图回包会重新把浮窗盖到登录窗上。
+        // 身份变化时已清理个人页面和截图，登录墙仍负责关闭语音与主窗。
         EndSpeechSession(null);
-        _mainWindow?.CancelDocumentRun();
-        HideSelectionWindows();
-        _imageWindow?.Hide();
         _mainWindow?.SetLoginLocked(true);
         _mainWindow?.Hide();
         ShowAuthWindow();
@@ -326,6 +332,41 @@ public partial class App
         if (window is null) return;
         window.ShowPage(page);
     }
+
+    private bool _elevationPending;
+
+    internal async Task RestartElevatedAsync()
+    {
+        if (_elevationPending || _reallyExiting || WindowPrivilege.IsElevated) return;
+        bool CanRestart() => !_reallyExiting && _startupResolved && _settingsLoaded && !HasPendingWork
+            && _historySaving.IsCompleted && !ClipboardService.HasPendingOperation
+            && _mainWindow is { CanRestartFromSettings: true };
+        _elevationPending = true;
+        try
+        {
+            var result = await ElevationHandoff.RequestAsync(CanRestart);
+            if (_reallyExiting) return;
+            if (result == ElevationResult.Ready)
+            {
+                ExitApp();
+                return;
+            }
+            ToastWindow.Show(result switch
+            {
+                ElevationResult.Canceled => "已取消管理员模式，当前窗口仍可使用。",
+                ElevationResult.Busy => "请先保存设置、处理首页输入并等待正在进行的任务结束，再重新启动。",
+                _ => "未能以当前 Windows 账号启动管理员模式，已保留普通权限窗口。",
+            });
+        }
+        finally { _elevationPending = false; }
+    }
+
+    // 更新窗口下载时全局热键仍可启动翻译。以交接安装包的时刻为准，不能只在弹窗前查一次。
+    private bool HasPendingWork => _speechStarting is not null || _speechCoordinator is not null
+        || !_speechEnding.IsCompleted || _speechWindow is { IsPaused: true }
+        || _imageCoordinator is { IsBusy: true } || _coordinator is { IsBusy: true }
+        || _writeBackCts is not null || _mainWindow is { IsTranslating: true }
+        || _account is { HasPendingNoteWrites: true };
 
     /// <summary>
     /// 「存在新版本」的唯一入口。只有确认过、校验过的下载才会到达调用方，也只有到那时
@@ -351,11 +392,15 @@ public partial class App
         var installer = window.DownloadedPath;
         if (string.IsNullOrEmpty(installer) || _updates is null) return;
 
+        if (HasPendingWork)
+        {
+            NoticeWindow.Show(DialogOwner(), "已暂缓安装", "翻译或保存还未结束。请先完成当前任务，再从设置中检查更新。");
+            return;
+        }
         if (!_updates.ApplyUpdate(manifest, installer, out var error))
         {
             UpdateLog.Write($"apply failed: {error}");
             _tray?.ShowBalloon("更新失败", "无法启动安装程序，请到下载页手动更新。");
         }
-        // ApplyUpdate 成功就已经退出了应用；这之后不会再执行
     }
 }

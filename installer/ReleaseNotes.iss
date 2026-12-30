@@ -4,30 +4,7 @@ const
   ReleaseNotesKey = 'Software\FastTranslation\ReleaseNotes';
 
 var
-  ReleaseNotesUpgrade, LegacyMsiVersion: String;
-
-{ PrepareToInstall 先清理旧 WiX 包，ssInstall 时其卸载登记已不存在。
-  调用方已核对名称和卸载程序，这里还要核对产品编号、发布者和历史版本范围。 }
-procedure RememberLegacyMsi(Root: Integer; ProductCode, Command: String);
-var
-  Key, Publisher, Previous: String;
-  IsMsi: Cardinal;
-  Candidate, Known: Int64;
-begin
-  try
-    Key := UninstallKey + '\' + ProductCode;
-    if (Length(ProductCode) <> 38) or (Pos(Lowercase(ProductCode), Lowercase(Command)) = 0) then Exit;
-    if not RegQueryDWordValue(Root, Key, 'WindowsInstaller', IsMsi) or (IsMsi <> 1) then Exit;
-    if not RegQueryStringValue(Root, Key, 'Publisher', Publisher) or
-       (CompareText(Publisher, '{#AppPublisher}') <> 0) then Exit;
-    if not RegQueryStringValue(Root, Key, 'DisplayVersion', Previous) or
-       (Copy(Previous, 1, 4) <> '1.0.') or not StrToVersion(Previous, Candidate) then Exit;
-    if not StrToVersion(LegacyMsiVersion, Known) or (ComparePackedVersion(Candidate, Known) > 0) then
-      LegacyMsiVersion := Previous;
-  except
-    { 旧版信息不完整时不推断升级，也不影响卸载。 }
-  end;
-end;
+  ReleaseNotesUpgrade: String;
 
 function ReadReleaseNotesUpgrade: String;
 var

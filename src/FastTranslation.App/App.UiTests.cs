@@ -312,9 +312,10 @@ public partial class App
     {
         try
         {
+            var window = EnsureImageWindow();
             if (uitest == "image-loading")
             {
-                _imageWindow?.ShowLoading("截图翻译 · 正在翻译");
+                window.ShowLoading("截图翻译 · 正在翻译");
                 return;
             }
 
@@ -322,13 +323,13 @@ public partial class App
             if (uitest == "image-partial")
             {
                 // 预览图后到时，用户已经可以先修改 OCR 文本。
-                _imageWindow?.ShowResult(null, "截图翻译 · 正在生成译图", SampleLines, false, note, picturePending: true);
+                window.ShowResult(null, "截图翻译 · 正在生成译图", SampleLines, false, note, picturePending: true);
                 return;
             }
 
-            _imageWindow?.ShowResult(BuildSampleCapture(), "截图翻译 · 3 行 · qwen-mt-image", SampleCaptureText, true, note);
+            window.ShowResult(BuildSampleCapture(), "截图翻译 · 3 行 · qwen-mt-image", SampleCaptureText, true, note);
             if (uitest != "image-saved") return;
-            _imageWindow?.MarkSaved();
+            window.MarkSaved();
             ToastWindow.ShowNoteSaved(NoteKind.Word);
         }
         catch (Exception ex) { Trace($"{uitest}: {ex}"); }

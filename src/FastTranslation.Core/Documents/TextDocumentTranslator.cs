@@ -21,6 +21,7 @@ public sealed class TextDocumentTranslator(DocumentFormat format = DocumentForma
 
     public async Task WriteBackAsync(string sourcePath, string outputPath, IReadOnlyList<DocumentSegment> segments, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var builder = new StringBuilder();
         foreach (var segment in segments)
         {
@@ -29,7 +30,9 @@ public sealed class TextDocumentTranslator(DocumentFormat format = DocumentForma
             builder.Append(SegmentTextPolicy.WriteBackText(segment));
         }
         builder.Append('\n');
-        await File.WriteAllTextAsync(outputPath, builder.ToString(), new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+        var bytes = Encoding.UTF8.GetBytes(builder.ToString());
+        await DocumentOutput.WriteNewAsync(outputPath,
+            stream => stream.WriteAsync(bytes, cancellationToken).AsTask(), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

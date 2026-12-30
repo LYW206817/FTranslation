@@ -13,7 +13,7 @@ public sealed partial class LiveTranslationTests
     [InlineData(true)]
     public async Task Standard_flow_forwards_next_source_while_previous_translation_is_blockedAsync(bool preview)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Standard);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -55,7 +55,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_flow_translates_next_stable_opening_before_old_tail_without_another_frameAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Standard);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -93,7 +93,7 @@ public sealed partial class LiveTranslationTests
     [InlineData(true)]
     public async Task Standard_flow_stop_flushes_queued_finals_in_order_with_bounded_graceAsync(bool overloaded)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Standard);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -132,7 +132,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_flow_confirms_finished_after_idle_tail_budget_if_nothing_was_cut_shortAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Standard);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -149,7 +149,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_flow_reserves_space_for_a_preview_tail_when_more_finals_arriveAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Standard);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -192,7 +192,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_flow_completed_tail_releases_capacity_while_older_preview_is_pendingAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Standard);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -234,7 +234,7 @@ public sealed partial class LiveTranslationTests
     [InlineData(false)]
     public async Task Standard_flow_burst_of_short_answers_keeps_the_next_draft_liveAsync(bool blockAll)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Standard);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -267,7 +267,7 @@ public sealed partial class LiveTranslationTests
     [InlineData("error")]
     public async Task Standard_flow_preserves_confirmed_source_on_upstream_failureAsync(string reason)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Standard);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -294,7 +294,7 @@ public sealed partial class LiveTranslationTests
     [InlineData(false)]
     public async Task Standard_flow_stop_settles_first_recovery_while_next_tail_is_pendingAsync(bool recover)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Standard);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);

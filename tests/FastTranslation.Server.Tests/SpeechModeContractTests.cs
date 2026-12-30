@@ -14,7 +14,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Member_quote_uses_the_standard_base_and_the_member_live_rate()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var member = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var ready = await member.GetAsync("/v1/asr/standard");
         Assert.Equal(HttpStatusCode.BadRequest, ready.StatusCode);
@@ -262,7 +262,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_shortens_the_asr_silence_window_only_for_the_streaming_model()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await ConnectAsync(factory, http, "/v1/asr/standard");
@@ -271,22 +271,6 @@ public sealed partial class LiveTranslationTests
         var payload = request.RootElement.GetProperty("payload");
         Assert.Equal("qwen-audio-3.1-asr-flash-streaming", payload.GetProperty("model").GetString());
         Assert.Equal(200, payload.GetProperty("parameters").GetProperty("max_sentence_silence").GetInt32());
-    }
-
-    private static async Task<WebSocket> OpenStandardAsync(LiveFactory factory, HttpClient http, WebSocket model)
-    {
-        var socket = await ConnectAsync(factory, http, "/v1/asr/standard");
-        await socket.SendTextAsync("""{"type":"start","sampleRate":16000,"targetLanguage":"zh"}""");
-        await ReadStandardActionAsync(model, "run-task");
-        await model.SendTextAsync("""{"header":{"event":"task-started"}}""");
-        await ReceiveAsync(socket, "ready");
-        return socket;
-    }
-
-    private static async Task ReadStandardActionAsync(WebSocket model, string action)
-    {
-        using var frame = JsonDocument.Parse(await model.ReceiveTextAsync().WaitAsync(TimeSpan.FromSeconds(5)));
-        Assert.Equal(action, frame.RootElement.GetProperty("header").GetProperty("action").GetString());
     }
 
     private static async Task<OrderDto> OpenOrderAsync(HttpClient http, string plan)
@@ -311,9 +295,6 @@ public sealed partial class LiveTranslationTests
         using var response = await http.SendAsync(confirm);
         response.EnsureSuccessStatusCode();
     }
-
-    private static async Task<UsageDto> UsageAsync(HttpClient http) =>
-        (await http.GetFromJsonAsync<UsageDto>("/api/v1/account/usage"))!;
 
     private static async Task CompleteStandardSessionAsync(LiveFactory factory, HttpClient http)
     {

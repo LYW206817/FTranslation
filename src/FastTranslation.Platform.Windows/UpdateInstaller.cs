@@ -143,12 +143,8 @@ public static class UpdateInstaller
     public sealed record DownloadResult(bool Success, string? Path, string Detail);
 
     /// <summary>
-    /// 下载并校验安装包。先按并行字节区间尝试清单里的 URL，因为大陆到
-    /// github.com 的单条 TCP 连接被限速，远低于同一链路走多个套接字
-    /// 能拿到的带宽；若服务器不支持区间请求或没能收敛，再像以前那样
-    /// 逐个尝试各镜像。校验失败的候选直接丢弃，不予信任——
-    /// 一个会改写字节的代理，绝不能借它把可执行文件
-    /// 递到用户手里。
+    /// 下载并校验安装包。进度以当前候选文件的完整比例计，分段内续传不回退。
+    /// 放弃半成品改下整包时从零重新计量，只有校验并保存成功才报告 1。
     /// </summary>
     public static Task<DownloadResult> DownloadAsync(
         HttpClient http,
@@ -157,13 +153,8 @@ public static class UpdateInstaller
         CancellationToken cancellationToken) =>
         DownloadAsync(http, manifest, progress, cancellationToken, UpdatesDirectory, UpdateLog.Write);
 
-    internal static async Task<DownloadResult> DownloadAsync(
-        HttpClient http,
-        UpdateManifest manifest,
-        IProgress<double>? progress,
-        CancellationToken cancellationToken,
-        string outputDirectory,
-        Action<string>? log = null)
+    internal static async Task<DownloadResult> DownloadAsync(HttpClient http, UpdateManifest manifest,
+        IProgress<double>? progress, CancellationToken cancellationToken, string outputDirectory, Action<string>? log = null)
     {
         Directory.CreateDirectory(outputDirectory);
 
@@ -171,62 +162,28 @@ public static class UpdateInstaller
         var partPath = Path.Combine(outputDirectory, fileName + ".part");
         var finalPath = Path.Combine(outputDirectory, fileName);
         var failures = new List<string>();
+        var receivedProgress = new ProgressAggregator(manifest.SizeBytes, progress);
 
-        // 先试分段，且只对清单里的原始 URL：记录下来的吞吐是在直连主机上
-        // 测的，重新探测代理会多出一跳没人测过的链路。
-        if (await TrySegmentedAsync(http, manifest, partPath, finalPath, progress, failures, log, cancellationToken)
-                .ConfigureAwait(false))
+        if (await TrySegmentedAsync(http, manifest, partPath, finalPath, receivedProgress, failures, log, cancellationToken)
+            .ConfigureAwait(false))
         {
             progress?.Report(1);
             return new DownloadResult(true, finalPath, $"{manifest.DownloadUrl} (segmented)");
         }
 
-        // 对 github.com，MirrorCandidates 已经会先返回代理、再返回直连主机，
-        // 其他主机则不加代理。在这里再重排，只会把一个非 GitHub URL 塞进
-        // 根本无法服务它的代理，白白烧掉唯一可能成功的候选。
-        var candidates = MirrorCandidates(manifest.DownloadUrl);
-
-        foreach (var candidate in candidates)
+        foreach (var candidate in MirrorCandidates(manifest.DownloadUrl))
         {
             try
             {
-                if (File.Exists(finalPath)) File.Delete(finalPath);
-
-                using (var request = new HttpRequestMessage(HttpMethod.Get, candidate))
-                using (var response = await http
-                           .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                           .ConfigureAwait(false))
-                {
-                    if (!response.IsSuccessStatusCode)
-                    {
-                        failures.Add($"{candidate} -> HTTP {(int)response.StatusCode}");
-                        continue;
-                    }
-
-                    var total = response.Content.Headers.ContentLength ?? manifest.SizeBytes;
-                    await using var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-                    await using var target = File.Create(partPath);
-
-                    var buffer = new byte[81920];
-                    long received = 0;
-                    int read;
-                    while ((read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
-                    {
-                        await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                        received += read;
-                        if (total > 0) progress?.Report(Math.Clamp(received / (double)total, 0, 1));
-                    }
-                }
-
-                if (!VerifyDownload(partPath, manifest.Sha256, manifest.SizeBytes, out var reason))
+                receivedProgress.BeginWholeFile();
+                await DownloadWholeAsync(http, candidate, partPath, receivedProgress, cancellationToken).ConfigureAwait(false);
+                if (!TryCommitDownload(manifest, partPath, finalPath, out var reason, cancellationToken))
                 {
                     failures.Add($"{candidate} -> {reason}");
                     TryDelete(partPath);
                     continue;
                 }
 
-                cancellationToken.ThrowIfCancellationRequested();
-                File.Move(partPath, finalPath, overwrite: true);
                 progress?.Report(1);
                 return new DownloadResult(true, finalPath, candidate);
             }
@@ -241,8 +198,39 @@ public static class UpdateInstaller
                 TryDelete(partPath);
             }
         }
-
         return new DownloadResult(false, null, string.Join(" | ", failures));
+    }
+
+    private static bool TryCommitDownload(UpdateManifest manifest, string partPath, string finalPath,
+        out string reason, CancellationToken cancellationToken)
+    {
+        if (!VerifyDownload(partPath, manifest.Sha256, manifest.SizeBytes, out reason)) return false;
+        cancellationToken.ThrowIfCancellationRequested();
+        File.Move(partPath, finalPath, overwrite: true);
+        return true;
+    }
+
+    private static async Task DownloadWholeAsync(HttpClient http, string candidate, string partPath,
+        ProgressAggregator progress, CancellationToken cancellationToken)
+    {
+        using var response = await http.GetAsync(candidate, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException($"HTTP {(int)response.StatusCode}");
+
+        var timeout = ReadTimeout(http);
+        await using var source = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        await using var target = File.Create(partPath);
+        var buffer = new byte[81920];
+        long received = 0;
+        int read;
+        while ((read = await ReadWithTimeoutAsync(source, buffer, timeout, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            if (read > progress.TotalLength - received) throw new InvalidDataException("size exceeds manifest");
+            await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+            received += read;
+            progress.ReportBytes(received);
+        }
     }
 
     /// <summary>
@@ -256,7 +244,7 @@ public static class UpdateInstaller
         UpdateManifest manifest,
         string partPath,
         string finalPath,
-        IProgress<double>? progress,
+        ProgressAggregator progress,
         List<string> failures,
         Action<string>? log,
         CancellationToken cancellationToken)
@@ -266,63 +254,11 @@ public static class UpdateInstaller
 
         try
         {
-            // 一次 1 字节的探测同时回答两个问题：忽略 Range 的服务器或代理
-            // 在这里会回 200，而 Content-Range 里带着各段必须凑齐的总长度。
-            // 这个长度也就是实测的 Content-Length，清单里的尺寸必须与它一致，
-            // 这样过期的清单不会拼出一个尺寸不符的文件。
-            using (var probeRequest = new HttpRequestMessage(HttpMethod.Get, manifest.DownloadUrl))
-            {
-                probeRequest.Headers.Range = new RangeHeaderValue(0, 0);
-                using var probe = await http
-                    .SendAsync(probeRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                    .ConfigureAwait(false);
-                if (probe.StatusCode != HttpStatusCode.PartialContent)
-                    return AbandonSegmented(failures, manifest.DownloadUrl, partPath, log,
-                        $"probe HTTP {(int)probe.StatusCode} instead of 206");
-
-                var serverLength = probe.Content.Headers.ContentRange?.Length;
-                if (serverLength != manifest.SizeBytes)
-                    return AbandonSegmented(failures, manifest.DownloadUrl, partPath, log,
-                        $"probe length {serverLength?.ToString() ?? "unknown"} != manifest {manifest.SizeBytes}");
-            }
-
-            if (File.Exists(finalPath)) File.Delete(finalPath);
-
-            // 先 SetLength 把文件定好大小，这样每段都写进一个已定尺寸的文件，
-            // 文件里始终只有最终字节数——不需要追加记账，内存也有界。
-            var aggregated = new ProgressAggregator(manifest.SizeBytes, progress);
-            var segmentFailures = new ConcurrentBag<string>();
-            // 定尺寸和写入共用一个句柄，并在回读文件前关闭：
-            // 写入句柄留着不关，SHA256 校验和最后的移动都会因共享冲突失败。
-            using (var handle = File.OpenHandle(
-                partPath, FileMode.Create, FileAccess.Write, FileShare.Read, FileOptions.Asynchronous))
-            {
-                // 写最后一个字节就是预分配；覆盖它的那段会重写它，
-                // 所以文件里始终只有最终字节数，也不需要追加记账。
-                await RandomAccess
-                    .WriteAsync(handle, new byte[1], manifest.SizeBytes - 1, cancellationToken)
-                    .ConfigureAwait(false);
-
-                var segments = new Task[plan.Count];
-                for (var i = 0; i < plan.Count; i++)
-                {
-                    var segment = plan[i];
-                    segments[i] = Task.Run(
-                        () => DownloadSegmentAsync(http, manifest.DownloadUrl, handle, segment, aggregated, segmentFailures, cancellationToken),
-                        cancellationToken);
-                }
-                await Task.WhenAll(segments).ConfigureAwait(false);
-            }
-
-            if (!segmentFailures.IsEmpty)
-                return AbandonSegmented(failures, manifest.DownloadUrl, partPath, log, string.Join(", ", segmentFailures));
-
-            if (!VerifyDownload(partPath, manifest.Sha256, manifest.SizeBytes, out var reason))
-                return AbandonSegmented(failures, manifest.DownloadUrl, partPath, log, reason);
-
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Move(partPath, finalPath, overwrite: true);
-            return true;
+            var failure = await ProbeRangesAsync(http, manifest, cancellationToken).ConfigureAwait(false)
+                ?? await WriteSegmentsAsync(http, manifest, plan, partPath, progress, cancellationToken).ConfigureAwait(false);
+            if (failure is not null) return AbandonSegmented(failures, manifest.DownloadUrl, partPath, log, failure);
+            return TryCommitDownload(manifest, partPath, finalPath, out var reason, cancellationToken)
+                || AbandonSegmented(failures, manifest.DownloadUrl, partPath, log, reason);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -333,6 +269,45 @@ public static class UpdateInstaller
         {
             return AbandonSegmented(failures, manifest.DownloadUrl, partPath, log, $"{ex.GetType().Name}: {ex.Message}");
         }
+    }
+
+    private static async Task<string?> ProbeRangesAsync(HttpClient http, UpdateManifest manifest,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, manifest.DownloadUrl);
+        request.Headers.Range = new RangeHeaderValue(0, 0);
+        using var probe = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .ConfigureAwait(false);
+        if (probe.StatusCode != HttpStatusCode.PartialContent)
+            return $"probe HTTP {(int)probe.StatusCode} instead of 206";
+
+        var range = probe.Content.Headers.ContentRange;
+        return MatchesRange(range, 0, 0, manifest.SizeBytes)
+            ? null : $"probe Content-Range {range} inconsistent with manifest {manifest.SizeBytes}";
+    }
+
+    private static bool MatchesRange(ContentRangeHeaderValue? range, long from, long to, long size) =>
+        range?.From == from && range.To == to && range.Length == size
+        && string.Equals(range.Unit, "bytes", StringComparison.OrdinalIgnoreCase);
+
+    // 先预分配再并行写入。所有分段退出并关闭写句柄后，调用方才能回读校验或安全回退。
+    private static async Task<string?> WriteSegmentsAsync(HttpClient http, UpdateManifest manifest,
+        IReadOnlyList<(long Start, long Length)> plan, string partPath, ProgressAggregator progress,
+        CancellationToken cancellationToken)
+    {
+        var failures = new ConcurrentBag<string>();
+        using var handle = File.OpenHandle(partPath, FileMode.Create, FileAccess.Write, FileShare.Read, FileOptions.Asynchronous);
+        await RandomAccess.WriteAsync(handle, new byte[1], manifest.SizeBytes - 1, cancellationToken).ConfigureAwait(false);
+        var segments = new Task[plan.Count];
+        for (var i = 0; i < plan.Count; i++)
+        {
+            var segment = plan[i];
+            segments[i] = Task.Run(
+                () => DownloadSegmentAsync(http, manifest.DownloadUrl, handle, segment, progress, failures, cancellationToken),
+                cancellationToken);
+        }
+        await Task.WhenAll(segments).ConfigureAwait(false);
+        return failures.IsEmpty ? null : string.Join(", ", failures);
     }
 
     /// <summary>
@@ -366,8 +341,8 @@ public static class UpdateInstaller
             {
                 // 重试从停下的字节继续，所以一次套接字重置只多一个短请求，
                 // 而不是整段重来
-                written += await ReadSegmentAsync(http, url, handle, segment, written, progress, cancellationToken)
-                    .ConfigureAwait(false);
+                await ReadSegmentAsync(http, url, handle, segment.Start + written, segment.Start + segment.Length - 1,
+                    progress.TotalLength, Commit, cancellationToken).ConfigureAwait(false);
                 return;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -380,20 +355,20 @@ public static class UpdateInstaller
             }
         }
         failures.Add($"range {segment.Start}+{segment.Length}: {lastError}");
+
+        // 只有本段的单一写入者推进游标。连接随后断开也不丢失已写入的偏移。
+        void Commit(int bytes)
+        {
+            written += bytes;
+            progress.Advance(bytes);
+        }
     }
 
-    private static async Task<long> ReadSegmentAsync(
-        HttpClient http,
-        string url,
-        SafeFileHandle handle,
-        (long Start, long Length) segment,
-        long alreadyWritten,
-        ProgressAggregator progress,
-        CancellationToken cancellationToken)
+    private static async Task ReadSegmentAsync(
+        HttpClient http, string url, SafeFileHandle handle, long from, long to, long totalLength,
+        Action<int> commit, CancellationToken cancellationToken)
     {
-        var from = segment.Start + alreadyWritten;
-        var to = segment.Start + segment.Length - 1;
-        if (from > to) return 0;
+        if (from > to) return;
 
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Range = new RangeHeaderValue(from, to);
@@ -403,6 +378,9 @@ public static class UpdateInstaller
         if (response.StatusCode != HttpStatusCode.PartialContent)
             throw new HttpRequestException($"range {from}-{to} -> HTTP {(int)response.StatusCode}");
 
+        if (!MatchesRange(response.Content.Headers.ContentRange, from, to, totalLength))
+            throw new HttpRequestException($"range {from}-{to} returned an inconsistent Content-Range");
+        var timeout = ReadTimeout(http);
         var expected = to - from + 1;
         var buffer = new byte[81920];
         long written = 0;
@@ -412,18 +390,19 @@ public static class UpdateInstaller
         while (written < expected)
         {
             var wanted = (int)Math.Min(buffer.Length, expected - written);
-            var read = await source.ReadAsync(buffer.AsMemory(0, wanted), cancellationToken).ConfigureAwait(false);
+            var read = await ReadWithTimeoutAsync(source, buffer.AsMemory(0, wanted), timeout, cancellationToken)
+                .ConfigureAwait(false);
             if (read == 0) throw new EndOfStreamException($"range {from}-{to} ended at {written}");
 
             await RandomAccess.WriteAsync(handle, buffer.AsMemory(0, read), from + written, cancellationToken)
                 .ConfigureAwait(false);
             written += read;
             windowBytes += read;
-            progress.Advance(read);
+            commit(read);
 
             // 一条活着但爬得极慢的连接远不如一条新连接：丢掉它，
             // 在新连接上从这个字节续传，而不是干等。
-            if (Stopwatch.GetElapsedTime(windowStart) < StallWindow) continue;
+            if (written == expected || Stopwatch.GetElapsedTime(windowStart) < StallWindow) continue;
             if (windowBytes < StallFloorBytes)
                 throw new IOException(
                     $"range {from}-{to} stalled at {written} ({windowBytes} B in {StallWindow.TotalSeconds:F0} s)");
@@ -431,28 +410,58 @@ public static class UpdateInstaller
             windowStart = Stopwatch.GetTimestamp();
             windowBytes = 0;
         }
-        return written;
     }
 
-    /// <summary>把各段的字节数汇总成一个单调递增的 0..1 进度。</summary>
+    private static TimeSpan ReadTimeout(HttpClient http) =>
+        http.Timeout > TimeSpan.Zero && http.Timeout < StallWindow ? http.Timeout : StallWindow;
+
+    // ResponseHeadersRead 返回后 HttpClient 的超时不再覆盖正文。只对单次无进展读取计时，
+    // 不限制整份安装包的总时长。调用方取消必须按取消退出，不能被误判成一次可重试的断流。
+    private static async ValueTask<int> ReadWithTimeoutAsync(Stream stream, Memory<byte> buffer,
+        TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        using var read = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        read.CancelAfter(timeout);
+        try
+        {
+            var pending = stream.ReadAsync(buffer, read.Token);
+            if (pending.IsCompletedSuccessfully) return pending.Result;
+            return await pending.AsTask().WaitAsync(read.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested && read.IsCancellationRequested)
+        {
+            throw new TimeoutException("Timed out waiting for update data.", ex);
+        }
+    }
+
+    /// <summary>当前文件已写入的进度。校验并移动成功后才由调用者报告 100%。</summary>
     private sealed class ProgressAggregator(long totalLength, IProgress<double>? progress)
     {
-        private readonly object _gate = new();
+        private readonly Lock _gate = new();
         private long _received;
         private double _reported;
+        internal long TotalLength => totalLength;
 
-        public void Advance(long bytes)
+        // 调用时所有分段都已退出，旧文件也已经放弃。保留旧高水位会让新下载一直显示 99% 和零速率。
+        public void BeginWholeFile()
         {
-            var done = Interlocked.Add(ref _received, bytes);
-            if (progress is null) return;
+            if (_reported == 0) return;
+            _reported = 0;
+            progress?.Report(0);
+        }
 
-            var value = Math.Clamp(done / (double)totalLength, 0, 1);
+        public void Advance(long bytes) => ReportBytes(Interlocked.Add(ref _received, bytes));
+
+        public void ReportBytes(long received)
+        {
+            if (progress is null || totalLength <= 0) return;
+            var value = Math.Min(0.99, received / (double)totalLength);
             lock (_gate)
             {
                 if (value <= _reported) return;
                 _reported = value;
+                progress.Report(value);
             }
-            progress.Report(value);
         }
     }
 

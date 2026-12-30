@@ -25,6 +25,9 @@ public partial class MainPage : UserControl
     private TranslationResult? _lastResult;
     private long _resultGeneration;
 
+    internal bool IsTranslating => _translateCts is not null;
+    internal bool HasInput => InputBox.Text.Length > 0;
+
     /// <summary>「配置 Key」需要设置页，但页面不能自己切换页面。</summary>
     public event Action? SettingsRequested;
 
@@ -58,8 +61,17 @@ public partial class MainPage : UserControl
         }
         RefreshTargetLanguage();
         ModelLabel.Text = _settings().Model;
-        HotkeyHint.Text = "划词热键 " + _settings().Hotkey;
         RefreshKeyStatus();
+    }
+
+    internal void RefreshHotkeys(bool imageRegistered)
+    {
+        var settings = _settings();
+        var imageKey = imageRegistered ? settings.ImageHotkey : "快捷键未生效";
+        HotkeyHint.Text = $"划词 {settings.Hotkey}     截图翻译 {imageKey}";
+        ScreenshotButton.ToolTip = imageRegistered
+            ? $"选取屏幕区域翻译（{imageKey}）"
+            : $"截图快捷键 {settings.ImageHotkey} 未生效，请到设置中更换";
     }
 
     internal void RefreshTargetLanguage()
@@ -118,6 +130,7 @@ public partial class MainPage : UserControl
         var text = InputBox.Text;
         if (string.IsNullOrWhiteSpace(text)) return;
 
+        var generation = _account.SessionGeneration;
         BeginTranslation();
         using var cts = new CancellationTokenSource();
         var previous = Interlocked.Exchange(ref _translateCts, cts);
@@ -128,7 +141,7 @@ public partial class MainPage : UserControl
         try
         {
             var result = await _translation.TranslateAsync(text, _settings(), cts.Token);
-            if (cts.Token.IsCancellationRequested) return;
+            if (cts.IsCancellationRequested || generation != _account.SessionGeneration) return;
             if (!result.Succeeded)
             {
                 ShowTranslationError(result.Error?.Message ?? "翻译失败");
@@ -148,13 +161,14 @@ public partial class MainPage : UserControl
         catch (Exception)
         {
             // async void 的异常会直接终结 UI 线程；翻译链路失败只该毁掉这一次结果。
-            ShowTranslationError("翻译失败，请稍后再试");
+            if (!cts.IsCancellationRequested && generation == _account.SessionGeneration)
+                ShowTranslationError("翻译失败，请稍后再试");
         }
         finally
         {
             // v253：连续翻译时曾反复取消已释放的请求。只撤下本次登记，不能清掉后来的请求。
-            Interlocked.CompareExchange(ref _translateCts, null, cts);
-            TranslateButton.IsEnabled = !string.IsNullOrWhiteSpace(InputBox.Text);
+            if (ReferenceEquals(Interlocked.CompareExchange(ref _translateCts, null, cts), cts))
+                TranslateButton.IsEnabled = !string.IsNullOrWhiteSpace(InputBox.Text);
         }
     }
 
@@ -181,6 +195,17 @@ public partial class MainPage : UserControl
         ResultBlock.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
         ClearResultButton.IsEnabled = true;
         UpdateClearAvailability();
+    }
+
+    /// <summary>注销也要清理 WPF 的撤销栈，避免另一账号用 Ctrl+Z 恢复原文。</summary>
+    internal void ResetForAccountChange()
+    {
+        CancelTranslation();
+        var undo = InputBox.IsUndoEnabled;
+        InputBox.IsUndoEnabled = false;
+        InputBox.Clear();
+        InputBox.IsUndoEnabled = undo;
+        ResetResult();
     }
 
     private void ClearInputButton_Click(object sender, RoutedEventArgs e)

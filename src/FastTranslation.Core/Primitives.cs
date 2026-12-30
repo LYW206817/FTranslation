@@ -30,12 +30,24 @@ public sealed record CapturedSelection(
     /// <summary>识别到了编辑区，但还没有可复核的单一选区。结果卡保留禁用的写回入口。</summary>
     public bool IsUnverifiedEditor { get; init; }
 
+    /// <summary>Windows 来源进程。窗口句柄可以被系统复用，已知的进程身份在补读前后都必须一致。</summary>
+    public uint SourceProcessId { get; init; }
+
+    /// <summary>只有明确操作才展示失败原因。无法验证身份的结果不能用来模拟复制。</summary>
+    public CaptureEmptyReason? Failure { get; init; }
+
     /// <summary>仅有剪贴板文本、控件标识或窗口句柄中的一项，均不足以允许写回。</summary>
-    public bool CanWriteBack => IsWritable && !IsUnverifiedEditor && Method == CaptureMethod.UiAutomation
+    public bool CanWriteBack => IsWritable && !IsUnverifiedEditor && ReadOnlyHitRuntimeId is null && Method == CaptureMethod.UiAutomation
         && SourceWindowHandle != 0 && SourceElementRuntimeId is { Length: > 0 } && Text.Length > 0;
 
     /// <summary>拖选后需要重读或整理 PDF 时保留的按下位置（物理像素），与本次 Anchor 配对。</summary>
     public ScreenPoint? DragStart { get; init; }
+
+    /// <summary>只读文档补读时记录手势命中的节点或空白层。重读必须同时匹配两层身份，不能用于模拟复制。</summary>
+    public int[]? ReadOnlyHitRuntimeId { get; init; }
+
+    /// <summary>非文本光标触发的划选在二次读取时仍需验证原落点，不能仅凭相同文档接受别处选区。</summary>
+    public bool RequiresTextTarget { get; init; }
 
     public static CapturedSelection Empty(ScreenPoint anchor) => new(
         string.Empty, Array.Empty<ScreenRect>(), anchor, CaptureMethod.UiAutomation,

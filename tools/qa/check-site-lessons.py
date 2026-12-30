@@ -1,6 +1,7 @@
 """本地官网交互回归。用已安装的 Playwright、Pillow 和浏览器运行，不启服务、不访问生产地址。"""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from io import BytesIO
 from itertools import combinations
@@ -375,26 +376,39 @@ def check_motion(page):
     print(f"普通动效 {page.viewport_size['width']}px，采样 {frames} 帧，正文最低不透明度 1，位移 < 0.5px")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--browser", choices=("chromium", "chrome", "firefox"), default="chromium")
-    args = parser.parse_args()
-    check_resources()
+def check_browser(name, layouts, motions):
+    # Playwright 对象不跨线程共享，每组单独启动无界面浏览器。
     with sync_playwright() as tools:
-        browser = (tools.chromium.launch(channel="chrome") if args.browser == "chrome"
-                   else getattr(tools, args.browser).launch())
-        for w, h, js in [(1366, 864, True), (1024, 768, True), (390, 844, True), (320, 740, True), (390, 844, False)]:
+        browser = tools.chromium.launch(channel="chrome") if name == "chrome" else getattr(tools, name).launch()
+        for w, h, js in layouts:
             page = browser.new_page(viewport={"width": w, "height": h}, reduced_motion="reduce",
                                     offline=True, java_script_enabled=js, has_touch=w <= 390)
             check_page(page, w, h, js)
             page.close()
-            print(f"{args.browser} {w}x{h} JS={js} OK")
-        for width, height in [(1366, 860), (390, 844)]:
+            print(f"{name} {w}x{h} JS={js} OK")
+        for width, height in motions:
             page = browser.new_page(viewport={"width": width, "height": height}, reduced_motion="no-preference",
                                     offline=True, has_touch=width <= 390)
             check_motion(page)
             page.close()
         browser.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--browser", choices=("chromium", "chrome", "firefox"), default="chromium")
+    parser.add_argument("--parallel", action="store_true", help="使用两个独立浏览器并行执行全部场景")
+    args = parser.parse_args()
+    check_resources()
+    layouts = [(1366, 864, True), (1024, 768, True), (390, 844, True), (320, 740, True), (390, 844, False)]
+    motions = [(1366, 860), (390, 844)]
+    if not args.parallel:
+        check_browser(args.browser, layouts, motions)
+        return
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        animation = pool.submit(check_browser, args.browser, layouts[3:], motions)
+        check_browser(args.browser, layouts[:3], ())
+        animation.result()
 
 
 if __name__ == "__main__":

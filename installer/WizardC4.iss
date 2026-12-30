@@ -245,6 +245,7 @@ begin
   StatisticsChoice.Checked := StatisticsEnabled;
 #else
   StartupChoice.Checked := PreviouslyChecked(Tasks, 'autostart');
+  StatisticsChoice.Checked := True;
 #endif
 end;
 
@@ -272,7 +273,7 @@ begin
   Browse := NewButton('更改', 407, 213, 65, 29, @BrowseClick);
   DesktopChoice := NewChoice('创建桌面快捷方式', 46, 271, 160, DesktopText);
   StartupChoice := NewChoice('开机自动启动', 217, 271, 150, StartupText);
-  StatisticsChoice := NewChoice('允许匿名统计安装、升级及启动情况（设置中可关闭）', 46, 301, 440, StatisticsText);
+  StatisticsChoice := NewChoice('匿名统计安装、升级及启动情况（设置中可关闭）', 46, 301, 440, StatisticsText);
   WarningText := NewText('安装时会关闭 Fast Translation，请先保存工作。', 46, 335, 432, 24, 13, False);
   LoadChoices;
 end;
@@ -465,7 +466,7 @@ begin
     if (Pos('/TASKS=', Arg) = 1) or (Pos('/LOADINF=', Arg) = 1) then Exit;
     if Pos('/MERGETASKS=', Arg) <> 1 then Continue;
     if Task = '' then Exit;
-    { 仅覆盖其他任务时，仍须继承自启的实际状态。 }
+    { 仅覆盖其他任务时，仍须继承自启和匿名统计各自的实际状态。 }
     Items := Copy(Arg, Length('/MERGETASKS=') + 1, Length(Arg));
     if PreviouslyChecked(Items, Task) or PreviouslyChecked(Items, '!' + Task) then Exit;
   end;
@@ -524,6 +525,7 @@ begin
 #ifdef C4Preview
   UpdateActive := CmdLineParamExists('/UPDATEUI');
 #else
+  CaptureStatisticsPreference;
   UpdateActive := WizardSilent and (UpdatePid <> 0) and not CmdLineParamExists('/VERYSILENT');
 #endif
   if UpdateActive then WizardForm.FilenameLabel.Visible := False;
@@ -559,7 +561,7 @@ begin
 #endif
 #ifndef C4Preview
   if (PageID = wpSelectTasks) and not C4Active then begin
-    if not HasTaskOverrides('') then ChooseTask('statistics', StatisticsEnabled);
+    if not HasTaskOverrides('statistics') then ChooseTask('statistics', StatisticsEnabled);
     if not HasTaskOverrides('autostart') then ChooseTask('autostart', AutoStartEnabled);
   end;
 #endif

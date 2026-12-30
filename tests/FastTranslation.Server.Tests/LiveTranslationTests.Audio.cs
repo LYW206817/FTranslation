@@ -7,12 +7,12 @@ using Xunit;
 
 namespace FastTranslation.Server.Tests;
 
-public sealed partial class LiveTranslationTests
+public sealed partial class LiveTranslationSwitchTests(LiveTranslationTestBase.SpeechHost fixture) : LiveTranslationTestBase(fixture)
 {
     [Fact]
     public async Task Music_bass_is_reduced_without_dropping_the_voice_band_or_adding_audio()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ReadyAsync(factory, http);
@@ -29,7 +29,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Stalled_speech_recovers_in_place_and_normal_sound_returns_after_caption_progress()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ReadyAsync(factory, http);
@@ -57,7 +57,7 @@ public sealed partial class LiveTranslationTests
     [InlineData(false)]
     public async Task Late_text_and_replayed_turns_do_not_interfere_with_a_silent_first_caption(bool replay)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ReadyAsync(factory, http);
@@ -131,37 +131,6 @@ public sealed partial class LiveTranslationTests
         Assert.True(BinaryPrimitives.ReadInt16LittleEndian(clean.AsSpan(6)) > 24000);
         Assert.True(BinaryPrimitives.ReadInt16LittleEndian(clean.AsSpan(20)) < -24000);
         Assert.Equal(Tone(0, 31000)[8000..], clean[8000..]);
-    }
-
-    private static async Task<byte[]> ForwardAsync(WebSocket socket, WebSocket upstream, byte[] pcm)
-    {
-        await socket.SendBinaryAsync(pcm);
-        var frame = await ReceiveAsync(upstream, "input_audio_buffer.append");
-        var sent = frame.GetProperty("audio").GetBytesFromBase64();
-        Assert.Equal(pcm.Length, sent.Length);
-        return sent;
-    }
-
-    private static async Task FinishLiveAsync(WebSocket socket, WebSocket upstream, int seconds)
-    {
-        await socket.SendTextAsync("""{"type":"stop"}""");
-        await ReceiveAsync(upstream, "session.finish");
-        await upstream.SendTextAsync("""{"type":"session.finished"}""");
-        if (seconds > 0)
-            Assert.Equal(seconds, (await ReceiveAsync(socket, "usage")).GetProperty("seconds").GetInt32());
-        await ReceiveAsync(socket, "finished");
-    }
-
-    private static byte[] Tone(int bass, int voice)
-    {
-        var pcm = new byte[32000];
-        for (var i = 0; i < 16000; i++)
-        {
-            var phase = 2 * Math.PI * i / 16000;
-            var sample = bass * Math.Sin(phase * 80) + voice * Math.Sin(phase * 1200);
-            BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(i * 2), (short)sample);
-        }
-        return pcm;
     }
 
     private static double Amplitude(byte[] pcm, int hz)

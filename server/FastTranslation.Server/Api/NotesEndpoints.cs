@@ -53,19 +53,7 @@ public static class NotesEndpoints
 
         var dictionaryJson = ReadDictionarySnapshot(request.Dictionary);
 
-        // 双击「保存」会重复提交；已有词条不占新名额，所以先查重再检查上限。
-        if (store.FindLive(userId, kind, source) is { } existing)
-        {
-            var saved = BackfillDictionary(store, userId, existing, dictionaryJson);
-            return Results.Ok(ToDto(saved));
-        }
-
-        if (store.CountLive(userId) >= NoteStore.MaxNotesPerAccount)
-        {
-            return Results.Json(new ErrorResponse("notes_limit_reached"), statusCode: StatusCodes.Status409Conflict);
-        }
-
-        var created = store.Create(
+        var saved = store.Save(
             userId,
             kind,
             source,
@@ -76,7 +64,9 @@ public static class NotesEndpoints
             request.OriginApp ?? string.Empty,
             dictionaryJson);
 
-        return Results.Ok(ToDto(created));
+        return saved is null
+            ? Results.Json(new ErrorResponse("notes_limit_reached"), statusCode: StatusCodes.Status409Conflict)
+            : Results.Ok(ToDto(saved));
     }
 
     private static string LanguageOrAuto(string? language) => string.IsNullOrWhiteSpace(language) ? "auto" : language;
@@ -87,13 +77,6 @@ public static class NotesEndpoints
         if (value is not { ValueKind: JsonValueKind.Object } dictionary) return string.Empty;
         var json = dictionary.GetRawText();
         return json.Length <= MaxDictionaryChars ? json : string.Empty;
-    }
-
-    private static NoteRecord BackfillDictionary(NoteStore store, Guid userId, NoteRecord existing, string dictionaryJson)
-    {
-        // v105：老词条没有词性信息，重新保存只补缺失的快照，不覆盖已有词典或译文。
-        if (existing.DictionaryJson.Length > 0 || dictionaryJson.Length == 0) return existing;
-        return store.SetDictionary(userId, existing.Id, dictionaryJson) ?? existing;
     }
 
     private static IResult List(

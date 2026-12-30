@@ -6,12 +6,12 @@ using Xunit;
 
 namespace FastTranslation.Server.Tests;
 
-public sealed partial class LiveTranslationTests
+public sealed partial class LiveTranslationSwitchTests
 {
     [Fact]
     public async Task An_opted_in_client_gets_one_resume_before_text_without_creating_billable_captions()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ConnectAsync(factory, http);
@@ -63,7 +63,7 @@ public sealed partial class LiveTranslationTests
     public async Task Only_a_matching_audio_break_and_empty_turn_signal_a_possible_tail(
         int silence, int stop, int start, bool expected)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ReadyAsync(factory, http);
@@ -83,7 +83,7 @@ public sealed partial class LiveTranslationTests
     public async Task Only_a_brief_empty_or_unfinished_turn_can_pass_the_break_to_the_next_voice(
         int duration, string source, string target, bool expected)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ReadyAsync(factory, http);

@@ -84,7 +84,8 @@ public sealed class WriteBackService : IWriteBack
         finally { ClipboardService.OperationGate.Release(); }
     }
 
-    private bool IsForeground(CapturedSelection source) => _input.Foreground == (nint)source.SourceWindowHandle;
+    private bool IsForeground(CapturedSelection source) => _input.Foreground == (nint)source.SourceWindowHandle
+        && (source.SourceProcessId == 0 || WindowPrivilege.ProcessId(source.SourceWindowHandle) == source.SourceProcessId);
 
     private static TextPatternRange EndOf(TextPatternRange selection)
     {

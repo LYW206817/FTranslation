@@ -13,6 +13,50 @@ public sealed class ServerDatabaseLifecycleTests : IDisposable
     public void Dispose() => TestDatabase.Cleanup(_path);
 
     [Fact]
+    public void Cleanup_retries_only_the_busy_database_sidecar()
+    {
+        var attempts = new List<string>();
+        TestDatabase.DeleteDatabaseFiles(_path, file =>
+        {
+            attempts.Add(file);
+            if (file == _path + "-shm" && attempts.Count == 3) throw new UnauthorizedAccessException();
+        });
+        Assert.Equal(new[] { _path, _path + "-wal", _path + "-shm", _path + "-shm" }, attempts);
+    }
+
+    [Fact]
+    public void Cleanup_releases_a_connection_returned_after_the_first_pool_clear()
+    {
+        var database = new ServerDatabase(_path, _clock);
+        database.Initialize();
+        var first = true;
+        TestDatabase.DeleteDatabaseFiles(_path, file =>
+        {
+            if (first)
+            {
+                first = false;
+                using var late = database.Open();
+                throw new IOException("busy");
+            }
+            File.Delete(file);
+        });
+        Assert.False(File.Exists(_path));
+    }
+
+    [Fact]
+    public void Cleanup_surfaces_persistent_access_errors_before_removing_sidecars()
+    {
+        var attempts = 0;
+        Assert.Throws<UnauthorizedAccessException>(() => TestDatabase.DeleteDatabaseFiles(_path, file =>
+        {
+            Assert.Equal(_path, file);
+            attempts++;
+            throw new UnauthorizedAccessException();
+        }));
+        Assert.InRange(attempts, 2, 6);
+    }
+
+    [Fact]
     public void A_failed_daily_backfill_can_be_retried_without_losing_or_double_counting_usage()
     {
         var database = new ServerDatabase(_path, _clock);
