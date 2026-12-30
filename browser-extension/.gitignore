@@ -1,0 +1,23 @@
+# Python 测试环境和本机配置
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+.env.*
+
+# 浏览器测试的截图和汇总报告
+/tests/preview-*.png
+/tests/direct-offline.json
+/tests/direct-online.json
+/tests/result-*.json
+
+# 联调副本含临时验证口令和待测地址，仅在本机生成
+/tests/live-*/
+qa-plan.js
+*.sqlite
+*.sqlite-*
+
+# 浏览器生成的扩展包和签名文件
+*.crx
+*.pem
