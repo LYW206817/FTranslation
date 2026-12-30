@@ -1,0 +1,64 @@
+{
+  "manifest_version": 3,
+  "name": "Fast Translation · 网页与双语字幕",
+  "version": "0.3.0",
+  "description": "在当前网页显示双语正文，或为 YouTube、B 站和 TikTok 的已有字幕预译。可选谷歌、微软在线直连或原有 FT 预览，字幕不写历史。",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting",
+    "alarms"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "https://www.bilibili.com/*",
+    "https://www.youtube.com/*",
+    "https://www.tiktok.com/*",
+    "https://translate.googleapis.com/*",
+    "https://edge.microsoft.com/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Fast Translation · 翻译当前页"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.tiktok.com/*"
+      ],
+      "world": "ISOLATED",
+      "run_at": "document_start",
+      "js": [
+        "core.js",
+        "tiktok.js",
+        "player.js"
+      ]
+    },
+    {
+      "matches": [
+        "https://www.bilibili.com/*",
+        "https://www.youtube.com/*"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "js": [
+        "observe.js"
+      ]
+    },
+    {
+      "matches": [
+        "https://www.bilibili.com/*",
+        "https://www.youtube.com/*"
+      ],
+      "world": "ISOLATED",
+      "run_at": "document_start",
+      "js": [
+        "core.js",
+        "player.js"
+      ]
+    }
+  ]
+}

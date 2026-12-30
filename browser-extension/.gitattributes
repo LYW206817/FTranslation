@@ -1,0 +1,2 @@
+# 联调会按文件字节核验扩展源码，Windows 检出时也保留 LF。
+* text=auto eol=lf

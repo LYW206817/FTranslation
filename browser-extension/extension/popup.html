@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="popup.css">
+<title>Fast Translation</title>
+</head>
+<body>
+<header><span class="brand">FT</span><div><strong>Fast Translation</strong><small>双语阅读与字幕</small></div><span class="tag">实验版</span></header>
+<main>
+<section id="choose">
+  <div class="modes" role="group" aria-label="使用场景">
+    <button id="pageMode" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 9h18M8 9v11M11 13h7m-7 3h5"/></svg>网页双语</button>
+    <button id="videoMode" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 13h4m3 0h5M6 16h12"/></svg>视频字幕</button>
+  </div>
+  <div class="bar heading"><label for="provider">翻译服务</label><span class="badge" id="cost"></span></div>
+  <select id="provider">
+    <option value="microsoft">微软在线翻译</option>
+    <option value="google">谷歌在线翻译</option>
+    <option value="ft">FT 文本翻译 · 本机预览</option>
+  </select>
+  <label class="heading" for="direction">翻译方向</label>
+  <select id="direction"><option value="en">英语　→　简体中文</option><option value="zh">中文　→　英语</option></select>
+  <div id="autoRow" hidden><label class="toggle"><input type="checkbox" id="automatic"><span>同标签页内，本站后续视频自动开启<small>最长 30 分钟，累计最多 24,000 字符</small></span></label></div>
+  <p id="privacy"></p>
+  <form id="auth" hidden autocomplete="off">
+    <label for="email">本机预览账号</label>
+    <input id="email" type="email" autocomplete="off" required placeholder="邮箱">
+    <label class="sr" for="password">密码</label>
+    <input id="password" type="password" autocomplete="off" required placeholder="密码">
+    <button class="go" type="submit">登录本机 FT</button>
+  </form>
+  <div id="start">
+    <button class="go" id="run">翻译这个网页</button>
+    <button id="reload" hidden>刷新当前视频并重新取轨</button>
+  </div>
+  <button id="pairRun" hidden>仅显示 TikTok 平台中英双轨</button>
+  <p id="help"></p>
+</section>
+<section id="progress" hidden>
+  <div class="bar"><b id="site"></b><span id="service" class="badge"></span></div>
+  <div id="live" aria-live="polite"><i></i><b id="status"></b></div>
+  <div id="figures" hidden>
+    <div><span id="rows"></span><small id="rowsLabel">时间项</small></div>
+    <div><span id="pref"></span><small id="prefLabel">未来译文</small></div>
+    <div><span id="billed"></span><small id="billedLabel">请求数</small></div>
+  </div>
+  <p id="hint"></p>
+  <button id="stop" class="end">停止并清空</button>
+</section>
+<p id="alert" role="alert" hidden></p>
+<div class="bar" id="account" hidden><small>FT 本机预览已登录</small><button id="logout">退出账号</button></div>
+</main>
+<footer><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 4 9 8 11 4-2 8-6 8-11V5zM8 12l3 3 5-6"/></svg><span>不采集音频，不保存字幕或网页翻译历史。</span></footer>
+<script src="core.js"></script>
+<script src="popup.js"></script>
+</body></html>
