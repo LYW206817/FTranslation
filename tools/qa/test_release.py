@@ -13,6 +13,7 @@ import ft_release_channels as net
 import ft_release_local as local
 import ft_release_ssh as remote
 import release
+from test_release_speed import ReleaseSpeedChecks
 from ft_release_local import CDN, FILES, LEGACY, MANIFESTS, SITE, SOURCE, STATIC, UPDATES, Stop, digest, json_bytes
 
 OLD, NEW = "2.1.9", "2.1.10"
@@ -112,7 +113,9 @@ class Machine:
             return self.dotnet(*cmd[1:])
         if cmd[0] == local.ISCC:
             self.events.append("inno")
-            put(local.DIST / local.setup_name(NEW), self.setup)
+            output = Path(next(x[2:] for x in cmd if isinstance(x, str) and x.startswith("/O")))
+            assert output == self.root / "publish" / ("release-" + NEW) / "pending"
+            put(output / local.setup_name(NEW), self.setup)
         elif cmd[0] == self.root / "sign.exe":
             assert cmd[1] == "sign"
             self.events.append("sign")
@@ -162,8 +165,10 @@ class Machine:
             item = self.releases[repo]
             assert item["draft"] and not item["assets"] and "--clobber" not in cmd
             package = cmd[4]
+            uploaded = self.root / "fake-releases" / repo / package.name
+            put(uploaded, package.read_bytes())
             item["assets"] = [dict(name=package.name, size=package.stat().st_size,
-                                   state="uploaded", digest="sha256:" + local.file_sha(package))]
+                                   state="uploaded", digest="sha256:" + local.file_sha(uploaded))]
             self.events.append("asset:" + repo)
             if self.fail_upload_ack:
                 self.fail_upload_ack = False
@@ -236,7 +241,7 @@ class Machine:
             return [self.releases[repo]] if repo in self.releases else []
         if suffix == "/releases" and method == "POST":
             assert repo not in self.releases and body["draft"]
-            self.releases[repo] = dict(body, assets=[], id=len(self.releases) + 1)
+            self.releases[repo] = dict(body, assets=[], id=1 if repo == SOURCE else 2)
             self.events.append("draft:" + repo)
             return self.releases[repo]
         assert suffix == "/releases/" + str(self.releases[repo]["id"])
@@ -267,7 +272,7 @@ class Machine:
                     type="file", sha="new" if data == self.repo_v2 and self.upstream == NEXT else "old")
 
 
-class WorkflowTests(unittest.TestCase):
+class WorkflowTests(ReleaseSpeedChecks, unittest.TestCase):
     def setUp(self):
         stack = self.enterContext(contextlib.ExitStack())
         self.root = root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
@@ -375,15 +380,17 @@ class WorkflowTests(unittest.TestCase):
             release.main(self.args)
         self.assertFalse(self.work.exists())
 
-    def test_failed_release_test_never_packages(self):
+    def test_failed_release_test_never_promotes_or_signs(self):
         self.fake.failed_test = "Release"
         with self.assertRaisesRegex(Stop, "未通过"):
             release.main(self.args)
-        self.assertNotIn("inno", self.fake.events)
+        self.assertFalse((local.DIST / local.setup_name(NEW)).exists())
+        self.assertNotIn("package", local.read_json(self.work / "state.json"))
+        self.assertNotIn("sign", self.fake.events)
         self.fake.failed_test = None
         release.main(self.args)
         self.assertEqual(self.fake.events.count("inno"), 1)
-        self.assertEqual(self.fake.test_runs, ["Debug", "Release", "Release"])
+        self.assertCountEqual(self.fake.test_runs, ["Debug", "Release", "Release"])
 
     def test_manual_signing_resumes_with_the_same_package(self):
         args = self.args[:-4] + ["--manual-sign"]

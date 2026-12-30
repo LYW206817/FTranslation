@@ -48,20 +48,9 @@ public sealed class DocxDocumentTranslator : IDocumentTranslator
             throw new ArgumentException("The output file must differ from the source.", nameof(outputPath));
         }
 
-        var temporary = outputPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            // 产物完整写出才替换目标，取消或解析失败时保留已有输出。
-            await Task.Run(() => Write(sourcePath, temporary, segments, cancellationToken), cancellationToken).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temporary, outputPath, overwrite: true);
-        }
-        finally
-        {
-            try { File.Delete(temporary); }
-            catch (IOException) { /* 清理失败不能盖掉原本的写入异常。 */ }
-            catch (UnauthorizedAccessException) { /* 同上，文件可能已经被其他程序占用。 */ }
-        }
+        await DocumentOutput.WriteNewAsync(outputPath,
+            stream => Task.Run(() => Write(sourcePath, stream, segments, cancellationToken), cancellationToken),
+            cancellationToken).ConfigureAwait(false);
     }
 
     private static IReadOnlyList<DocumentSegment> Load(string path, CancellationToken cancellationToken)
@@ -87,12 +76,12 @@ public sealed class DocxDocumentTranslator : IDocumentTranslator
         return segments;
     }
 
-    private static void Write(string sourcePath, string outputPath, IReadOnlyList<DocumentSegment> segments, CancellationToken cancellationToken)
+    private static void Write(string sourcePath, Stream destinationStream, IReadOnlyList<DocumentSegment> segments, CancellationToken cancellationToken)
     {
         using var source = ZipFile.OpenRead(sourcePath);
         ValidateArchive(source);
         // Update 模式打开部件时会先缓冲展开内容；顺序重建可在复制和解析时执行限制。
-        using var output = ZipFile.Open(outputPath, ZipArchiveMode.Create);
+        using var output = new ZipArchive(destinationStream, ZipArchiveMode.Create, leaveOpen: true);
         var groups = segments
             .Where(s => s.Status is SegmentStatus.Done or SegmentStatus.Failed)
             .ToLookup(s => PartNameOf(s.Path), StringComparer.Ordinal);

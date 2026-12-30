@@ -5,7 +5,7 @@ using Xunit;
 
 namespace FastTranslation.Server.Tests;
 
-public sealed partial class LiveTranslationTests
+public sealed partial class LiveTranslationPhraseTests
 {
     [Theory]
     [InlineData("Hey friends, it", "Hey friends, it's Robin", "Hey friends, it's Robin.")]
@@ -14,7 +14,7 @@ public sealed partial class LiveTranslationTests
     public async Task Standard_context_sends_a_short_introduction_together_before_finalAsync(
         string first, string second, string phrase)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -45,7 +45,7 @@ public sealed partial class LiveTranslationTests
     public async Task Standard_context_chooses_an_earlier_complete_phrase_in_the_same_frameAsync(
         string head, string pending, string suffix)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -75,7 +75,7 @@ public sealed partial class LiveTranslationTests
     public async Task Standard_context_sends_the_head_on_the_joined_frame_and_the_repaired_range_onceAsync(
         string head, string relation, string first, string second)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -257,7 +257,7 @@ public sealed partial class LiveTranslationTests
     public async Task Standard_context_keeps_the_early_window_after_moving_a_boundaryAsync(
         string prefix, string phrase, string suffix, string expected, bool pause)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -335,7 +335,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_context_long_introduction_still_has_a_bounded_previewAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);

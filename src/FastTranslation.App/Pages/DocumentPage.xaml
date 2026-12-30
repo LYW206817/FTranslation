@@ -73,7 +73,7 @@
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
-        <TextBlock Text="超长文档按段落排队，中途可以随时停；已经译好的段落不会重译。"
+        <TextBlock Text="可随时取消。同一账号再次翻译相同文件和语言时，会复用已保存的进度。"
                    FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center"
                    Foreground="{DynamicResource TextMutedBrush}"/>
         <TextBlock x:Name="QuotaText" Grid.Column="1" FontSize="12.5" Margin="16,0,0,0"
@@ -87,7 +87,7 @@
         <StackPanel>
           <TextBlock x:Name="FailedTitle" Style="{StaticResource CardTitle}" Text="有段没译成"/>
           <TextBlock Style="{StaticResource Hint}"
-                     Text="这些段落保留原文并标了「【未翻译】」。重试不会重译已经译好的段，所以不会重复计费。"/>
+                     Text="这些段落标有「【未翻译】」。重试只补译未完成的段落，无法核对上次进度时会先停止。"/>
           <ItemsControl x:Name="FailedList" Margin="0,10,0,0">
             <ItemsControl.ItemTemplate>
               <DataTemplate>

@@ -88,7 +88,7 @@ public sealed partial class LiveTranslationTests
     [InlineData(HttpStatusCode.OK, 2)]
     public async Task Standard_recovery_bounds_transient_failures_and_skips_rejections(HttpStatusCode status, int calls)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);

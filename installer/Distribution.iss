@@ -1,4 +1,4 @@
-{ 仅在用户允许时记录。只使用本次安装的随机编号，不读取账号、机器名或官网标识。
+{ 匿名统计默认开启，沿用用户保存的选择。只使用本次安装的随机编号，不读取账号、机器名或官网标识。
   失败时保留与客户端共用的待发送队列，绝不能中断安装或改变原有启动选择。 }
 const
   StatsRoot = 'Software\FastTranslation\Statistics';
@@ -11,7 +11,7 @@ type
 
 var
   StatsStarted, StatsInstalling, StatsSucceeded, StatsCancelled, PreparationFailed: Boolean;
-  StatsOptIn, StatsDecided, StatsUpgradeOffer: Boolean;
+  StatsDecided, StatsExpectedEnabled: Boolean;
   StatsChannel, StatsId: String;
   StatsAt: Int64;
   StatsRequests: array[0..3] of Variant;
@@ -48,31 +48,17 @@ function StatisticsEnabled: Boolean;
 var
   Choice: Cardinal;
 begin
-  Result := RegQueryDWordValue(HKCU64, StatsRoot, 'Enabled', Choice) and (Choice = 1);
+  if RegQueryDWordValue(HKCU64, StatsRoot, 'Enabled', Choice) then
+    Result := Choice = 1
+  else
+    Result := not RegValueExists(HKCU64, StatsRoot, 'Enabled');
 end;
 
-function ExistingMsi: Boolean;
-var
-  I, J: Integer;
-  Roots: array[0..2] of Integer;
-  Names: TArrayOfString;
-  Title, Command: String;
+procedure CaptureStatisticsPreference;
 begin
-  Result := True;
-  Roots[0] := HKCU;
-  Roots[1] := HKLM64;
-  Roots[2] := HKLM32;
-  for I := 0 to 2 do begin
-    if not RegGetSubkeyNames(Roots[I], UninstallKey, Names) then Continue;
-    for J := 0 to GetArrayLength(Names)-1 do begin
-      if (Copy(Names[J], 1, 1) <> '{') or
-         not RegQueryStringValue(Roots[I], UninstallKey + '\' + Names[J], 'DisplayName', Title) then Continue;
-      if (CompareText(Title, '{#AppName}') = 0) and
-         RegQueryStringValue(Roots[I], UninstallKey + '\' + Names[J], 'UninstallString', Command) and
-         (Pos('msiexec', Lowercase(Command)) > 0) then Exit;
-    end;
-  end;
-  Result := False;
+#ifndef FastTranslationLocalDiagnostic
+  StatsExpectedEnabled := StatisticsEnabled;
+#endif
 end;
 
 function InstallChannel: String;
@@ -131,6 +117,42 @@ begin
   end;
 end;
 
+{ Enabled=0 在队列清理失败时仍要保留。LastSample 仅含版本和日期，不能因切换开关重复计数。 }
+function ClearStatisticsQueue: Boolean;
+begin
+  Result := False;
+  if RegKeyExists(HKCU64, StatsQueue) and not RegDeleteKeyIncludingSubkeys(HKCU64, StatsQueue) then Exit;
+  if RegValueExists(HKCU64, StatsRoot, 'FirstOpen') and
+     not RegDeleteValue(HKCU64, StatsRoot, 'FirstOpen') then Exit;
+  if RegValueExists(HKCU64, StatsRoot, 'UpgradeOffer') and
+     not RegDeleteValue(HKCU64, StatsRoot, 'UpgradeOffer') then Exit;
+  Result := True;
+end;
+
+procedure StopStatistics;
+var
+  I: Integer;
+begin
+  StatsStarted := False;
+  for I := 0 to StatsCount-1 do begin
+    try
+      StatsRequests[I].Abort();
+    except
+      Log('statistics request already completed');
+    end;
+  end;
+  StatsCount := 0;
+  if not ClearStatisticsQueue then Log('statistics cleanup incomplete');
+end;
+
+{ 等待托盘退出期间，用户可能刚在客户端关闭了统计。旧勾选不能覆盖较新的关闭决定。
+  原来就已关闭的用户仍可在向导中明确勾选开启。 }
+function StatisticsRevoked: Boolean;
+begin
+  Result := StatsExpectedEnabled and not StatisticsEnabled;
+  if Result then StopStatistics;
+end;
+
 procedure BeginStatistics(Choice: Boolean);
 begin
 #ifdef FastTranslationLocalDiagnostic
@@ -141,17 +163,18 @@ begin
     PreparationFailed := False;
     StatsCancelled := False;
     StatsDecided := True;
-    if WizardSilent then begin
-      Choice := StatisticsEnabled;
-      StatsUpgradeOffer := (UpdatePid <> 0) and not RegValueExists(HKCU64, StatsRoot, 'Enabled');
-    end;
-    StatsOptIn := Choice;
+    if StatisticsRevoked then Exit;
     if not Choice then begin
+      if not RegWriteDWordValue(HKCU64, StatsRoot, 'Enabled', 0) then
+        Log('could not persist statistics opt-out')
+      else
+        StatsExpectedEnabled := False;
+      StopStatistics;
+      Exit;
+    end;
+    if not StatisticsEnabled and not ClearStatisticsQueue then begin
       StatsStarted := False;
-      if not StatsUpgradeOffer then RegWriteDWordValue(HKCU64, StatsRoot, 'Enabled', 0);
-      RegDeleteKeyIncludingSubkeys(HKCU64, StatsQueue);
-      RegDeleteValue(HKCU64, StatsRoot, 'FirstOpen');
-      RegDeleteValue(HKCU64, StatsRoot, 'LastSample');
+      Log('statistics disabled because cleanup failed');
       Exit;
     end;
     if StatsStarted then Exit;
@@ -169,6 +192,7 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if not StatsDecided then Exit;
   try
+    if StatsStarted then StatisticsRevoked;
     if CurStep = ssInstall then begin
       StatsInstalling := True;
       StatsCancelled := False;
@@ -178,11 +202,16 @@ begin
       { 此时文件已装好，[Run] 还没执行。先交接一次性首次显示凭证，成功结束后再发安装回执。 }
       StatsAt := SecondsUtc;
       RegWriteDWordValue(HKCU64, StatsRoot, 'PreviouslyInstalled', 1);
+      { 清理旧版可能留下的升级询问标记，不再创建。 }
       RegDeleteValue(HKCU64, StatsRoot, 'UpgradeOffer');
-      if StatsUpgradeOffer then
-        RegWriteStringValue(HKCU64, StatsRoot, 'UpgradeOffer', '{#AppVersion}|' + IntToStr(StatsAt));
-      if StatsOptIn and StatsStarted then begin
-        RegWriteDWordValue(HKCU64, StatsRoot, 'Enabled', 1);
+      if StatsStarted then begin
+        if not RegWriteDWordValue(HKCU64, StatsRoot, 'Enabled', 1) then begin
+          StatsStarted := False;
+          Log('could not persist statistics opt-in');
+          Exit;
+        end;
+        { 从关闭改成开启后，新客户端仍可在完成页关闭统计。ssDone 必须再次核对。 }
+        StatsExpectedEnabled := True;
         RegWriteStringValue(HKCU64, StatsRoot, 'FirstOpen',
           '{#AppVersion}|' + StatsChannel + '|' + StatsId);
       end;
@@ -208,6 +237,7 @@ var
 begin
   if not StatsStarted then Exit;
   try
+    if StatisticsRevoked then Exit;
     if not StatsSucceeded then begin
       if StatsCancelled or (not StatsInstalling and not PreparationFailed) then
         QueueStatistic('cancelled', SecondsUtc)

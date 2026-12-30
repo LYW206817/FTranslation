@@ -18,10 +18,29 @@ internal static class TestDatabase
     {
         // 未启动过的宿主没有库文件，不要为了回收临时库反而建一个新库。
         if (!File.Exists(path)) return;
-        ClearPool(new ServerDatabase(path));
-        TryDeleteFile(path);
-        TryDeleteFile(path + "-wal");
-        TryDeleteFile(path + "-shm");
+        DeleteDatabaseFiles(path, File.Delete);
+    }
+
+    internal static void DeleteDatabaseFiles(string path, Action<string> delete)
+    {
+        // Windows 上 SQLite 最后一个映射可能尚未释放。仅重试本库当前文件，持续占用或无权限仍报错。
+        foreach (var file in new[] { path, path + "-wal", path + "-shm" })
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                // WebSocket 收尾时可能在第一次清池后又归还了连接，每次重试主文件前重新释放对应的池。
+                if (file == path && File.Exists(path)) ClearPool(new ServerDatabase(path));
+                try
+                {
+                    delete(file);
+                    break;
+                }
+                catch (Exception error) when (attempt < 5 && error is IOException or UnauthorizedAccessException)
+                {
+                    Thread.Sleep(10 << attempt);
+                }
+            }
+        }
     }
 
     internal static void TryDeleteFile(string path)

@@ -147,53 +147,8 @@ begin
   end;
 end;
 
-{ 应用是托盘程序：关闭按钮只是隐藏窗口，所以 Restart Manager（
-  CloseApplications 那套机制）关不掉它，它加载过的每个文件都拒绝被覆盖。
-  用户下载 Setup.exe 在应用还缩在托盘时运行，会在中途撞上
-  "DeleteFile failed; code 5"。这里直接杀掉它是安全的——它没有未保存的状态，
-  而且 [Run] 会把它重新启动——自我更新时也无害，那时它已经退出了。 }
-procedure CloseRunningApp();
-var
-  rc: Integer;
-begin
-  if UpdatePid <> 0 then Exit;
-  if not Exec('taskkill.exe', '/f /im ' + '{#AppExeName}', '', SW_HIDE, ewWaitUntilTerminated, rc) then
-    Log('taskkill could not be started')
-  else
-    Log(Format('taskkill returned %d (128 = no such process)', [rc]));
-end;
-
+#include "Preparation.iss"
 #include "ReleaseNotes.iss"
-
-{ 卸载 1.0.x 的 MSI。否则两个包会在同一目录里拥有重叠的文件，
-  之后 MSI 修复会删掉它认为属于自己的那份（v29 事故）。 }
-procedure UninstallLegacyMsi();
-var
-  roots: array[0..2] of Integer;
-  root, i, j, rc: Integer;
-  names: TArrayOfString;
-  displayName, uninstallString: String;
-begin
-  roots[0] := HKEY_CURRENT_USER;
-  roots[1] := HKEY_LOCAL_MACHINE;
-  roots[2] := HKEY_LOCAL_MACHINE_32;
-  for i := 0 to 2 do
-  begin
-    root := roots[i];
-    if not RegGetSubkeyNames(root, UninstallKey, names) then Continue;
-    for j := 0 to GetArrayLength(names) - 1 do
-    begin
-      if not RegQueryStringValue(root, UninstallKey + '\' + names[j], 'DisplayName', displayName) then Continue;
-      if CompareText(displayName, 'Fast Translation') <> 0 then Continue;
-      if Copy(names[j], 1, 1) <> '{' then Continue;
-      if not RegQueryStringValue(root, UninstallKey + '\' + names[j], 'UninstallString', uninstallString) then Continue;
-      if Pos('msiexec', Lowercase(uninstallString)) = 0 then Continue;
-      RememberLegacyMsi(root, names[j], uninstallString);
-      Log('uninstalling legacy MSI ' + names[j]);
-      Exec('msiexec.exe', '/x ' + names[j] + ' /qn /norestart', '', SW_HIDE, ewWaitUntilTerminated, rc);
-    end;
-  end;
-end;
 
 { 用户可能在设置里改变过自启。只接管旧目录或本次安装目录的标准命令，
   其他路径、自定义参数或无法读取的登记一律不改。 }
@@ -240,28 +195,22 @@ begin
   BeginStatistics(WizardIsTaskSelected('statistics'));
   if C4Active then ShowC4Page(wpPreparing);
   if not WaitForUpdateProcess() then
-  begin
-    Result := '未能确认旧版 Fast Translation 已退出，已停止安装。关闭旧版程序后再试。';
-    PreparationFailed := True;
-    Log(Result);
-    Exit;
+    Result := '未能确认旧版 Fast Translation 已退出，已停止安装。关闭旧版程序后再试。'
+  else if WizardSilent() or C4Active then
+    Result := PrepareExistingInstallation
+  else begin
+    page := CreateOutputMarqueeProgressPage(ExpandConstant('{cm:PrepareCaption}'),
+      ExpandConstant('{cm:PrepareDesc}'));
+    try
+      page.Show();
+      page.Animate();
+      Result := PrepareExistingInstallation;
+    finally
+      page.Hide();
+    end;
   end;
-  if WizardSilent() or C4Active then
-  begin
-    CloseRunningApp();
-    UninstallLegacyMsi();
-    Exit;
-  end;
-  page := CreateOutputMarqueeProgressPage(ExpandConstant('{cm:PrepareCaption}'),
-    ExpandConstant('{cm:PrepareDesc}'));
-  try
-    page.Show();
-    page.Animate();
-    CloseRunningApp();
-    UninstallLegacyMsi();
-  finally
-    page.Hide();
-  end;
+  PreparationFailed := Result <> '';
+  if PreparationFailed then Log(Result);
 end;
 
 function InitializeSetup(): Boolean;

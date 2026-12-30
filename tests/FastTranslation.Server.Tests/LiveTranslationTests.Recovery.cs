@@ -6,7 +6,7 @@ using Xunit;
 
 namespace FastTranslation.Server.Tests;
 
-public sealed partial class LiveTranslationTests
+public sealed partial class LiveTranslationSwitchTests
 {
     [Fact]
     public void Recovery_does_not_pump_the_gain_near_the_threshold_and_exits_on_clear_speech()
@@ -26,7 +26,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task A_normal_pause_between_clear_speakers_does_not_force_the_recovery_filter()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ReadyAsync(factory, http);
@@ -40,7 +40,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task A_clear_gap_disarms_the_old_mix_and_protects_the_next_onset_without_waiting_for_VAD()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ReadyAsync(factory, http);
@@ -61,7 +61,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task A_short_empty_turn_does_not_restart_the_four_second_wait_for_the_next_voice()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ReadyAsync(factory, http);
@@ -86,7 +86,7 @@ public sealed partial class LiveTranslationTests
     [InlineData(false)]
     public async Task Only_the_latest_speakers_first_caption_can_end_recovery_after_speech_stops(bool latest)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ReadyAsync(factory, http);
@@ -114,7 +114,7 @@ public sealed partial class LiveTranslationTests
     public async Task Only_a_confirmed_cut_separates_the_first_bilingual_unit_after_an_empty_turn(
         int gapMs, bool quiet, int endMs, bool separate)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ReadyAsync(factory, http);
@@ -143,7 +143,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task A_translated_first_delta_and_a_revised_tail_keep_their_own_utf16_offsets()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ReadyAsync(factory, http);

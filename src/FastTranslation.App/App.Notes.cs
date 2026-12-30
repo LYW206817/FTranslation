@@ -98,6 +98,9 @@ public partial class App
 
     private async Task SaveScreenshotTextAsync(AccountCoordinator account, ImageNoteDraft draft)
     {
+        var generation = account.SessionGeneration;
+        var owner = _imageCoordinator;
+        bool IsCurrent() => IsCurrentSession(account, generation) && ReferenceEquals(owner, _imageCoordinator);
         try
         {
             var saved = await account.SaveNoteAsync(
@@ -109,6 +112,7 @@ public partial class App
                 draft.Model,
                 ForegroundInfo.ProcessName(),
                 CancellationToken.None);
+            if (!IsCurrent()) return;
             if (saved.Succeeded)
             {
                 _imageWindow?.MarkSaved();
@@ -123,7 +127,7 @@ public partial class App
         catch (Exception ex)
         {
             Trace($"save screenshot note: {ex}");
-            ShowScreenshotSaveError(SaveFailed);
+            if (IsCurrent()) ShowScreenshotSaveError(SaveFailed);
         }
     }
 

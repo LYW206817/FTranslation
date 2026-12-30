@@ -12,12 +12,8 @@ using Xunit;
 
 namespace FastTranslation.Server.Tests;
 
-public sealed partial class LiveTranslationTests
+public sealed partial class LiveTranslationTests(LiveTranslationTestBase.SpeechHost fixture) : LiveTranslationTestBase(fixture)
 {
-    private const string Path = "/v1/asr/live";
-    private const string Start = """{"type":"start","sampleRate":16000}""";
-    private const string Updated = """{"type":"session.updated","session":{"output_modalities":["text"],"translation":{"language":"zh"}}}""";
-
     [Theory]
     [InlineData("", "2")]
     [InlineData("foo.example.com", "2")]
@@ -32,19 +28,10 @@ public sealed partial class LiveTranslationTests
         Assert.Null(factory.Endpoint);
     }
 
-    private static void AssertLiveDetection(JsonElement session)
-    {
-        var detection = session.GetProperty("audio").GetProperty("input").GetProperty("turn_detection");
-        Assert.Equal("server_vad", detection.GetProperty("type").GetString());
-        Assert.Equal(200, detection.GetProperty("silence_duration_ms").GetInt32());
-        Assert.Equal(0.6, detection.GetProperty("threshold").GetDouble());
-        Assert.False(session.TryGetProperty("turn_detection", out _));
-    }
-
     [Fact]
     public async Task Only_approved_text_configuration_can_receive_audio_and_end_with_the_last_sentence()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var probe = await http.GetAsync(Path);
         Assert.Equal(HttpStatusCode.BadRequest, probe.StatusCode);
@@ -104,7 +91,7 @@ public sealed partial class LiveTranslationTests
     [InlineData("fr")]
     public async Task Live_target_is_confirmed_in_both_directions_without_constraining_the_source(string target)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ConnectAsync(factory, http);
@@ -166,7 +153,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task A_continuous_turn_keeps_its_full_text_but_starts_a_fresh_bilingual_cue_on_the_next_delta()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ReadyAsync(factory, http);
@@ -192,18 +179,10 @@ public sealed partial class LiveTranslationTests
         AssertCue(await CaptionAsync(socket, 1, "It rains again.", "下雨了，又下了。", true), "again.", "，又下了。");
     }
 
-    private static void AssertCue(JsonElement frame, string source, string target)
-    {
-        Assert.True(frame.TryGetProperty("sourceStart", out var a), "Missing current source offset.");
-        Assert.True(frame.TryGetProperty("targetStart", out var b), "Missing current translation offset.");
-        Assert.Equal(source, frame.GetProperty("text").GetString()?[a.GetInt32()..]);
-        Assert.Equal(target, frame.GetProperty("target").GetString()?[b.GetInt32()..]);
-    }
-
     [Fact]
     public async Task Unit_hints_only_affect_the_paired_item_and_revisions_can_shift_the_current_cue()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ReadyAsync(factory, http);
@@ -230,7 +209,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Interleaved_items_and_replayed_deltas_stay_with_their_own_speaker()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ReadyAsync(factory, http);
@@ -263,7 +242,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task A_batched_response_finishes_each_paired_sentence_once_in_output_order()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ReadyAsync(factory, http);
@@ -292,7 +271,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Conflicting_pairing_ends_the_session_before_another_speakers_caption_can_leak()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ReadyAsync(factory, http);
@@ -336,7 +315,7 @@ public sealed partial class LiveTranslationTests
     [InlineData("not-json")]
     public async Task Unexpected_voice_and_upstream_failures_only_report_a_safe_error(string frame)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ReadyAsync(factory, http);
@@ -348,7 +327,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Invalid_sample_rate_cannot_create_a_billable_connection()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var socket = await ConnectAsync(factory, http);
         await socket.SendTextAsync("""{"type":"start","sampleRate":48000}""");
@@ -361,7 +340,7 @@ public sealed partial class LiveTranslationTests
     [InlineData(false)]
     public async Task A_client_cannot_override_the_model_or_inject_non_pcm_data(bool command)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ReadyAsync(factory, http);
@@ -438,7 +417,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Missing_finish_acknowledgement_is_bounded_and_releases_the_session()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ReadyAsync(factory, http);
@@ -603,47 +582,5 @@ public sealed partial class LiveTranslationTests
         await ReceiveAsync(upstream, "session.finish");
         await upstream.SendTextAsync("""{"type":"session.finished"}""");
         await ReceiveAsync(socket, "finished");
-    }
-
-    private static async Task<WebSocket> ConnectAsync(LiveFactory factory, HttpClient client, string path = Path)
-    {
-        var ws = factory.Server.CreateWebSocketClient();
-        ws.ConfigureRequest = request =>
-        {
-            request.Headers.Authorization = client.DefaultRequestHeaders.Authorization?.ToString();
-            if (client.DefaultRequestHeaders.TryGetValues("X-FT-Speech-Terms", out var terms))
-                request.Headers["X-FT-Speech-Terms"] = terms.Single();
-        };
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        return await ws.ConnectAsync(new Uri("ws://localhost" + path), timeout.Token);
-    }
-
-    private static async Task<WebSocket> ReadyAsync(LiveFactory factory, HttpClient client, int? expectedRate = null)
-    {
-        var socket = await ConnectAsync(factory, client);
-        await socket.SendTextAsync(Start);
-        await ReceiveAsync(factory.UpstreamSocket, "session.update");
-        await factory.UpstreamSocket.SendTextAsync(Updated);
-        var ready = await ReceiveAsync(socket, "ready");
-        if (expectedRate is { } rate) Assert.Equal(rate, ready.GetProperty("charsPerSecond").GetInt32());
-        return socket;
-    }
-
-    private static async Task<JsonElement> ReceiveAsync(WebSocket socket, string type)
-    {
-        var text = await socket.ReceiveTextAsync().WaitAsync(TimeSpan.FromSeconds(5));
-        var result = JsonSerializer.Deserialize<JsonElement>(text);
-        Assert.Equal(type, result.GetProperty("type").GetString());
-        return result;
-    }
-
-    private static async Task<JsonElement> CaptionAsync(WebSocket socket, int id, string source, string target, bool final)
-    {
-        var frame = await ReceiveAsync(socket, "caption");
-        Assert.Equal(id, frame.GetProperty("id").GetInt32());
-        Assert.Equal(source, frame.GetProperty("text").GetString());
-        Assert.Equal(target, frame.GetProperty("target").GetString());
-        Assert.Equal(final, frame.GetProperty("final").GetBoolean());
-        return frame;
     }
 }

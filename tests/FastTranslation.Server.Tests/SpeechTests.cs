@@ -4,10 +4,12 @@ using System.Net.Http.Json;
 using System.Net.WebSockets;
 using System.Text;
 using FastTranslation.Server.Api;
+using FastTranslation.Server.Auth;
 using FastTranslation.Server.Domain;
 using FastTranslation.Server.Gateway;
 using FastTranslation.Server.Storage;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -20,6 +22,8 @@ namespace FastTranslation.Server.Tests;
 /// <summary>开语音、用假上游替换 DashScope 连接的测试工厂。</summary>
 public class SpeechGatewayFactory : GatewayFactory
 {
+    internal virtual bool UseSeededSpeechAccount => false;
+
     /// <summary>禁用语音的单测把它关掉,验证 503 speech_disabled 而不是 400。</summary>
     protected virtual bool SpeechEnabled => true;
 
@@ -70,14 +74,36 @@ public class SpeechEndpointTests : IClassFixture<SpeechGatewayFactory>, IClassFi
         _hugeQuota = hugeQuota;
     }
 
+    // 仅同传用例复用合成密码的散列。每次仍新建独立账号、设备和会话，走真实签发、鉴权与套餐变更。
+    private static readonly Lazy<string> FixturePassword = new(() => PasswordHasher.Hash("password123"));
+
+    private static AuthResponse SeedSpeechAccount(IServiceProvider services, string email)
+    {
+        var store = services.GetRequiredService<AccountStore>();
+        var user = store.CreateUser(email, FixturePassword.Value, PlanTier.Free);
+        var device = store.RegisterDevice(user.Id, $"fp-{Guid.NewGuid():N}", "test-pc");
+        var response = AuthEndpoints.IssueTokens(store, services.GetRequiredService<TokenService>(),
+            services.GetRequiredService<ServerOptions>(), services.GetRequiredService<ServerDatabase>(),
+            user, Assert.IsType<DeviceRecord>(device.Device));
+        return Assert.IsType<AuthResponse>(Assert.IsAssignableFrom<IValueHttpResult>(response).Value);
+    }
+
     internal static async Task<HttpClient> SignedInAsync(WebApplicationFactory<Program> factory, PlanTier plan)
     {
         var client = factory.CreateClient();
         var email = $"speech-{Guid.NewGuid():N}@example.com";
-        var register = await client.PostAsJsonAsync("/api/v1/auth/register",
-            new RegisterRequest(email, "password123", null, "fp-" + Guid.NewGuid().ToString("N"), "test-pc"));
-        register.EnsureSuccessStatusCode();
-        var auth = (await register.Content.ReadFromJsonAsync<AuthResponse>())!;
+        AuthResponse auth;
+        if (factory is SpeechGatewayFactory { UseSeededSpeechAccount: true })
+        {
+            auth = SeedSpeechAccount(factory.Services, email);
+        }
+        else
+        {
+            using var register = await client.PostAsJsonAsync("/api/v1/auth/register",
+                new RegisterRequest(email, "password123", null, "fp-" + Guid.NewGuid().ToString("N"), "test-pc"));
+            register.EnsureSuccessStatusCode();
+            auth = (await register.Content.ReadFromJsonAsync<AuthResponse>())!;
+        }
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
 
         if (plan != PlanTier.Free)

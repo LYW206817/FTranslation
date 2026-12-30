@@ -12,7 +12,6 @@ public partial class App
 {
     private TranslationService? _translation;
     private HttpClient? _gatewayHttp;
-    private DocumentTranslationCoordinator? _documents;
     private GatewayTranslationProvider? _textProvider;
 
     // v67: 网关能不能用只由后台探测决定（见 GatewayHealth）。原来的做法是「60 秒内别碰网关」，
@@ -45,10 +44,13 @@ public partial class App
         // v72：只共享无状态的网关/自带 Key 选择策略。文档段落必须绕过划词服务的
         // 缓存与“新请求取消旧请求”，否则并发翻译时只剩最后一段。
         _textProvider = new GatewayTranslationProvider(GatewayTranslateAsync, ownProvider);
-        var translation = new TranslationService(_textProvider, lexicon, () => _account is { IsSignedIn: true });
+        return new TranslationService(_textProvider, lexicon, () => _account is { IsSignedIn: true });
+    }
 
-        // 作业的三个回调转给主窗口再转给文档页：窗口可能正收在托盘里，作业照样要能跑完。
-        _documents = new DocumentTranslationCoordinator(
+    // 回调绑定发起作业的页面。账号切换后旧作业不能通过主窗口找到新账号的文档页。
+    private DocumentTranslationCoordinator CreateDocuments(Action<DocumentJobResult> present,
+        Action<string> reportError, Action<double, int, int> progress) =>
+        new(
             format => format switch
             {
                 DocumentFormat.Docx => new DocxDocumentTranslator(),
@@ -57,11 +59,14 @@ public partial class App
             TranslateDocumentSegmentsAsync,
             // 输出目录给 null = 落在源文件旁边，由 coordinator 自己取目录
             outputDirectory: () => null,
-            present: result => _mainWindow?.PresentDocument(result),
-            reportError: message => _mainWindow?.ReportDocumentError(message),
-            progress: (fraction, done, total) => _mainWindow?.ReportDocumentProgress(fraction, done, total),
-            log: Trace);
-        return translation;
+            present, reportError, progress, checkpointDirectory: DocumentCheckpointDirectory(), log: Trace);
+
+    private string DocumentCheckpointDirectory()
+    {
+        // 同一台电脑上同一个文件也可能由不同账号翻译，不能将旧账号的译文合入新作业。
+        var scope = $"{_account!.BaseUrl}|{_account.Session?.Profile.Id:N}";
+        var account = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(scope));
+        return Path.Combine(_settingsService.DirectoryPath, "documents", Convert.ToHexStringLower(account));
     }
 
     /// <summary>
@@ -177,8 +182,12 @@ public partial class App
     {
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (_account is not { IsSignedIn: true } account || !_gatewayHealth.IsUsable) return null;
+            var generation = account.SessionGeneration;
             var token = await account.GetAccessTokenAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!IsCurrentSession(account, generation)) throw new OperationCanceledException(cancellationToken);
             if (string.IsNullOrWhiteSpace(token) || _gatewayHttp is not { } http) return null;
 
             // 只复用连接，不缓存会轮换的令牌。请求头属于本次操作，内部重试沿用同一 ID。

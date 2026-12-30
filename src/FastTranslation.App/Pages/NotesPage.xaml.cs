@@ -26,7 +26,13 @@ public partial class NotesPage : UserControl
     private Note? _selected;
     private bool _demo;
     private bool _loading;
-    private bool _grading;
+    private bool _reloadAfterWrites;
+    private bool _refreshFailed;
+    private readonly long _ownerGeneration;
+    private readonly HashSet<Guid> _writing = [];
+    private long _selectionVersion;
+    private bool _replacingRow;
+    private bool IsCurrentAccount => _ownerGeneration == _account.SessionGeneration;
     private bool _suppressKindChange;
     private bool _subscribed;
     private CancellationTokenSource? _loadCts;
@@ -40,6 +46,7 @@ public partial class NotesPage : UserControl
     {
         InitializeComponent();
         _account = account;
+        _ownerGeneration = account.SessionGeneration;
         _shelf = shelf;
         NotesList.ItemsSource = _items;
         _searchTimer.Tick += (_, _) =>
@@ -59,6 +66,13 @@ public partial class NotesPage : UserControl
             _account.Changed += OnAccountChanged;
             _subscribed = true;
         }
+    }
+
+    internal void Detach()
+    {
+        _searchTimer.Stop();
+        Deactivate();
+        _reloadAfterWrites = false;
     }
 
     private void Deactivate()
@@ -97,12 +111,14 @@ public partial class NotesPage : UserControl
 
     private async Task LoadAsync()
     {
-        if (_demo) return; // 截图演示数据不会被真实列表覆盖
+        if (_demo || !IsCurrentAccount) return; // 截图演示数据不会被真实列表覆盖
+        if (_writing.Count > 0)
+        {
+            _reloadAfterWrites = true;
+            return;
+        }
+        _reloadAfterWrites = false;
         _loadCts?.Cancel();
-        _loadCts?.Dispose();
-        var cts = new CancellationTokenSource();
-        _loadCts = cts;
-
         if (!_account.IsSignedIn)
         {
             _items.Clear();
@@ -112,57 +128,79 @@ public partial class NotesPage : UserControl
             return;
         }
 
+        using var cts = new CancellationTokenSource();
+        _loadCts = cts;
         _loading = true;
         Render();
         try
         {
             var page = await _account.ListNotesAsync(_shelf, _search, 200, 0, cts.Token);
-            if (cts.IsCancellationRequested || _demo) return;
+            if (cts.IsCancellationRequested || _demo || !IsCurrentAccount) return;
             ApplyNotesPage(page);
         }
-        catch (OperationCanceledException)
-        {
-            return;
-        }
+        catch (OperationCanceledException) { /* 已换页或发起了更新的查询。 */ }
         catch (Exception ex)
         {
+            if (cts.IsCancellationRequested || !IsCurrentAccount) return;
             System.Diagnostics.Debug.WriteLine("notes load: " + ex);
-            _total = 0;
+            _refreshFailed = true;
             EmptyText.Text = "加载失败，稍后再试一次。";
         }
         finally
         {
             // 新搜索接管了加载指示；旧请求结束时不能再替它收起占位。
-            if (!cts.IsCancellationRequested)
+            if (ReferenceEquals(_loadCts, cts))
             {
+                _loadCts = null;
                 _loading = false;
-                Render();
+                if (IsCurrentAccount) Render();
             }
         }
     }
 
     private void ApplyNotesPage(AccountApiResult<NotePage> page)
     {
-        _items.Clear();
+        _refreshFailed = !page.Succeeded;
         if (!page.Succeeded)
         {
-            _total = 0;
             EmptyText.Text = page.Error!.Display;
             return;
         }
 
         var notes = page.Value!;
-        foreach (var note in notes.Items) _items.Add(note);
+        ReplaceList(notes.Items);
         _total = notes.Total;
         EmptyText.Text = string.IsNullOrEmpty(_search)
             ? "这一栏还是空的。翻译时点结果卡上的「保存」就会出现在这里。"
             : "没有匹配「" + _search + "」的条目。";
     }
 
+    private void ReplaceList(IReadOnlyList<Note> rows)
+    {
+        // 刷新回来的对象已换过。同一条记录按 Id 重新选中，未提交的输入和光标仍归当前编辑器。
+        var selected = _selected;
+        var current = rows.FirstOrDefault(row => row.Id == selected?.Id);
+        _replacingRow = true;
+        try
+        {
+            _items.Clear();
+            foreach (var row in rows) _items.Add(row);
+            _selected = current;
+            NotesList.SelectedItem = current;
+            if (current is null) _selectionVersion++;
+            else ShowDetail(current, keepDraft: NoteBox.Text != selected!.Annotation);
+        }
+        finally
+        {
+            _replacingRow = false;
+        }
+    }
+
     private void Render()
     {
         Headline.Text = NoteKinds.Display(_shelf) + "本" + (_account.IsSignedIn ? string.Empty : "(未登录)");
         CountLabel.Text = _total > 0 ? "共 " + _total + " 条" : string.Empty;
+        if (_refreshFailed && _items.Count > 0) CountLabel.Text += " · 刷新失败，仍显示上次结果";
         EmptyText.Visibility = _items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
         if (_loading && _items.Count == 0) EmptyText.Text = "正在加载…";
@@ -174,11 +212,12 @@ public partial class NotesPage : UserControl
 
         DetailEmpty.Visibility = _selected is null ? Visibility.Visible : Visibility.Collapsed;
         DetailPanel.Visibility = _selected is null ? Visibility.Collapsed : Visibility.Visible;
-        var canGrade = _selected is not null && _account.IsSignedIn && !_grading;
-        SetGradeEnabled(canGrade);
+        var canWrite = IsCurrentAccount && _account.IsSignedIn && _selected is { } note && !_writing.Contains(note.Id);
+        SetGradeEnabled(canWrite);
+        KindCombo.IsEnabled = SaveNoteButton.IsEnabled = DeleteButton.IsEnabled = canWrite;
     }
 
-    private void ShowDetail(Note note)
+    private void ShowDetail(Note note, bool keepDraft = false)
     {
         DetailSource.Text = note.SourceText;
         DetailTarget.Text = note.TargetText;
@@ -187,12 +226,20 @@ public partial class NotesPage : UserControl
         DetailDictionary.Visibility = dictionaryText.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         DetailDictionaryLabel.Visibility = DetailDictionary.Visibility;
         DetailOrigin.Text = note.OriginLine + (string.IsNullOrWhiteSpace(note.Model) ? string.Empty : " · " + note.Model);
-        NoteBox.Text = note.Annotation;
-        DetailStatus.Text = string.Empty;
+        if (!keepDraft)
+        {
+            NoteBox.Text = note.Annotation;
+            DetailStatus.Text = string.Empty;
+        }
 
         // 评分行同时兼作排程预览：上次是什么时候、下次什么时候回来
         GradeLine.Text = note.GradeDisplay + " · " + note.DueLine;
 
+        SetKind(note);
+    }
+
+    private void SetKind(Note note)
+    {
         _suppressKindChange = true;
         try
         {
@@ -230,6 +277,8 @@ public partial class NotesPage : UserControl
 
     private void Notes_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (_replacingRow) return;
+        _selectionVersion++;
         _selected = NotesList.SelectedItem as Note;
         if (_selected is not null) ShowDetail(_selected);
         Render();
@@ -241,34 +290,10 @@ public partial class NotesPage : UserControl
     /// </summary>
     private async void Grade_Click(object sender, RoutedEventArgs e)
     {
-        if (_selected is null || _grading) return;
-        if (sender is not Button { Tag: string wire }) return;
+        if (_selected is not { } note || sender is not Button { Tag: string wire }) return;
         if (!ReviewSchedule.TryParseGrade(wire, out var grade)) return;
-
-        _grading = true;
-        SetGradeEnabled(false);
-        try
-        {
-            var result = await _account.GradeNoteAsync(_selected.Id, grade, CancellationToken.None);
-            if (result.Succeeded && result.Value is { } updated)
-            {
-                ReplaceRow(updated);
-                ShowDetail(updated);
-            }
-            else
-            {
-                GradeLine.Text = "打分没成功，稍后再试一次";
-            }
-        }
-        catch (Exception)
-        {
-            GradeLine.Text = "打分没成功，稍后再试一次";
-        }
-        finally
-        {
-            _grading = false;
-            Render();
-        }
+        await UpdateRowAsync(note, () => _account.GradeNoteAsync(note.Id, grade, CancellationToken.None),
+            "打分没成功，稍后再试一次。");
     }
 
     private async void Kind_Changed(object sender, SelectionChangedEventArgs e)
@@ -276,90 +301,134 @@ public partial class NotesPage : UserControl
         if (_suppressKindChange || _selected is not { } note) return;
         var wire = (KindCombo.SelectedItem as ComboBoxItem)?.Tag as string;
         if (!NoteKinds.TryParse(wire, out var kind) || kind == note.Kind) return;
-
-        try
-        {
-            var result = await _account.UpdateNoteAsync(note.Id, kind, null, CancellationToken.None);
-            if (!result.Succeeded)
-            {
-                DetailStatus.Text = result.Error!.Display;
-                ShowDetail(note); // 把下拉框弹回服务端仍然保留的值
-                return;
-            }
-            DetailStatus.Text = "已改到" + NoteKinds.Display(kind) + "本。";
-            // 改分类可能把行移出当前书架，所以这里要重载而不是就地修补
-            _selected = null;
-            await LoadAsync();
-        }
-        catch (Exception)
-        {
-            DetailStatus.Text = "改分类没成功，稍后再试一次。";
-            ShowDetail(note);
-        }
+        await UpdateRowAsync(note, () => _account.UpdateNoteAsync(note.Id, kind, null, CancellationToken.None),
+            "改分类没成功，稍后再试一次。");
     }
+
     private async void SaveNote_Click(object _, RoutedEventArgs e)
     {
         if (_selected is not { } note) return;
-        SaveNoteButton.IsEnabled = false;
+        var draft = NoteBox.Text.Trim();
+        if (draft.Length > NoteLimits.MaxAnnotationLength)
+        {
+            DetailStatus.Text = $"备注最多 {NoteLimits.MaxAnnotationLength} 个字符，请缩短后保存。";
+            return;
+        }
+        await UpdateRowAsync(note, () => _account.UpdateNoteAsync(note.Id, null, draft, CancellationToken.None),
+            "备注保存失败，请稍后再试。", draft);
+    }
+
+    // 写前拿到的列表快照不能覆盖写回结果。写入期间的刷新和搜索合并为最后一次查询。
+    private bool BeginWrite(Note note)
+    {
+        if (!IsCurrentAccount || !_writing.Add(note.Id)) return false;
+        if (_loadCts is not null)
+        {
+            _reloadAfterWrites = true;
+            _loadCts.Cancel();
+        }
+        Render();
+        return true;
+    }
+
+    private void EndWrite(Note note)
+    {
+        _writing.Remove(note.Id);
+        if (!IsCurrentAccount) return;
+        Render();
+        if (_reloadAfterWrites && _writing.Count == 0 && IsVisible) _ = LoadAsync();
+    }
+
+    // 只锁正在写入的那一行。用户仍可选别的行，旧回执不得抢选中项或覆盖新草稿。
+    private async Task UpdateRowAsync(Note note, Func<Task<AccountApiResult<Note>>> update,
+        string failure, string? savedDraft = null)
+    {
+        if (!BeginWrite(note)) return;
+        var selection = _selectionVersion;
         try
         {
-            var result = await _account.UpdateNoteAsync(note.Id, null, NoteBox.Text.Trim(), CancellationToken.None);
-            DetailStatus.Text = result.Succeeded ? "备注已保存。" : result.Error!.Display;
-            if (result.Succeeded) ReplaceRow(result.Value!);
+            var result = await update();
+            if (!IsCurrentAccount) return;
+            if (!result.Succeeded || result.Value is not { } updated || updated.Id != note.Id)
+            {
+                ShowWriteError(note, selection, result.Error?.Display ?? failure);
+                return;
+            }
+            if (updated.Kind != _shelf) RemoveRow(note);
+            else ReplaceRow(note, updated);
+            if (selection == _selectionVersion && ReferenceEquals(_selected, updated) && savedDraft is not null)
+                DetailStatus.Text = NoteBox.Text.Trim() == savedDraft && updated.Annotation == savedDraft
+                    ? "备注已保存。" : "当前修改尚未保存。";
         }
         catch (Exception)
         {
-            DetailStatus.Text = "备注保存失败，请稍后再试。";
+            ShowWriteError(note, selection, failure);
         }
         finally
         {
-            SaveNoteButton.IsEnabled = true;
+            EndWrite(note);
         }
+    }
+
+    private void ShowWriteError(Note note, long selection, string message)
+    {
+        if (!IsCurrentAccount || selection != _selectionVersion || !ReferenceEquals(_selected, note)) return;
+        SetKind(note);
+        DetailStatus.Text = message;
     }
 
     private async void Delete_Click(object _, RoutedEventArgs e)
     {
-        if (_selected is not { } note) return;
-        // v143：删除不可撤销，先确认。原文可能很长，确认框里只放前 24 个字。
+        if (!IsCurrentAccount || _selected is not { } note) return;
+        var selection = _selectionVersion;
         var excerpt = note.SourceText.Length > 24 ? note.SourceText[..24] + "…" : note.SourceText;
         if (!NoticeWindow.Confirm(Window.GetWindow(this), "删除这条记录",
-                $"删除「{excerpt}」后无法恢复，也不会再进入复习队列。"))
-        {
-            return;
-        }
-        DeleteButton.IsEnabled = false;
+                $"删除「{excerpt}」后无法恢复，也不会再进入复习队列。")) return;
+        // 确认窗会泵送 Dispatcher，确认期间账号或列表都可能已经变化。
+        if (!ReferenceEquals(_selected, note) || !BeginWrite(note)) return;
         try
         {
             var result = await _account.DeleteNoteAsync(note.Id, CancellationToken.None);
-            if (!result.Succeeded)
-            {
-                DetailStatus.Text = result.Error!.Display;
-                return;
-            }
-            _selected = null;
-            _items.Remove(note);
-            _total = Math.Max(0, _total - 1);
-            Render();
+            if (!IsCurrentAccount) return;
+            if (result.Succeeded) RemoveRow(note);
+            else ShowWriteError(note, selection, result.Error!.Display);
         }
         catch (Exception)
         {
-            DetailStatus.Text = "删除没成功，请稍后再试。";
+            ShowWriteError(note, selection, "删除没成功，请稍后再试。");
         }
         finally
         {
-            DeleteButton.IsEnabled = true;
+            EndWrite(note);
         }
     }
 
-    /// <summary>就地修补一行，这样编辑一条笔记不用重载整个页面。</summary>
-    private void ReplaceRow(Note updated)
+    private void RemoveRow(Note original)
     {
-        for (var i = 0; i < _items.Count; i++)
+        if (!_items.Any(item => ReferenceEquals(item, original))) return;
+        _items.Remove(original);
+        _total = Math.Max(0, _total - 1);
+    }
+
+    private void ReplaceRow(Note original, Note updated)
+    {
+        var index = _items.IndexOf(original);
+        if (index < 0 || !ReferenceEquals(_items[index], original)) return;
+        // ObservableCollection 替换选中行时 WPF 会先清空选择，再次触发详情装载。
+        // 这里只改服务端返回的排程，备注框继续保留等待期间的输入和光标。
+        _replacingRow = true;
+        try
         {
-            if (_items[i].Id != updated.Id) continue;
-            _items[i] = updated;
+            _items[index] = updated;
+            if (!ReferenceEquals(_selected, original)) return;
+            _selected = updated;
             NotesList.SelectedItem = updated;
-            return;
+            GradeLine.Text = updated.GradeDisplay + " · " + updated.DueLine;
+            DetailStatus.Text = string.Empty;
+        }
+        finally
+        {
+            _replacingRow = false;
         }
     }
 }

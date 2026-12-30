@@ -14,7 +14,7 @@ public partial class MainWindow
 
     protected override void OnContentRendered(EventArgs e)
     {
-        // 登录窗也可能先显示。等主窗口及其首次确认对话框返回，不接管登录流程。
+        // 登录窗也可能先显示。只在主窗口首次渲染后检查公告，不接管登录流程。
         base.OnContentRendered(e);
         if (_announcementChecked) return;
         _announcementChecked = true;

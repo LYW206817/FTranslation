@@ -21,6 +21,7 @@ public partial class UpdateWindow : Window
     private CancellationTokenSource? _download;
     private string? _verifiedPath;
     private double _fraction;
+    private bool _retryingWholeFile;
     private double _previousMb;
 
     public UpdateWindow(UpdateManifest manifest, ReleaseVersion currentVersion, bool selfInstallable)
@@ -82,7 +83,15 @@ public partial class UpdateWindow : Window
         BeginDownload();
         var progress = new Progress<double>(value =>
         {
-            if (_download == source) _fraction = Math.Clamp(value, 0, 1);
+            if (_download != source) return;
+            if (value == 0 && _fraction > 0)
+            {
+                _retryingWholeFile = true;
+                _previousMb = 0;
+                _sample.Restart();
+                ShowProgress(0, "连接中…");
+            }
+            _fraction = Math.Clamp(value, 0, 1);
         });
 
         // 每轮使用单独的连接池，不复用上一次失败的连接。
@@ -124,6 +133,7 @@ public partial class UpdateWindow : Window
         Downloading.Visibility = Visibility.Visible;
         SetDialMode(true);
         CancelButton.Focus();
+        _retryingWholeFile = false;
         _previousMb = _fraction = 0;
         ShowProgress(0, "连接中…");
         _sample.Restart();
@@ -142,7 +152,8 @@ public partial class UpdateWindow : Window
 
     private void ShowProgress(double fraction, string speed)
     {
-        Title = Headline.Text = fraction >= 1 ? "下载完成" : "正在下载更新";
+        Title = Headline.Text = fraction >= 1 ? "下载完成" :
+            _retryingWholeFile ? "正在重新下载整包" : "正在下载更新";
         double size = _manifest.SizeBytes / BytesPerMb;
         Amount.Text = $"{size * fraction:F1} / {size:F1} MB";
         Speed.Text = speed;

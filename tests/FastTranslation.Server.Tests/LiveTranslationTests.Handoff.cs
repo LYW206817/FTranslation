@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net.WebSockets;
 using FastTranslation.Server.Domain;
 using FastTranslation.Server.Gateway;
@@ -6,7 +5,7 @@ using Xunit;
 
 namespace FastTranslation.Server.Tests;
 
-public sealed partial class LiveTranslationTests
+public sealed partial class LiveTranslationSwitchTests
 {
     [Theory]
     [InlineData(true)]
@@ -82,7 +81,8 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Active_packets_extend_slow_preparation_but_cannot_renew_it_indefinitelyAsync()
     {
-        using var factory = new LiveFactory { InitialConnectDelay = TimeSpan.FromMilliseconds(550) };
+        var clock = new PreparationClock();
+        using var factory = new LiveFactory { InitialConnectDelay = TimeSpan.FromMilliseconds(550), PreparationClock = clock };
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var client = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;
@@ -91,15 +91,16 @@ public sealed partial class LiveTranslationTests
         factory.OnPrepare = ct =>
         {
             Interlocked.Increment(ref attempts);
-            var started = Stopwatch.GetTimestamp();
-            ct.Register(() => age.TrySetResult(Stopwatch.GetElapsedTime(started)));
+            var started = clock.GetTimestamp();
+            ct.Register(() => age.TrySetResult(clock.GetElapsedTime(started)));
         };
         await SendMusicAsync(client, old, true, false, 1);
-        // 音频时钟只增加 520 ms，正文仍新鲜。物理时钟跨过空闲时限和单条连接的总寿命。
+        // 音频只增加 520 ms，每次确认上一帧被转发后才推进预连接时钟。另有真实的空闲超时用例。
         var packet = Tone(0, 6000)[..1280];
         for (var i = 0; i < 13; i++)
         {
-            await Task.Delay(1000);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.Equal(i >= 11, age.Task.IsCompleted);
             Assert.Equal(packet, await ForwardAsync(client, old, packet));
         }
         var elapsed = await age.Task.WaitAsync(TimeSpan.FromSeconds(1));

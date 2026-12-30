@@ -24,8 +24,10 @@ internal sealed class DistributionStorage : IDistributionStorage
         using var reg = hive.OpenSubKey(Location(key));
         return reg?.GetValue(key, null, RegistryValueOptions.DoNotExpandEnvironmentNames) switch
         {
-            int flag when key == "Enabled" => flag == 1 ? "1" : "0",
-            string text when key != "Enabled" => text,
+            null => null,
+            int flag when key == "Enabled" && flag == 1 => "1",
+            _ when key == "Enabled" => "0",
+            string text => text,
             _ => null,
         };
     }

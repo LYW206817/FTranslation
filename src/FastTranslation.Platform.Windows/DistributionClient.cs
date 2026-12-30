@@ -25,6 +25,7 @@ public sealed class DistributionClient : IDisposable
     private CancellationTokenSource _consent = new();
     private int _sending;
     private bool _disposed;
+    private bool _revoked;
 
     private sealed record Entry(Guid Attempt, string Version, string Channel, string Kind, long At, string? Launch);
 
@@ -48,13 +49,17 @@ public sealed class DistributionClient : IDisposable
         {
             lock (_sync)
             {
-                try { return !_disposed && _store.Get("Enabled") == "1"; }
+                // 与安装器一致，只有从未设置过时才使用开启的默认值。
+                try { return !_disposed && !_revoked && _store.Get("Enabled") is null or "1"; }
                 catch (Exception ex) when (StorageError(ex)) { return false; }
             }
         }
     }
 
-    /// <summary>用户撤回时取消本进程待发送请求，移除未上报队列和首次打开凭证。</summary>
+    /// <summary>
+    /// 先停止发送，再持久化关闭。关闭状态也是清理未完成时的屏障，清理成功前不允许重新启用。
+    /// LastSample 仅为本机版本与北京日期，不含事件编号，保留它避免同日重复计数。
+    /// </summary>
     public bool TrySetEnabled(bool enabled)
     {
         lock (_sync)
@@ -62,52 +67,35 @@ public sealed class DistributionClient : IDisposable
             if (_disposed) return false;
             try
             {
-                _store.Set("Enabled", enabled ? "1" : "0");
-                _store.Set("UpgradeOffer", null);
-                if (enabled) return true;
-                _consent.Cancel();
-                _consent.Dispose();
-                _consent = new CancellationTokenSource();
-                _store.ClearPending();
-                _store.Set(FirstOpen, null);
-                _store.Set("LastSample", null);
+                if (!enabled)
+                {
+                    _revoked = true;
+                    _consent.Cancel();
+                    _store.Set("Enabled", "0");
+                    ClearHistory();
+                    return true;
+                }
+
+                // 上次关闭可能在任意一次注册表写入后中断。即便重启，旧队列也不能随开启一起恢复。
+                if (_revoked || _store.Get("Enabled") is not (null or "1")) ClearHistory();
+                _store.Set("Enabled", "1");
+                if (_consent.IsCancellationRequested)
+                {
+                    _consent.Dispose();
+                    _consent = new CancellationTokenSource();
+                }
+                _revoked = false;
                 return true;
             }
             catch (Exception ex) when (StorageError(ex)) { return false; }
         }
     }
 
-    /// <summary>仅从未选择过的旧版静默升级会留下本地成功时间。没有同意时不生成任何上报。</summary>
-    public bool HasUpgradeOffer(string version)
+    private void ClearHistory()
     {
-        lock (_sync)
-        {
-            try { return !_disposed && UpgradeTime(version) is not null; }
-            catch (Exception ex) when (StorageError(ex)) { return false; }
-        }
-    }
-
-    private long? UpgradeTime(string version)
-    {
-        if (_store.Get("Enabled") is not null || !ValidVersion(version)) return null;
-        return _store.Get("UpgradeOffer")?.Split('|') is [var target, var raw] && target == version
-            && long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var at)
-            && at >= Now - MaxAgeSeconds && at <= Now ? at : null;
-    }
-
-    public void ResolveUpgradeOffer(string version, bool allow)
-    {
-        lock (_sync)
-        {
-            try
-            {
-                if (_disposed || UpgradeTime(version) is not { } at || !TrySetEnabled(allow) || !allow) return;
-                var attempt = Guid.NewGuid();
-                Queue(new Entry(attempt, version, "upgrade", "installed", at, null));
-                _store.Set(FirstOpen, $"{version}|upgrade|{attempt:D}");
-            }
-            catch (Exception ex) when (StorageError(ex)) { }
-        }
+        _store.ClearPending();
+        _store.Set(FirstOpen, null);
+        _store.Set("UpgradeOffer", null);
     }
 
     /// <summary>只由登录窗口或主窗口首次渲染调用。每天每版本只记一次启动样本，样本之间不复用编号。</summary>
@@ -126,13 +114,24 @@ public sealed class DistributionClient : IDisposable
                     Queue(new Entry(attempt, version, channel, "firstOpen", now, launch));
                     _store.Set(FirstOpen, null);
                 }
-                var sample = version + "|" + ((now + 28_800) / 86_400).ToString(CultureInfo.InvariantCulture);
-                if (_store.Get("LastSample") == sample) return;
-                Queue(new Entry(Guid.NewGuid(), version, "client", "active", now, launch));
-                _store.Set("LastSample", sample);
+                RecordDailySample(version, launch, now);
             }
             catch (Exception ex) when (StorageError(ex)) { }
         }
+    }
+
+    // 一天内升级又回退不能重复计同一版本。原来的“版本|北京日”也是有效的单元素集合。
+    private void RecordDailySample(string version, string launch, long now)
+    {
+        var day = ((now + 28_800) / 86_400).ToString(CultureInfo.InvariantCulture);
+        var versions = new HashSet<string>(StringComparer.Ordinal);
+        if (_store.Get("LastSample")?.Split('|') is [var previous, var date] && date == day)
+            foreach (var item in previous.Split(','))
+                if (ValidVersion(item)) versions.Add(item);
+
+        if (!versions.Add(version)) return;
+        Queue(new Entry(Guid.NewGuid(), version, "client", "active", now, launch));
+        _store.Set("LastSample", string.Join(',', versions) + "|" + day);
     }
 
     /// <summary>只记录客户端完成大小与摘要校验的安装包，版本号为目标版本。失败或取消不记。</summary>
@@ -176,7 +175,11 @@ public sealed class DistributionClient : IDisposable
                 if (!Enabled) break;
                 var entry = Read(key);
                 if (entry is not null && !await SendAsync(entry, lifetime.Token).ConfigureAwait(false)) break;
-                _store.Set(key, null);
+                lock (_sync)
+                {
+                    if (lifetime.IsCancellationRequested) return;
+                    _store.Set(key, null);
+                }
             }
         }
         catch (Exception ex) when (StorageError(ex) || ex is HttpRequestException or OperationCanceledException

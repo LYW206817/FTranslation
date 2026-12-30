@@ -118,13 +118,12 @@ public sealed class AudioResampler
             output[written] = (byte)pcm;
             output[written + 1] = (byte)((uint)pcm >> 8);
             written += 2;
-            // 位置相位与消费指针分开记账：位置前进 srcRate/16000 帧，但插值只读过 frame 与
-            // frame+1 两帧，缓冲只能消费到 frame+1——若按位置推进 head，48k 下每个输出会
-            // 永久多消费 1 个样本（跳过的 frame+2 本不该丢，它是下一个输出的插值下限之一，
-            // 下个位置 = frame+3 只需从 frame+1 起重算相位）。acc 同步减去同量保持相对性。
+            // 下一采样位置之前的完整帧才可丢弃。升采样可能再次用到左端点；
+            // 降采样若跨过了当前块，剩余跳距留在相位中，不能把指针移出已收到的帧。
             _acc += _srcRate;
-            _acc -= 16000 * (frame + 1);
-            _head += (int)(frame + 1) * _ch;
+            var consumed = (int)Math.Min(_acc / 16000, frames);
+            _acc -= 16000L * consumed;
+            _head += consumed * _ch;
         }
 
         return written;

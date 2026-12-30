@@ -7,7 +7,7 @@ using Xunit;
 
 namespace FastTranslation.Server.Tests;
 
-public sealed partial class LiveTranslationTests
+public sealed partial class LiveTranslationPhraseTests(LiveTranslationTestBase.SpeechHost fixture) : LiveTranslationTestBase(fixture)
 {
     [Fact]
     public void Standard_joined_draft_keeps_raw_text_and_releases_the_corrected_opening()
@@ -91,7 +91,7 @@ public sealed partial class LiveTranslationTests
     public async Task Standard_keeps_an_interrupted_tail_out_of_the_next_phrase(
         int quietMs, int wordBegin, string fragment, string nextWord, bool separate)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -211,7 +211,7 @@ public sealed partial class LiveTranslationTests
     public async Task Standard_translates_stable_opening_without_waiting_an_extra_frame(
         string previous, string added, string phrase)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -235,7 +235,7 @@ public sealed partial class LiveTranslationTests
     public async Task Standard_ambiguous_opening_waits_and_translates_the_whole_final_once(
         string opening, string draft, string suffix)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -271,7 +271,7 @@ public sealed partial class LiveTranslationTests
     [InlineData("We reached the garden.", " Have a look.", "We reached the garden.")]
     public async Task Standard_keeps_a_short_question_with_its_predicate(string first, string rest, string expected)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -329,7 +329,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_keeps_receiving_drafts_and_discards_a_late_translation_of_revised_words()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -366,7 +366,7 @@ public sealed partial class LiveTranslationTests
     [InlineData("今天清晨我们乘坐第一班列车前往海边", "看日出")]
     public async Task Standard_can_commit_a_word_safe_prefix_without_punctuation(string phrase, string tail)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -383,7 +383,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_keeps_a_mixed_language_pause_without_requiring_a_space_before_English()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -404,7 +404,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_keeps_the_confirmed_pair_when_the_final_only_adds_punctuation()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -425,7 +425,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_does_not_translate_repetitions_or_split_a_changing_decimal()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -442,7 +442,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_a_failed_tail_preserves_the_last_good_translation_and_final_source()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Standard);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -463,7 +463,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_waits_for_the_object_of_a_preposition_instead_of_cutting_before_it()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -479,7 +479,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_corrects_only_the_changed_suffix_of_an_already_translated_sentence()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -516,7 +516,7 @@ public sealed partial class LiveTranslationTests
     [InlineData("Close the gate.", "Close the gate.”")]
     public async Task Standard_commits_an_early_heading_and_keeps_it_after_formatting_changes(string heading, string revised)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -550,7 +550,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_remaps_a_pending_translation_if_only_the_pause_was_removed()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -588,7 +588,7 @@ public sealed partial class LiveTranslationTests
     [InlineData("Check item 12.", "Check item 12.5 first.")]
     public async Task Standard_retranslates_a_changed_initialism_or_number_in_the_final(string first, string final)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -612,7 +612,7 @@ public sealed partial class LiveTranslationTests
     public async Task Standard_uses_an_earlier_boundary_in_the_same_draft_instead_of_splitting_a_predicate(
         string head, string subject, string predicate)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -635,7 +635,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_resumes_after_a_failed_preview_only_when_more_text_is_stable()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -678,7 +678,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_accepts_a_slow_first_preview_without_waiting_for_the_final()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -695,7 +695,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_final_does_not_wait_for_the_entire_cold_preview_budget()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -724,7 +724,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_does_not_retry_a_rejected_preview_per_frame_and_can_finish_once()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -745,7 +745,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_drains_the_latest_stable_tail_after_an_inflight_preview_without_an_extra_draft()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -765,7 +765,10 @@ public sealed partial class LiveTranslationTests
             await DraftAsync(socket, model, first);
             await DraftAsync(socket, model, first + " Check");
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(4));
-            await SendSpeechSampleAsync(socket, model, 25600);
+            // 转发后才累计音频时长。收到第二帧时，首帧的 750 ms 必已记账，足够跨过 700 ms 的整句间隔。
+            // 保持原来的 800 ms 总长度，仍不发送额外的识别草稿。
+            await SendSpeechSampleAsync(socket, model, 24000);
+            await SendSpeechSampleAsync(socket, model, 1600);
             await DraftAsync(socket, model, prefix);
             await DraftAsync(socket, model, latest);
             Assert.Single(factory.Upstream.Calls);
@@ -783,7 +786,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_sends_a_stable_comma_clause_after_the_shorter_phrase_window()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -807,7 +810,7 @@ public sealed partial class LiveTranslationTests
     [InlineData("(Open the map!)")]
     public async Task Standard_previews_the_next_stable_clause_after_a_short_audio_window(string second)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -834,7 +837,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_keeps_stable_words_after_a_comma_when_the_next_snapshot_adds_a_period()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -854,7 +857,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_fast_window_does_not_separate_a_subject_from_its_parenthetical_and_verb()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -889,7 +892,7 @@ public sealed partial class LiveTranslationTests
     public async Task Standard_keeps_a_new_opening_out_of_the_previous_stable_sentence(
         string previous, string opening, string rest)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -908,7 +911,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_coalesces_rapid_subclauses_without_delaying_the_final()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -931,7 +934,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_revision_continues_before_final_without_retranslating_the_prefix()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -971,7 +974,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_revision_ignores_a_single_unstable_change()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -993,7 +996,7 @@ public sealed partial class LiveTranslationTests
     [InlineData("清晨出发的列车穿过山谷缓慢前行着旅客透过车窗望见远方平静的湖面和树木", "清晨出发的列车穿过山谷缓慢前行着")]
     public async Task Standard_revision_bounds_a_long_stable_run_without_punctuation(string source, string part)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -1008,58 +1011,4 @@ public sealed partial class LiveTranslationTests
         await FinishPreviewSessionAsync(socket, model);
         Assert.Equal(all[part.Length..].Trim(), ReadPhrase(factory.Upstream.Calls.Last().Body));
     }
-
-    private static async Task FinishPreviewSessionAsync(WebSocket socket, WebSocket model)
-    {
-        await socket.SendTextAsync("""{"type":"stop"}""");
-        await ReadStandardActionAsync(model, "finish-task");
-        await model.SendTextAsync("""{"header":{"event":"task-finished"}}""");
-        // 收尾时可有进度和结算回执；不能把多发的字幕当作用量跳过，也不能直接销毁测试连接。
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        while (true)
-        {
-            var text = await socket.ReceiveTextAsync().WaitAsync(deadline.Token);
-            var type = JsonSerializer.Deserialize<JsonElement>(text).GetProperty("type").GetString();
-            if (type == "finished") break;
-            Assert.Equal("usage", type);
-        }
-        await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", deadline.Token);
-    }
-
-    private static async Task AdvanceAudioAsync(WebSocket socket, WebSocket model)
-    {
-        for (int i = 0; i < 3; i++)
-            await SendSpeechSampleAsync(socket, model);
-    }
-
-    private static async Task SendSpeechSampleAsync(WebSocket socket, WebSocket model, int bytes = 32000)
-    {
-        await socket.SendBinaryAsync(new byte[bytes]);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        var audio = await model.ReceiveAsync(new ArraySegment<byte>(new byte[32000]), deadline.Token);
-        Assert.Equal(WebSocketMessageType.Binary, audio.MessageType);
-    }
-
-    private static async Task DraftAsync(WebSocket socket, WebSocket model, string text, string target = "")
-    {
-        await model.SendTextAsync(RecognitionFrame(text));
-        await CaptionAsync(socket, 1, text, target, false);
-    }
-
-    private static string RecognitionFrame(string text, bool final = false) => JsonSerializer.Serialize(new
-    {
-        header = new { @event = "result-generated" },
-        payload = new
-        {
-            output = new { sentence = new { sentence_id = 1, text, sentence_end = final } },
-            usage = final ? new { duration = 8 } : null
-        }
-    });
-
-    private static string ReadPhrase(string body) =>
-        JsonSerializer.Deserialize<JsonElement>(body).GetProperty("messages")[0].GetProperty("content").GetString()
-        ?? throw new InvalidDataException("Translation text is missing.");
-
-    private static HttpResponseMessage PhraseResponse(string translation) =>
-        StubUpstreamHandler.Json(JsonSerializer.Serialize(new { choices = new[] { new { message = new { content = translation } } } }));
 }

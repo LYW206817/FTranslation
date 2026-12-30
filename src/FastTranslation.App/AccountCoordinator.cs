@@ -21,6 +21,9 @@ public sealed class AccountCoordinator
 
     private AccountSession? _session;
     private long _sessionGeneration;
+    private int _noteWrites;
+
+    internal bool HasPendingNoteWrites => Volatile.Read(ref _noteWrites) != 0;
 
     public AccountCoordinator(
         AccountApiClient client,
@@ -354,7 +357,7 @@ public sealed class AccountCoordinator
         DictionaryEntry? dictionary = null)
     {
         if (_notes is null) return Task.FromResult(AccountApiResult<Note>.Fail(AccountErrorCode.NotSignedIn));
-        return WithSessionAsync(
+        return WriteNoteAsync(
             token => _notes.SaveAsync(
                 token, kind, sourceText, targetText, sourceLang, targetLang, model, originApp,
                 cancellationToken, dictionary),
@@ -374,14 +377,14 @@ public sealed class AccountCoordinator
         Guid id, NoteKind? kind, string? note, CancellationToken cancellationToken)
     {
         if (_notes is null) return Task.FromResult(AccountApiResult<Note>.Fail(AccountErrorCode.NotSignedIn));
-        return WithSessionAsync(
+        return WriteNoteAsync(
             token => _notes.UpdateAsync(token, id, kind, note, cancellationToken), cancellationToken);
     }
 
     public Task<AccountApiResult<NoteDeleted>> DeleteNoteAsync(Guid id, CancellationToken cancellationToken)
     {
         if (_notes is null) return Task.FromResult(AccountApiResult<NoteDeleted>.Fail(AccountErrorCode.NotSignedIn));
-        return WithSessionAsync(token => _notes.DeleteAsync(token, id, cancellationToken), cancellationToken);
+        return WriteNoteAsync(token => _notes.DeleteAsync(token, id, cancellationToken), cancellationToken);
     }
 
     public Task<AccountApiResult<ReviewQueue>> ReviewQueueAsync(
@@ -397,8 +400,17 @@ public sealed class AccountCoordinator
         Guid id, ReviewGrade grade, CancellationToken cancellationToken)
     {
         if (_notes is null) return Task.FromResult(AccountApiResult<Note>.Fail(AccountErrorCode.NotSignedIn));
-        return WithSessionAsync(
+        return WriteNoteAsync(
             token => _notes.GradeAsync(token, id, grade, cancellationToken), cancellationToken);
+    }
+
+    // 四种写入都可能在续签后重试。安装器交接不能打断请求，也不能在其中一个完成后误判为空闲。
+    private async Task<AccountApiResult<T>> WriteNoteAsync<T>(
+        Func<string, Task<AccountApiResult<T>>> call, CancellationToken cancellationToken) where T : class
+    {
+        Interlocked.Increment(ref _noteWrites);
+        try { return await WithSessionAsync(call, cancellationToken).ConfigureAwait(true); }
+        finally { Interlocked.Decrement(ref _noteWrites); }
     }
 
     public async Task SignOutAsync(CancellationToken cancellationToken)

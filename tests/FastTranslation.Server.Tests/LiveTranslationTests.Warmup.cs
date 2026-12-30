@@ -10,7 +10,7 @@ using Xunit;
 
 namespace FastTranslation.Server.Tests;
 
-public sealed partial class LiveTranslationTests
+public sealed partial class LiveTranslationSwitchTests
 {
     [Theory]
     [InlineData(true)]
@@ -36,7 +36,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task An_idle_client_expires_the_transport_without_preventing_a_later_cutAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var socket = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;
@@ -57,7 +57,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Only_the_transport_is_prepared_during_an_abrupt_gapAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var socket = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;
@@ -84,7 +84,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task A_failed_network_preparation_does_not_block_a_confirmed_cutAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var socket = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;
@@ -109,7 +109,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task An_unconfirmed_model_after_session_created_keeps_buffered_audio_on_the_original_linkAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var socket = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;
@@ -189,7 +189,7 @@ public sealed partial class LiveTranslationTests
     [InlineData(false)]
     public async Task Abandoned_preparation_does_not_open_a_model_or_charge_a_segmentAsync(bool stop)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var socket = await OpenSwitchAsync(factory, http, 20);
         using var old = factory.UpstreamSocket;

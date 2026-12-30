@@ -37,6 +37,8 @@ public partial class ReviewPage : UserControl
     private readonly AccountCoordinator _account;
     private readonly ObservableCollection<ReviewPickItem> _picks = [];
 
+    private readonly long _ownerGeneration;
+    private long _queueRequest;
     private ReviewSession? _session;
     private bool _revealed;
     private bool _grading;
@@ -54,6 +56,7 @@ public partial class ReviewPage : UserControl
     {
         InitializeComponent();
         _account = account;
+        _ownerGeneration = account.SessionGeneration;
         PickList.ItemsSource = _picks;
         // 快捷键挂在主窗口上，必须随页面可见性装卸，否则切到别页后空格/数字键仍会被本页截走。
         IsVisibleChanged += (_, e) => { if (e.NewValue is true) Activate(); else Deactivate(); };
@@ -125,6 +128,8 @@ public partial class ReviewPage : UserControl
 
     private async Task LoadPicksAsync()
     {
+        if (_ownerGeneration != _account.SessionGeneration) return;
+        var request = ++_queueRequest;
         if (_account.Session is null)
         {
             ShowPickMessage("登录后就能复习存下来的单词和句子。");
@@ -138,6 +143,7 @@ public partial class ReviewPage : UserControl
         // 日配额按用户本地零点重置；服务端只认这个数字，不猜时区。
         var dayStart = ReviewSchedule.StartOfLocalDay(DateTimeOffset.Now);
         var result = await _account.ReviewQueueAsync(dayStart, NewLimit, QueueLimit, CancellationToken.None);
+        if (request != _queueRequest || _ownerGeneration != _account.SessionGeneration) return;
         if (!result.Succeeded)
         {
             ShowPickMessage(EmptyMessage(result.Error!));
@@ -299,6 +305,7 @@ public partial class ReviewPage : UserControl
     private async Task GradeAsync(string wire)
     {
         // 答案没显示就评分等于瞎猜，所以在那之前按钮一直是禁用的。
+        if (_ownerGeneration != _account.SessionGeneration) return;
         if (!_revealed || _grading || _session is null || _session.Current is not { } note) return;
         if (!ReviewSchedule.TryParseGrade(wire, out var grade)) return;
 
@@ -316,6 +323,7 @@ public partial class ReviewPage : UserControl
         {
             var result = await _account.GradeNoteAsync(note.Id, grade, CancellationToken.None);
             // 即使已经跳过或结束，成功的评分也已落库，侧栏仍要刷新。
+            if (_ownerGeneration != _account.SessionGeneration) return;
             if (result.Succeeded) QueueSettled?.Invoke();
             if (!IsCurrentCard()) return;
 

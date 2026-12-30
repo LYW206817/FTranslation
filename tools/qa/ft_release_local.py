@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
 import os
@@ -10,7 +11,10 @@ import re
 import subprocess
 import sys
 import tempfile
+from threading import Lock
 import xml.etree.ElementTree as ET
+
+from ft_release_timing import mark_start, timed, utc_now
 
 ROOT = Path(__file__).resolve().parents[2]
 QA = ROOT / "tools/qa"
@@ -34,6 +38,8 @@ SEMVER = r"(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})\.(?:0|[1-9][0-9]{0,4})"
 HEX = r"[a-f0-9]{64}"
 PS = ("powershell.exe", "-NoProfile", "-NonInteractive", "-File")
 DIST = ROOT / "publish/dist"
+PRIVATE_PATHS = ("publish", ".agents", ".codex-attachments", "assets/qa", "*.tmp", "*.bak", "*.user",
+                 "*.suo", "*.log", "*.db", "*.db-wal", "*.db-shm", "*/bin/*", "*/obj/*")
 
 
 class Stop(RuntimeError):
@@ -127,6 +133,9 @@ def run(*args, timeout=120, data=None, label=None, show=False, missing=False):
     label = label or str(args[0])
     try:
         env = signing_environment() if args[0] == SIGN_HOME / "FTReleaseSigner.exe" else environment()
+        if args[0] == "dotnet" and args[1] in ("build", "test", "publish"):
+            # 限制本次构建的工作进程，避免测试、WPF 编译和 Inno 同时耗尽内存。
+            env.update(DOTNET_PROCESSOR_COUNT="4", MSBUILDDISABLENODEREUSE="1", DOTNET_gcServer="0")
         result = subprocess.run([str(x) for x in args], cwd=ROOT, env=env,
                                 input=data if data is not None else b"", timeout=timeout,
                                 stdout=None if show else subprocess.PIPE,
@@ -221,7 +230,10 @@ def select_signer(args):
 
 
 def notes_from(path):
-    notes = path.read_text("utf-8-sig").strip()
+    return validate_notes(path.read_text("utf-8-sig").strip())
+
+
+def validate_notes(notes):
     require(notes and len(notes.encode("utf-16-le")) <= 4000 and "\0" not in notes, "请提供 1 至 2000 个字符的公开更新说明")
     require(not re.search(r"(?i)(?:gh[pousr]_|github_pat_|LTAI)[\w-]{14,}|BEGIN [\w ]*PRIVATE KEY|Authorization:\s*Bearer", notes),
             "更新说明疑似含有凭据，停止")
@@ -339,6 +351,12 @@ def count_tests(folder):
     return counts
 
 
+def check_local_site(serial):
+    flags = () if serial else ("--parallel",)
+    run(sys.executable, "-B", QA / "check-site-lessons.py", "--browser", "chrome", *flags,
+        label="官网离线回归", timeout=420, show=True)
+
+
 def build_tool():
     run("dotnet", "build", QA / "UpdateRelease/UpdateRelease.csproj", "-c", "Release",
         "-warnaserror", "--nologo", timeout=600, label="构建 UpdateRelease", show=True)
@@ -360,21 +378,67 @@ def verified_counts(work, config, record):
     return counts
 
 
-def local_gates(work, previous, checkpoint):
-    run(*PS, QA / "check-version.ps1", label="四处版本检查", show=True)
-    run("dotnet", "build", SOLUTION, "-c", "Release", "-warnaserror", "--nologo",
-        timeout=1800, label="Release 零警告构建", show=True)
-    counts = {}
-    for config in ("Debug", "Release"):
-        if config in previous:
-            counts[config] = verified_counts(work, config, previous[config])
-            continue
-        reports = Path(tempfile.mkdtemp(prefix=f"trx-{config}-", dir=work))
-        run("dotnet", "test", SOLUTION, "-c", config, "--logger", "trx",
-            "--results-directory", reports, "--nologo", timeout=3600, label=f"{config} 全仓测试", show=True)
-        counts[config] = count_tests(reports)
-        previous[config] = {"folder": reports.name, "counts": counts[config], "sha256": report_hashes(reports)}
-        checkpoint(test_reports=previous)
+def local_gates(work, previous, checkpoint, *, stage=None, preflight=None, serial=False, scratch=None):
+    """一次 Release 构建，完整运行两个配置。仅主线程按完成顺序保存独立的测试记录。"""
+    configurations = ("Debug", "Release")
+    counts = {cfg: verified_counts(work, cfg, previous[cfg]) for cfg in configurations if cfg in previous}
+    # 演练可让两个配置都走临时输出，避免与日常开发共用 bin/obj。
+    release_flags = ("--artifacts-path", scratch / "release-build") if scratch else ()
+    debug_flags = ("--artifacts-path", (scratch or work) / "debug-build")
+
+    def test(config):
+        # Release 只读刚构建的输出。Debug 独立还原和构建，连 obj 与依赖清单都隔离。
+        flags = ("--no-build", *release_flags) if config == "Release" else debug_flags
+        with timed(work, f"{config} 全仓测试"):
+            reports = Path(tempfile.mkdtemp(prefix=f"trx-{config}-", dir=work))
+            run("dotnet", "test", SOLUTION, "-c", config, *flags, "--logger", "trx",
+                "--results-directory", reports, "--nologo", timeout=3600, label=f"{config} 全仓测试", show=True)
+            return {"folder": reports.name, "counts": count_tests(reports), "sha256": report_hashes(reports)}
+
+    with ThreadPoolExecutor(max_workers=1 if serial else 3) as pool:
+        probe = pool.submit(preflight) if preflight else None
+        with timed(work, "版本检查与 Release 零警告构建"):
+            run(*PS, QA / "check-version.ps1", label="四处版本检查", show=True)
+            run("dotnet", "build", SOLUTION, "-c", "Release", "-warnaserror", "--nologo", *release_flags,
+                timeout=1800, label="Release 零警告构建", show=True)
+        if probe:
+            probe.result()
+
+        def record_pass(config, record):
+            nonlocal previous
+            reports = {**previous, config: record}
+            checkpoint(test_reports=reports)
+            previous = reports
+            counts[config] = record["counts"]
+
+        if serial:
+            for config in configurations:
+                if config not in counts:
+                    record_pass(config, test(config))
+            if stage:
+                stage()
+            return counts
+        jobs = {pool.submit(test, cfg): cfg for cfg in configurations if cfg not in counts}
+        if stage:
+            jobs[pool.submit(stage)] = None
+        error = None
+        for task in as_completed(jobs):
+            config = jobs[task]
+            if task.cancelled():
+                continue
+            try:
+                record = task.result()
+                if config:
+                    record_pass(config, record)
+            except Exception as exc:
+                # 在途任务要等到退出。另一配置若通过，仍核对干净提交并独立存档。
+                error = error or exc
+                for pending, kind in jobs.items():
+                    if not kind:
+                        pending.cancel()
+        if error:
+            raise error
+    require(set(counts) == set(configurations), "两个配置的完整测试未全部通过")
     return counts
 
 
@@ -395,14 +459,18 @@ class Candidate:
         self.app = self.work / "app"
         self.dll = self.app / "FastTranslation.dll"
         self.setup = DIST / self.name
+        self.pending = self.work / "pending" / self.name
+        self._state_lock = Lock()
         self.signed = self.work / "version.json"
         self.other = self.work / "version.pages.json"
         self.state = read_json(self.record) if self.record.exists() else {}
         require(not self.state or self.state["version"] == v, "版本和本机执行记录不匹配")
 
     def update(self, **changes):
-        self.state.update(changes)
-        save(self.record, json_bytes(self.state))
+        with self._state_lock:
+            updated = {**self.state, **changes}
+            save(self.record, json_bytes(updated))
+            self.state = updated
 
     def start(self, source, notes, assistant, signing):
         reviewer(assistant)
@@ -415,7 +483,8 @@ class Candidate:
         clean_master(source)
         require(not self.setup.exists(), "同名安装包已存在，没有可信的本次记录，禁止覆盖")
         require(not self.work.exists(), "候选目录已存在但没有执行记录，请先人工核对")
-        require(not git("ls-files", "publish", ".agents"), "禁止将本机资产或发布目录纳入提交")
+        require(not git("ls-files", "--", *PRIVATE_PATHS),
+                "禁止将本机附件、资产或发布目录纳入提交")
         previous = current_version()
         require(version(self.v) > version(previous), "必须选择高于源码的版本")
         website()
@@ -463,35 +532,68 @@ class Candidate:
                 and all((ROOT / p).read_bytes().replace(b"\r\n", b"\n") == after[p] for p in changed),
                 "版本提交前 HEAD、分支或目标文件发生变化")
 
-    def package(self, key):
-        if "package" in self.state:
-            self.check_artifacts()
+    def stage_package(self, key):
+        if "package" in self.state or "staged" in self.state:
             return
+        clean_master(self.state["build"])
+        with timed(self.work, "构建清单工具"):
+            build_tool()
         # ISCC 有可能在进程被打断前已经生成成品。缺少成功凭据时宁可停止，也不再次打包。
-        require(not self.setup.exists() and not self.state.get("inno_started"),
+        require(self.pending.resolve() == self.pending and not self.pending.exists()
+                and not self.setup.exists() and not self.state.get("inno_started"),
                 "检测到未确认的 Inno 运行或现存包，需核实产物，不自动重打")
         if "payload" not in self.state:
             require(not self.app.exists(), "存在中断的载荷目录，请核对后再处理，未执行删除")
-            run("dotnet", "publish", ROOT / "src/FastTranslation.App/FastTranslation.App.csproj",
-                "-c", "Release", "-r", "win-x64", "--self-contained", "true", "-warnaserror",
-                "-p:FastTranslationOfficialRelease=true", "-p:FastTranslationUpdateManifestPublicKey=" + key,
-                "-o", self.app, timeout=1800, label="正式载荷", show=True)
-            listing = inventory(self.app)
+            # 只有来源仍然干净且清点完成的目录才成为候选，失败不污染下次重试。
+            with tempfile.TemporaryDirectory(dir=self.work, prefix="publishing-") as scratch, \
+                    timed(self.work, "生成 Windows 自包含程序"):
+                output = Path(scratch) / "app"
+                run("dotnet", "publish", ROOT / "src/FastTranslation.App/FastTranslation.App.csproj",
+                    "-c", "Release", "-r", "win-x64", "--self-contained", "true", "-warnaserror",
+                    "--artifacts-path", self.work / "app-build",
+                    "-p:FastTranslationOfficialRelease=true", "-p:FastTranslationUpdateManifestPublicKey=" + key,
+                    "-o", output, timeout=1800, label="正式载荷", show=True)
+                require(output.resolve() == output and self.app.resolve() == self.app
+                        and not self.app.exists(), "载荷目录被替换，未覆盖已有文件")
+                listing = inventory(output)
+                clean_master(self.state["build"])
+                output.rename(self.app)
             write_once(self.work / "payload-files.json", listing)
             self.update(payload=digest(listing))
         require(digest(inventory(self.app)) == self.state["payload"], "正式载荷在打包前发生变化")
         run("dotnet", TOOL, "check-package-key", self.dll, PIN, label="正式 DLL 公钥", show=True)
         clean_master(self.state["build"])
-        DIST.mkdir(parents=True, exist_ok=True)
+        self.pending.parent.mkdir(exist_ok=True)
         self.update(inno_started=True)
-        run(ISCC, "/Qp", "/DAppPayloadDirectory=" + str(self.app), "/O" + str(DIST),
-            ROOT / FILES[1], timeout=1800, label="Inno 正式打包", show=True)
-        require(self.setup.is_file() and self.setup.stat().st_size > 0, "未生成预期的安装包")
-        self.update(package={"sha256": file_sha(self.setup), "size": self.setup.stat().st_size})
+        with timed(self.work, "Inno 打包与摘要"):
+            run(ISCC, "/Qp", "/DAppPayloadDirectory=" + str(self.app), "/O" + str(self.pending.parent),
+                ROOT / FILES[1], timeout=1800, label="Inno 正式打包", show=True)
+            require(self.pending.is_file() and self.pending.stat().st_size > 0, "未生成预期的安装包")
+            clean_master(self.state["build"])
+            self.update(staged={"sha256": file_sha(self.pending), "size": self.pending.stat().st_size})
+
+    def promote(self):
+        if "package" in self.state:
+            self.check_artifacts()
+            return
+        clean_master(self.state["build"])
+        self.check_reports()
+        staged = self.state["staged"]
+        require(self.pending.resolve() == self.pending and self.setup.resolve() == self.setup
+                and self.pending.exists() != self.setup.exists(), "暂存包或正式包位置异常，不覆盖同名文件")
+        # 进程可能刚完成重命名即中断。只有原来已登记的相同字节才可接续。
+        path = self.pending if self.pending.exists() else self.setup
+        self.check_package(path, staged)
+        if path == self.pending:
+            DIST.mkdir(parents=True, exist_ok=True)
+            self.pending.rename(self.setup)
+        self.update(package=staged)
 
     def check_artifacts(self):
-        p = self.state["package"]
-        require(not self.setup.is_symlink() and self.setup.stat().st_size == p["size"] and file_sha(self.setup) == p["sha256"],
+        self.check_package(self.setup, self.state["package"])
+
+    def check_package(self, path, p):
+        require(path.resolve() == path and path.is_file() and path.stat().st_size == p["size"] and file_sha(path) == p["sha256"],
                 "安装包被替换或长度、摘要不一致")
         require(digest(inventory(self.app)) == self.state["payload"] == file_sha(self.work / "payload-files.json"),
                 "正式载荷或清单已更改")
@@ -536,45 +638,61 @@ class Candidate:
         self.precheck()
         self.update(manifest=file_sha(self.signed))
 
-    def prepare(self, args):
+    def prepare(self, args, preflight=None):
+        command_started = utc_now()
+        initial = not self.state
         key = public_key(args.spki)
         require(ISCC.is_file(), "没有找到本机 Inno Setup 6")
         signer, signing = select_signer(args)
         self.start(args.source, notes_from(args.notes), args.assisted_by, signing)
+        if initial:
+            mark_start(self.work, args.requested_at, command_started)
         if "final" in self.state:
             clean_master(self.state["final"])
-        build = self.commit("build", args.source, FILES, lambda fs: bump(fs, self.state["previous"], self.v),
-                            f"chore(发布): 准备 {self.v} 正式版本")
+        with timed(self.work, "版本准备"):
+            build = self.commit("build", args.source, FILES, lambda fs: bump(fs, self.state["previous"], self.v),
+                                f"chore(发布): 准备 {self.v} 正式版本")
         if "checks" not in self.state:
+            def save_reports(**reports):
+                # 中途切换提交或修改输入时，这轮 TRX 不可成为下次续跑的依据。
+                clean_master(build)
+                self.update(**reports)
+
             clean_master(build)
-            counts = local_gates(self.work, self.state.get("test_reports", {}), self.update)
+            counts = local_gates(self.work, dict(self.state.get("test_reports", {})), save_reports,
+                                 stage=lambda: self.stage_package(key), preflight=preflight, serial=args.serial)
             clean_master(build)
             self.update(checks=counts)
-        if "package" not in self.state:
-            clean_master(build)
-            build_tool()
-        self.package(key)
-        final = self.commit("final", build, FILES[2:], lambda fs: metadata(fs, self.v, **self.state["package"]),
-                            f"docs(发布): 核对 {self.v} 正式包大小和摘要")
+        elif "package" not in self.state and "staged" not in self.state:
+            self.stage_package(key)
+        self.promote()
+        with timed(self.work, "回填安装包大小与摘要"):
+            final = self.commit("final", build, FILES[2:], lambda fs: metadata(fs, self.v, **self.state["package"]),
+                                f"docs(发布): 核对 {self.v} 正式包大小和摘要")
         clean_master(final)
         if not TOOL.is_file():
             build_tool()
         if "site_checked" not in self.state:
-            run(*PS, QA / "check-version.ps1", label="最终版本检查", show=True)
-            run(sys.executable, "-B", QA / "check-site-lessons.py", "--browser", "chrome",
-                label="官网离线回归", timeout=420, show=True)
-            self.update(site_checked=True)
+            with timed(self.work, "最终版本检查与官网回归"):
+                run(*PS, QA / "check-version.ps1", label="最终版本检查", show=True)
+                check_local_site(args.serial)
+                self.update(site_checked=True)
         if "manifest" not in self.state:
-            self.sign(signer)
+            with timed(self.work, "更新清单签名与验签"):
+                self.sign(signer)
         self.ready()
         print(f"候选已就绪 {self.setup}  {self.state['package']['sha256']}。未推送，未发布。")
 
-    def check_inputs(self):
-        require(self.state.get("site_checked") and self.state.get("checks"), "候选尚未完成官网或全仓验收")
-        clean_master(self.state["final"])
+    def check_reports(self):
+        require(self.state.get("checks"), "候选尚未完成全仓验收")
         counts = {cfg: verified_counts(self.work, cfg, self.state["test_reports"][cfg])
                   for cfg in ("Debug", "Release")}
         require(counts == self.state["checks"], "候选与实际测试结果不符")
+
+    def check_inputs(self):
+        require(self.state.get("site_checked"), "候选尚未完成官网验收")
+        clean_master(self.state["final"])
+        self.check_reports()
         self.check_artifacts()
 
     def ready(self):

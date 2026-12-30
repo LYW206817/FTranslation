@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import json
 import os
 from contextlib import contextmanager
@@ -18,9 +19,10 @@ from ft_release_local import (
     ACCESS, ACCESS_HOME, CDN, FILES, ISCC, MANIFESTS, PIN, PS, ROOT, SOURCE, TOOL, UPDATES,
     Candidate, Stop, bump, check_origin, clean_master, current_version, digest, dirty, file_sha,
     git, json_bytes, public_key, read_json, require, run, save, setup_name, version,
-    check_windows_signer, website, windows_signer, write_once,
+    check_windows_signer, website, windows_signer, write_once, validate_notes, PRIVATE_PATHS,
 )
 from ft_release_ssh import V2
+from ft_release_timing import parse_requested_at, read_timings, timed, timing_summary, timing_table
 
 SCOPES = ("push", "oss", "github", "site", "pages", "ecs")
 SPKI = ACCESS_HOME / "approved-spki.public.txt"
@@ -32,15 +34,86 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def draft_notes(paths, subjects, announcements):
+    """只生成供审核的文案，不拿内部文件名、任意 Git 标题或旧版公告直接发布。"""
+    candidates = []
+    if "src/FastTranslation.App/ReleaseNotes.cs" in paths:
+        highlights = announcements.partition("Highlights")[2].partition("Changes")[0]
+        candidates = re.findall(r'new\(\s*"([^"\\\n]+)"\s*,', highlights)
+    if not candidates:
+        for subject in subjects:
+            match = re.fullmatch(r"(?:feat|fix|perf|功能|优化|修复)(?:\([^)]*\))?!?[：:]\s*(.+)", subject)
+            if match:
+                candidates.append(match[1])
+    safe = []
+    for line in candidates:
+        line = line.strip().rstrip("。")
+        if not line or len(line) > 120 or not line.isprintable() or re.search(
+                r"(?i)https?://|[/\\@]|[a-z0-9_-]{32}|token|授权码|密码|私钥|密钥|secret|password", line):
+            continue
+        try:
+            safe.append(validate_notes(line))
+        except Stop:
+            continue
+    if safe:
+        return "。".join(list(dict.fromkeys(safe))[:6]) + "。"
+    # 只有文件范围时只描述涉及的功能，不猜测具体效果。
+    topics = {"字幕与同传": r"^src/.+/(Speech/|[^/]*Caption)", "安装与升级": r"^installer/|^src/.+/[^/]*(Update|Upgrade)",
+              "使用统计": r"^src/.+/[^/]*Distribution", "设置": r"^src/.+/Pages/Settings",
+              "划词翻译": r"^src/.+/[^/]*Selection", "官网": r"^site/"}
+    found = [label for label, pattern in topics.items() if any(re.search(pattern, path) for path in paths)]
+    return "本次更新涉及" + "、".join(found) + "。" if found else ""
+
+
+def plan_scope(current, head, changes):
+    """上次本机验收记录只用于预览。正式发布仍以人工核准的版本、提交和线上基线为准。"""
+    if changes:
+        areas = Counter(item[3:].split("/", 1)[0] for item in changes if len(item) > 3 and item[2] == " ")
+        print("本地变更分布", "、".join(f"{key} {count}" for key, count in areas.most_common()))
+    result = ROOT / "publish" / ("release-" + current) / "result.json"
+    if not result.is_file() or result.resolve() != result:
+        return
+    try:
+        last = read_json(result)
+        base = last["source"]
+        require(last["version"] == current and re.fullmatch("[a-f0-9]{40}", base), "无效的本机基线")
+        git("merge-base", "--is-ancestor", base, head)
+        entries = git("log", "--reverse", "--format=%h %s", base + ".." + head).splitlines()
+        paths = set(run("git", "diff", "--name-only", "--no-renames", "-z", base, "--",
+                        "src", "installer", "site", "server", "admin").decode("utf-8").split("\0")) - {""}
+        paths.update(item[3:] for item in changes if item.startswith("?? "))
+    except (Stop, KeyError, TypeError):
+        print("本机上次验收记录与当前分支不匹配，未推断提交范围。")
+        return
+    print(f"从 {current} 的本机发布提交 {base[:8]} 起新增 {len(entries)} 笔提交")
+    areas = Counter(p.split("/", 1)[0] for p in paths)
+    if areas:
+        print("功能变更范围", "、".join(f"{k} {v}" for k, v in sorted(areas.items())))
+    notes = ROOT / "src/FastTranslation.App/ReleaseNotes.cs"
+    draft = draft_notes(paths, [entry.partition(" ")[2] for entry in entries],
+                        notes.read_text("utf-8-sig") if notes.is_file() and notes.resolve() == notes else "")
+    print("本地提交", " ".join(e.split(" ", 1)[0] for e in entries) or "无")
+    print("待审核的更新说明草稿", draft or "缺少可用的用户可见变更，请核对本次范围。")
+
+
 def plan(args):
     """不触网、不构建、不写状态、不读取私钥或登录令牌。"""
     branch, head, changes = git("branch", "--show-current"), git("rev-parse", "HEAD"), dirty()
     current = current_version()
     print(f"PLAN ONLY | {branch} {head} | 源码 {current} | 工作区变更 {len(changes)} 项")
-    if args.version:
-        if version(args.version) > version(current):
-            bump({k: (ROOT / k).read_bytes() for k in FILES}, current, args.version)
-            print("内存版本预览通过", CDN + setup_name(args.version))
+    plan_scope(current, head, changes)
+    major, minor, patch = version(current)
+    proposed = args.version
+    work = ROOT / "publish" / ("release-" + current)
+    if not proposed and (work / "state.json").is_file() and not (work / "result.json").is_file():
+        print("当前版本已有未完成的候选，请核对原记录后续跑。")
+    elif not proposed and patch < 65535:
+        proposed = f"{major}.{minor}.{patch + 1}"
+        print("建议补丁版本", proposed, "（仅预览）")
+    if proposed:
+        if version(proposed) > version(current):
+            bump({k: (ROOT / k).read_bytes() for k in FILES}, current, proposed)
+            print("内存版本预览通过", CDN + setup_name(proposed))
         else:
             print("初次准备须选择更高版本。若为续跑，请核对原候选记录。")
     check_origin()
@@ -49,6 +122,8 @@ def plan(args):
     blockers = []
     if branch != "master" or changes:
         blockers.append("初次准备需要已验收、干净的 master。不会自动提交业务改动或切换分支")
+    if git("ls-files", "--", *PRIVATE_PATHS):
+        blockers.append("存在已跟踪的本机附件、临时文件或构建产物，请核对发布范围")
     for exe in ("git", "powershell.exe", "dotnet", "gh", "ssh"):
         if not shutil.which(exe):
             blockers.append("未找到 " + exe)
@@ -126,25 +201,43 @@ def review_id(snapshot):
     return digest(json_bytes(snapshot))
 
 
-def baseline(c, files, images, host):
+def preflight(c, host):
+    """只在已选 --host 的 prepare 中提前核对凭据。正式审阅仍重新读取生产内容。"""
+    with timed(c.work, "发布渠道只读预检"):
+        before = file_sha(ACCESS)
+        values = channels.read_together(
+            github=channels.check_repo_identity,
+            oss=lambda: run(*PS, ACCESS, label="本机 OSS 与 GitHub 只读检查", timeout=240),
+            ecs=lambda: channels.read_ecs(host, [V2]))
+        require(values["ecs"][V2] is not None and file_sha(ACCESS) == before, "渠道预检未通过")
+        return before
+
+
+def baseline(c, files, images, host, checked=None):
     """只读线上。保存两份旧入口、两份 v2、两个仓库提交及 ECS 官网文件的本地备份。"""
-    channels.check_repo_identity()
-    run(*PS, ACCESS, label="本机 OSS 与 GitHub 只读检查", timeout=240)
-    main, updates = channels.ref(SOURCE), channels.ref(UPDATES)
+    if checked is None:
+        checked = preflight(c, host)
+    require(file_sha(ACCESS) == checked, "渠道预检之后本机 OSS 工具发生变化")
+    checks = channels.read_together(ecs=lambda: channels.read_ecs(host, [*files, V2]),
+                                    main=lambda: channels.ref(SOURCE), updates=lambda: channels.ref(UPDATES))
+    main, updates = checks["main"], checks["updates"]
     git("merge-base", "--is-ancestor", main, c.state["source"])
-    for repo in channels.REPOS:
+    def check_repo(repo):
         require(channels.latest(repo)["tag_name"] == "v" + c.state["previous"], f"{repo} 线上版本与基线不一致")
         require(not channels.release_for(repo, "v" + c.v) and not channels.ref(repo, "tags/v" + c.v, missing=True),
                 f"{repo} 新版标签或 Release 已占用，不能开始另一批发布")
+    channels.parallel(channels.REPOS, check_repo)
     old = channels.frozen(host)
     sha, prior = channels.content(V2)
-    remote = channels.read_ecs(host, [*files, V2])
-    require(remote.pop(V2) == prior and all(channels.http(url, limit=65536)[1] == prior for url in MANIFESTS),
+    remote = checks["ecs"]
+    public = channels.parallel(MANIFESTS, lambda endpoint: channels.http(endpoint, limit=65536)[1])
+    require(remote.pop(V2) == prior and all(data == prior for data in public.values()),
             "当前两份 v2 清单与源文件不一致")
     require(json.loads(prior)["payload"]["version"] == c.state["previous"], "旧版签名清单的版本不匹配")
     require(remote["index.html"] and channels.http(channels.SITE)[1] == remote["index.html"], "SSH 目标和公网首页不同")
     require(setup_name(c.state["previous"]).encode() in remote["index.html"], "线上首页版本不符合预期")
     require(channels.ref(UPDATES) == updates, "审阅期间更新仓已变化")
+    require(file_sha(ACCESS) == checked, "渠道预检之后本机 OSS 工具发生变化")
     return {"host": host, "source": main, "updates": updates, "frozen": old, "legacy": legacy_summary(old),
             "before": {k: channels.encode(v) if v is not None else None for k, v in remote.items()},
             "v2": channels.encode(prior), "blob": sha, "plan": bytes_for_review(c, files, images)}
@@ -154,7 +247,7 @@ def unpack_site(snapshot):
     return {k: channels.decode(v) if v is not None else None for k, v in snapshot["before"].items()}
 
 
-def review(c, host):
+def review(c, host, checked=None):
     channels.check_host(host)
     files, images = c.ready()
     target = c.work / "review.json"
@@ -163,7 +256,7 @@ def review(c, host):
         require(snapshot["host"] == host and snapshot["plan"] == bytes_for_review(c, files, images),
                 "已审阅候选或目标发生变化，禁止覆盖旧基线")
     else:
-        snapshot = baseline(c, files, images, host)
+        snapshot = baseline(c, files, images, host, checked)
         save(c.work / "before-v2.json", channels.decode(snapshot["v2"]))
         run("dotnet", TOOL, "check-published", c.work / "before-v2.json", c.dll, PIN,
             label="原线上 v2 签名与双源核验", show=True)
@@ -199,6 +292,7 @@ def report(work, result):
         lines.append(f"- [{repo}](https://github.com/{repo}/releases/tag/v{v}) Release {release_id}，标签、latest 和附件通过。")
     for config, tests in result["checks"].items():
         lines.append(f"- {config} 通过 {sum(tests.values())} 项，覆盖 {len(tests)} 个测试程序集。")
+    lines.extend(timing_table(result.get("timings", [])))
     lines.extend(["", "## 旧清单逐源比对通过", "", "| 来源 | 字节 | SHA-256 |", "|---|---:|---|"])
     for name, meta in result["legacy"].items():
         lines.append(f"| {name} | {meta['size']} | {meta['sha256']} |")
@@ -281,27 +375,31 @@ class Delivery:
         require(bytes_for_review(self.c, files, images) == self.snapshot["plan"], "切换前候选内容发生变化")
         require(channels.ref(SOURCE) == self.targets[SOURCE], "切换前主仓 main 发生变化")
         require(channels.read_ecs(self.host, self.files) == self.files, "切换前官网文件发生变化")
-        for repo in channels.REPOS:
-            channels.verify_release(repo, self.targets[repo], self.c)
+        channels.parallel(channels.REPOS, lambda repo: channels.verify_release(repo, self.targets[repo], self.c))
 
     def switch(self):
-        self.recheck_switch()
-        gh, _ = self.check_pages()
-        if gh == self.old:
-            self.change_manifest("Pages", lambda: channels.write_pages(self.c, self.snapshot["blob"], self.new))
-        require(self.check_pages()[0] == self.new, "更新仓 v2 切换未确认")
-        channels.poll_bytes(MANIFESTS[1], self.old, self.new, 600)
-        self.frozen()
-        self.recheck_switch()
-        require(self.check_pages()[0] == self.new, "等待 Pages 时更新仓发生变更")
-        self.journal("Pages 已按公网原始 URL 核对")
-        ecs = channels.read_ecs(self.host, [V2])[V2]
-        require(ecs in (self.old, self.new), "ECS 当前清单发生变化")
-        if ecs == self.old:
-            self.change_manifest("ECS", lambda: channels.apply_ecs(self.host, "manifest", {V2: self.old}, {V2: self.new}))
-        channels.poll_bytes(MANIFESTS[0], self.old, self.new, 60)
-        self.frozen()
-        self.journal("ECS 已按公网原始 URL 核对")
+        def confirm_pages():
+            require(self.check_pages()[0] == self.new, "更新仓 v2 切换未确认")
+
+        with timed(self.c.work, "Pages 切换前检查与写入"):
+            self.recheck_switch()
+            gh, _ = self.check_pages()
+            if gh == self.old:
+                self.change_manifest("Pages", lambda: channels.write_pages(self.c, self.snapshot["blob"], self.new))
+        with timed(self.c.work, "等待 Pages 生效"):
+            channels.poll_bytes(MANIFESTS[1], self.old, self.new, 600, confirm_pages)
+        with timed(self.c.work, "复核 Pages 与切换 ECS"):
+            self.frozen()
+            self.recheck_switch()
+            require(self.check_pages()[0] == self.new, "等待 Pages 时更新仓发生变更")
+            self.journal("Pages 已按公网原始 URL 核对")
+            ecs = channels.read_ecs(self.host, [V2])[V2]
+            require(ecs in (self.old, self.new), "ECS 当前清单发生变化")
+            if ecs == self.old:
+                self.change_manifest("ECS", lambda: channels.apply_ecs(self.host, "manifest", {V2: self.old}, {V2: self.new}))
+            channels.poll_bytes(MANIFESTS[0], self.old, self.new, 60)
+            self.frozen()
+            self.journal("ECS 已按公网原始 URL 核对")
 
     def publish(self, scopes):
         require(self.approved == self.review and sorted(scopes) == sorted(SCOPES), "正式发布缺少本轮授权")
@@ -316,24 +414,32 @@ class Delivery:
                 report(self.c.work, finished)
             return
         self.journal("开始或续跑，已核对安装实测报告" if evidence else "开始或续跑，常规发布不执行本机安装")
-        self.gate()
-        clean_master(self.targets[SOURCE])
-        channels.push_source(self.c, self.snapshot["source"])
+        with timed(self.c.work, "发布前复核与主仓推送"):
+            self.gate()
+            clean_master(self.targets[SOURCE])
+            channels.push_source(self.c, self.snapshot["source"])
         self.journal("主仓提交已核对", commit=self.targets[SOURCE])
-        channels.oss_file(self.c.setup, self.c)
-        channels.check_download(self.c)
-        channels.check_images(self.images, upload=True)
-        self.journal("私有 OSS 与 CDN 校验通过")
-        ids = channels.publish_releases(self.c, self.targets)
+        with timed(self.c.work, "三路文件准备与回读"):
+            ids = channels.stage_channels(self.c, self.targets, self.images)
+        self.journal("私有 OSS、CDN 与两仓附件校验通过")
+        with timed(self.c.work, "双仓公开与核对"):
+            files, images = self.c.ready()
+            require(bytes_for_review(self.c, files, images) == self.snapshot["plan"], "上传期间候选发生变化")
+            self.frozen()
+            channels.publish_releases(self.c, self.targets, ids)
         self.journal("两仓均已公开并命中 latest", releases=ids)
-        self.frozen()
-        if channels.read_ecs(self.host, self.files) != self.files:
-            channels.apply_ecs(self.host, "site", self.before, self.files)
-        channels.check_site(self.files)
+        with timed(self.c.work, "官网部署与回读"):
+            self.frozen()
+            if channels.read_ecs(self.host, self.files) != self.files:
+                channels.apply_ecs(self.host, "site", self.before, self.files)
+            channels.check_site(self.files)
         self.journal("官网静态站验收通过")
         self.switch()
-        result = self.verify()
-        report(self.c.work, {**result, "guest": evidence, "finished": now()})
+        with timed(self.c.work, "全部渠道终验"):
+            result = self.verify()
+        timings = read_timings(self.c.work)
+        report(self.c.work, {**result, "guest": evidence, "finished": now(),
+                             "timings": timings, "timing_summary": timing_summary(timings)})
         self.journal("全部公开入口通过终验")
 
     def verify(self):
@@ -341,11 +447,11 @@ class Delivery:
         require(channels.ref(SOURCE) == self.targets[SOURCE], "主仓 main 未命中候选提交")
         current, commit = self.check_pages()
         require(current == self.new and channels.read_ecs(self.host, [V2])[V2] == self.new, "线上 v2 文件不符")
-        channels.verify_signed(self.c)
-        ids = {r: channels.verify_release(r, self.targets[r], self.c) for r in channels.REPOS}
-        channels.check_site(self.files)
-        channels.check_download(self.c)
-        channels.check_images(self.images)
+        checks = channels.read_together(
+            signed=lambda: channels.verify_signed(self.c), download=lambda: channels.check_download(self.c),
+            releases=lambda: channels.parallel(channels.REPOS, lambda r: channels.verify_release(r, self.targets[r], self.c)),
+            site=lambda: (channels.check_site(self.files), channels.check_images(self.images)))
+        ids = checks["releases"]
         self.frozen()
         print("两仓 latest、标签、官网、CDN、v2 双源签名及冻结入口核对通过")
         return {"version": self.c.v, "review": self.review, "source": self.targets[SOURCE],
@@ -371,6 +477,8 @@ def parser():
     signing.add_argument("--manual-sign", action="store_true", help="明确选择离线手工签名，停在 signing.bin")
     local.add_argument("--signer-sha256", type=str.lower, help="独立核对过的签名程序 SHA-256")
     local.add_argument("--host", help="可选，完成本地准备后执行只读 review")
+    local.add_argument("--requested-at", type=parse_requested_at, help="首次准备时可传入收到指令的时间，ISO 8601 格式，含时区")
+    local.add_argument("--serial", action="store_true", help="资源紧张时依次执行两轮全仓测试和本地打包")
     local.add_argument("--approve-local", action="store_true", required=True,
                        help="已获本次改版本、限定提交、测试、正式打包及签名授权")
     audit = sub.add_parser("review", help="只读核对生产基线并备份到本机", allow_abbrev=False)
@@ -407,13 +515,18 @@ def main(argv=None):
         return
     with locked():
         c = Candidate(args.version)
+        checked = None
         if args.mode == "prepare":
-            c.prepare(args)
+            def probe():
+                nonlocal checked
+                checked = preflight(c, args.host)
+
+            c.prepare(args, probe if args.host and not (c.work / "review.json").exists() else None)
             write_once(c.work / "guest.template.json", json_bytes(guest_template(c)))
-            if args.host:
-                review(c, args.host)
-        elif args.mode == "review":
-            review(c, args.host)
+        if args.mode == "review" or (args.mode == "prepare" and args.host):
+            require(c.state, "缺少本版准备记录，请先核对候选版本")
+            with timed(c.work, "渠道只读审阅与备份"):
+                review(c, args.host, checked)
         elif args.mode == "publish":
             Delivery(c, args.review).publish(args.approve)
 

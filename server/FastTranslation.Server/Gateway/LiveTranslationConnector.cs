@@ -4,6 +4,9 @@ namespace FastTranslation.Server.Gateway;
 
 internal interface ILiveTranslationConnector
 {
+    // 预连接的续期和取消必须读同一单调时钟。实际网络连接始终使用系统时钟。
+    TimeProvider PreparationClock => TimeProvider.System;
+
     // 非空时只允许先完成网络握手；放行前不得发送 WebSocket 升级请求或鉴权头。
     Task<WebSocket> ConnectAsync(Uri endpoint, string apiKey, Task? allowUpgrade, CancellationToken ct);
 }

@@ -7,7 +7,7 @@ using Xunit;
 
 namespace FastTranslation.Server.Tests;
 
-public sealed partial class LiveTranslationTests
+public sealed partial class LiveTranslationSwitchTests
 {
     [Theory]
     [InlineData("")]
@@ -323,7 +323,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Punctuation_after_real_text_does_not_hide_a_stallAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Free);
         using var upstream = factory.UpstreamSocket;
         using var socket = await ReadyAsync(factory, http);

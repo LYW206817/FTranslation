@@ -187,7 +187,7 @@ public partial class App
         // 预检已通过。握手中只进入协调器已有的两秒队列，ready 和费率核对通过前不发音。
         var live = window.Mode == SpeechMode.Live;
         if (live && coordinator.State == SpeechCoordinatorState.Connecting && !cancellationToken.IsCancellationRequested)
-            StartSpeechCapture();
+            StartSpeechCapture(coordinator, live);
         await connecting.ConfigureAwait(true);
         // 失败原因已由 Failed 事件交给 EndSpeechSession，不能再用泛化文案覆盖。
         if (ReferenceEquals(_speechCoordinator, coordinator) && coordinator.State == SpeechCoordinatorState.Streaming)
@@ -197,7 +197,7 @@ public partial class App
             if (resume) window.ResumeSession();
             else window.BeginSession();
             BeginSpeechHistory(subtitles, options, resume);
-            if (_speechCapture is null && Volatile.Read(ref _speechCaptureRestarting) == 0) StartSpeechCapture();
+            StartSpeechCapture(coordinator, live);
             _mainWindow?.SetSpeechSession(window);
             _mainWindow?.SetSpeechState($"{window.ModeName}进行中，字幕在浮窗", isError: false);
         }
@@ -241,18 +241,16 @@ public partial class App
         _speechStarting?.Cancel();
         var coordinator = _speechCoordinator;
         var connecting = _speechConnecting;
-        var resampler = _speechResampler;
         var subtitles = _speechSubtitles;
         _speechCoordinator = null;
         _speechConnecting = null;
-        _speechResampler = null;
         var capture = _speechCapture;
         _speechCapture = null;
-        if (resampler is not null && coordinator is not null) FlushSpeechTail(resampler, coordinator);
+        // 先封住采集回调并同步提交尾音。等待设备线程退出与 WebSocket 收尾可并行。
+        var captureEnding = capture?.DisposeAsync().AsTask() ?? Task.CompletedTask;
         var trace = _speechTrace;
         trace?.Mark(new(error is null ? SpeechPoint.Stop : SpeechPoint.Error));
         _speechTrace = null;
-        var captureEnding = StopSpeechCaptureAsync(capture);
 
         var awaitingTail = !paused && error is null && subtitles is not null
             && _speechWindow is not null

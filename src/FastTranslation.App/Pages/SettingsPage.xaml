@@ -239,6 +239,21 @@
                          AutomationProperties.Name="划词热键"/>
               </Grid>
             </Border>
+            <Border Style="{StaticResource SRow}">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                  <TextBlock Text="截图翻译热键" Style="{StaticResource SKey}"/>
+                  <TextBlock x:Name="ImageHotkeyHint"
+                             Style="{StaticResource SDesc}"/>
+                </StackPanel>
+                <TextBox x:Name="ImageHotkeyBox" Grid.Column="1" Width="170" Margin="0,0,4,0"
+                         VerticalAlignment="Center" AutomationProperties.Name="截图翻译热键"/>
+              </Grid>
+            </Border>
             <TextBlock x:Name="HotkeyError" Text="" FontSize="12"
                        Foreground="{DynamicResource DangerBrush}" Margin="0,8,0,0"
                        Visibility="Collapsed" TextWrapping="Wrap"/>
@@ -342,6 +357,18 @@
               </Border>
 
               <Border Style="{StaticResource SRow}">
+                <StackPanel>
+                  <TextBlock Text="管理员模式" Style="{StaticResource SKey}"/>
+                  <TextBlock x:Name="PrivilegeHint" Style="{StaticResource SDesc}"
+                             Text="仅在需要读取管理员窗口时使用。由 Windows 确认，只对本次运行生效。"/>
+                  <Button x:Name="RestartElevatedButton" Content="以管理员身份重启"
+                          AutomationProperties.Name="以管理员身份重启" Margin="0,9,0,0"
+                          Style="{StaticResource SmallButton}" HorizontalAlignment="Left"
+                          Click="RestartElevatedButton_Click"/>
+                </StackPanel>
+              </Border>
+
+              <Border Style="{StaticResource SRow}">
                 <Grid>
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
@@ -419,7 +446,7 @@
                   <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                     <TextBlock Text="匿名使用统计" Style="{StaticResource SKey}"/>
                     <TextBlock x:Name="StatisticsDescription" Style="{StaticResource SDesc}" TextWrapping="Wrap"
-                               Text="发送安装、更新、启动方式与版本统计，不含账号、设备名称和翻译内容。关闭并保存时清除待发送记录。"/>
+                               Text="默认开启，统计安装、更新、启动方式和版本，不含账号、设备名称或翻译内容。关闭并保存后清除待发记录。"/>
                   </StackPanel>
                   <CheckBox x:Name="StatisticsCheck" Grid.Column="1" VerticalAlignment="Center"
                             AutomationProperties.Name="允许匿名安装、更新与启动统计"/>

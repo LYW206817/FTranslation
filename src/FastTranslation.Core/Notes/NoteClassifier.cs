@@ -16,6 +16,13 @@ public enum NoteKind
     Sentence = 2,
 }
 
+/// <summary>桌面输入校验和服务端持久化共用的笔记上限。</summary>
+public static class NoteLimits
+{
+    /// <summary>备注去除首尾空白后最多包含的 UTF-16 代码单元数。</summary>
+    public const int MaxAnnotationLength = 2000;
+}
+
 /// <summary>单词本分类的接口值，不依赖客户端展示文本。</summary>
 public static partial class NoteKinds
 {

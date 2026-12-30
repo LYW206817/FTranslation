@@ -16,7 +16,8 @@ public interface IDocumentTranslator
 
     /// <summary>
     /// 把 <paramref name="segments"/> 的译文写进 <paramref name="outputPath"/>。
-    /// 源文件 <paramref name="sourcePath"/> 只读不写：用户的工作文件不该被工具覆盖。
+    /// 源文件 <paramref name="sourcePath"/> 只读。目标已存在时抛出 <see cref="IOException"/>，
+    /// 由调用方换名重试。取消或失败时不留下半份目标文件。
     /// </summary>
     Task WriteBackAsync(string sourcePath, string outputPath, IReadOnlyList<DocumentSegment> segments, CancellationToken cancellationToken);
 }

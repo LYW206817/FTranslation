@@ -18,7 +18,7 @@
 
 | 命令 | 实际作用 |
 | --- | --- |
-| `plan` | 本地检查版本锚点、分支和工作区、已登记的签名器摘要、公开 SPKI 指纹、图片和资源引用。不解锁私钥、不联网、不写文件。显示阻塞项的预览仍可正常退出。 |
+| `plan` | 显示版本建议、本地变更分布和阻塞项。根据上一版本机验收提交与当前代码汇总范围，提供待审更新说明。不解锁私钥、不联网、不写文件。 |
 | `signer-check` | 只在需要核验正式签名身份时执行。本机解锁密钥并比对公钥指纹，不签名、不打包、不联网。 |
 | `prepare` | 只在干净的 `master` 上限定提交版本文件，执行正式测试、一次打包、摘要回填、自动签署 v2 清单和双源预检。可加 `--host` 顺接只读审阅。 |
 | `review` | 只读访问 GitHub、私有 OSS、官网、Pages 和 ECS，在本地保存切换前基线和审阅摘要。首次审阅与后续续跑共用这份基线。 |
@@ -34,7 +34,18 @@ python -B tools/qa/release.py
 python -B tools/qa/test_release.py -v
 ```
 
-第二条只在临时目录演练，Git、构建、签名和云端调用都使用合成数据。只要求评估、预览或演练时到此为止。
+第二条用于改动发布脚本后的隔离回归。Git、构建、签名和云端调用均使用合成数据。发布工具及环境未变时可以复用已有的脚本回归结果。正式候选的全仓构建、两轮测试、签名和渠道验收仍须完成。只要求预览时执行第一条即可。
+
+版本建议和文案供审阅。优先参考有变更的客户端公告和功能、修复、性能提交，只有文件范围时只列涉及的功能。不要把未经审阅的内容直接用于发布。已有未完成的同版候选时，核对原记录后续跑。日常可用 `prepare --host` 在 Release 构建时并行检查渠道访问，签名后重新审阅实际生产基线。直接使用发布入口提供的 PowerShell 子进程环境，无需单独启动 OSS 脚本。
+
+#### 只做本地计时演练
+
+`python -B tools/qa/benchmark_release.py` 使用当前工作区和版本，不要求提交，不接触正式签名器。除常规构建依赖外，演练需 Python 的 `cryptography`。仅在明确需要演练时运行，日常发版无需重复演练。
+
+- 默认复用 Release 构建目录，Debug 与自包含程序分别用独立目录。追加 `--isolated-build` 时，解决方案的两个配置均在全新的临时目录构建，仍使用本机 NuGet 缓存。演练期间若有代码改动，报告会列出变更路径并判定本次计时无效。
+- 追加 `--serial` 可作串行对照。默认在两轮测试和打包结束后，用两个独立的无界面浏览器并行执行[官网离线回归](../../tools/qa/check-site-lessons.py)，覆盖五组页面交互与两组动效。正式准备与演练共用这一入口。
+
+[演练脚本](../../tools/qa/benchmark_release.py)实跑 Release 构建、两轮全仓测试、自包含程序生成、Inno 诊断打包、离线 Chrome 回归和临时密钥签名验签。安装包带 `LOCAL-TEST-DO-NOT-DISTRIBUTE` 标识，清单指向 `rehearsal.invalid`。包和测试签名放在临时目录。Git 写操作、正式签名器、两仓、OSS、CDN、官网及清单切换均用隔离替身。输入文件变化会使结果失效。计时、TRX 和报告保存在 `.agents/qa/ft-bench-*/`，演练结果不能替代正式验收。
 
 ### 2. 已获本地准备授权后
 
@@ -48,11 +59,15 @@ $ecs = 'YOUR_ECS_ALIAS'              # 换成已验明主机密钥、支持批�
 python -B tools/qa/release.py plan --version $v
 $prepare = @('prepare', '--version', $v, '--source', $source, '--notes', 'publish/release-notes.txt',
              '--assisted-by', '实际协作工具名', '--approve-local')
+# 已确认本次只读审阅时在这里加 --host $ecs，让访问检查与构建并行。
 python -B tools/qa/release.py @prepare
 ```
 
 - `--approve-local` 包含本次版本改动、两次限定提交、正式构建打包和授权的签名步骤。人工操作可省略 `--assisted-by` 二项。提交只覆盖版本属性、安装器版本、README 和首页，再用最终包回填 README 的字节数与摘要、首页的近似大小。不会替你提交业务改动。
-- [本地流程](../../tools/qa/ft_release_local.py)执行四处版本检查、全解决方案 Release 警告即错误构建、Debug 和 Release 全量测试。逐个程序集核对 TRX，缺项目、零用例、跳过或失败均停止。保留候选目录中的原始 TRX，续跑与发布时会再次核对每份报告的 SHA-256 和通过数。完成正式 win-x64 自包含发布和 Inno 打包后锁定安装包与载荷摘要，运行 Chrome 官网离线回归和双清单预检。
+- [本地流程](../../tools/qa/ft_release_local.py)先执行四处版本检查和全解决方案 Release 警告即错误构建，再并行执行 Debug 全量测试、Release 全量测试和 win-x64 自包含程序打包。Debug 和正式载荷各用独立构建目录，Release 测试用 `--no-build` 复用本轮构建。资源紧张时给 `prepare` 追加 `--serial`，依次完成两轮测试与打包。
+- Inno 成品暂存于 `$work/pending/`。缺项目、零用例、跳过或失败均阻止转入正式目录与签名。两轮全绿后核对每份 TRX 的 SHA-256 和通过数、载荷和暂存包的摘要，再将同一文件转入 `publish/dist/`。续跑沿用登记过的包，不重复打包。未确认的 Inno 执行仍需先核实。最终版本和官网离线回归通过后才允许签署清单。
+- `plan` 与首次 `prepare` 都核对本机附件、临时文件和发布产物。发现已跟踪的本机文件时阻止准备。业务文件须在获准范围内另行提交，脚本不会自动暂存或删除。每轮报告登记前再次核对提交、分支和工作区。
+- 同传按会话、语句和切换分成三个 xUnit 类。[测试宿主](../../tests/FastTranslation.Server.Tests/LiveTranslationTests.Host.cs)按类隔离。同组默认协议用例等待上条请求完全退出，重置模拟上游并使用新账号、设备和连接。全库账单、预算和特殊配置保留独立宿主。单测这三组时用 `--filter "FullyQualifiedName~FastTranslation.Server.Tests.LiveTranslation"`。正式发布不加筛选条件。
 
 #### 正式更新签名
 
@@ -69,11 +84,13 @@ python -B tools/qa/release.py @prepare
 
 ### 3. 审阅候选与渠道
 
+已使用 `prepare --host` 并生成 `review.json` 时直接核对报告。单独准备本地候选后才需要执行下列命令。
+
 ```powershell
 python -B tools/qa/release.py review --version $v --host $ecs
 ```
 
-也可以在 `prepare` 命令末尾加 `--host $ecs`。ECS 须有 Python 3 和按需读写站点及 v2 文件的权限。SSH 主机密钥必须预先核准。核对 `review.json` 中的主仓原提交、更新仓原提交、目标主机和候选信息。用 `git log --oneline <原主仓提交>..HEAD` 逐项核对推送范围，检查 `before-site/` 与 `site/` 的差异。审阅摘要绑定了包、清单、站点、图片、本机 OSS 工具及切换前的基线，不能从另一版照抄。
+ECS 须有 Python 3 和按需读写站点及 v2 文件的权限。SSH 主机密钥必须预先核准。核对 `review.json` 中的主仓原提交、更新仓原提交、目标主机和候选信息。用 `git log --oneline <原主仓提交>..HEAD` 逐项核对推送范围，检查 `before-site/` 与 `site/` 的差异。审阅摘要绑定了包、清单、站点、图片、本机 OSS 工具及切换前的基线，不能从另一版照抄。
 
 常规流程按提交范围准备唯一的正式安装包和更新签名，审阅通过后直接执行下方发布命令。自动核对构建结果、安装包、签名和渠道即可。不要启动安装包、关闭客户端、修改卸载登记、覆盖日常安装或代点更新。发布完成后由用户自行体验自动更新。
 
@@ -87,7 +104,9 @@ python -B tools/qa/release.py publish --version $v --review $review --approve pu
 if ($LASTEXITCODE -ne 0) { throw '发布未完成，先检查最后一步与实际远端状态' }
 ```
 
-脚本会在发布末尾自动复核。以后需要独立复核时，在该候选对应的干净提交上运行 `python -B tools/qa/release.py verify --version $v`。`$work/events.jsonl` 记录阶段进度。终验通过后，`$work/result.md` 给出可阅读的结果，`$work/result.json` 供工具读取。只有本次命令成功且各渠道读回一致才报告完成。用实际结果更新 IMPL 和月志，另按授权提交。不要提交 `publish/` 或本机凭据。
+主仓推送成功后，先查 OSS 同名对象和两仓标签、草稿冲突，再并行准备 OSS、主仓草稿和更新仓草稿。任何一路失败都不公开新草稿。安装包、CDN、图片及两仓附件核对通过后，重新检查本地候选、冻结入口和远端标签，再逐仓公开。官网文件和图片按每组最多四路并行回读，图片明确缺失时依次补齐。Pages 的公开地址生效并再次核对仓库、官网及旧清单后才切换 ECS。
+
+脚本会在发布末尾自动复核。以后需要独立复核时，在该候选对应的干净提交上运行 `python -B tools/qa/release.py verify --version $v`。`$work/events.jsonl` 记录进度，[阶段计时](../../tools/qa/ft_release_timing.py)写入 `$work/timings.jsonl`。终验通过后，`$work/result.md` 和 `$work/result.json` 汇总各阶段。执行时间将重叠区间只算一次。总耗时默认从首次本地准备算到终验，包含中断、人工审阅和命令之间的等待。首次 `prepare` 可追加 `--requested-at` 并传入收到发版指令的实际时间，使用带时区的 ISO 8601 格式。这样总耗时包含准备之前的时间，续跑不重置起点。计时不参与签名、审阅摘要或续跑判断。只有本次命令成功且各渠道读回一致才报告完成。按实际结果更新 IMPL 和月志，另按授权提交。不要提交 `publish/` 或本机凭据。
 
 **失败恢复。** 先看最后成功步骤和当前渠道状态。相同候选、相同审核摘要和证据可重复执行原命令。脚本核对远端实际内容，已成功的渠道跳过写入。Pages 等待窗口为 600 秒，超时不会继续切 ECS。两次切换前均要重验本机候选、主仓提交、官网文件和两仓 Release。两端使用同一份已审阅的清单字节。
 
@@ -224,8 +243,8 @@ Start-Process -FilePath '.agents\design\FastTranslation-C4-Preview.exe' -WindowS
 
 - 脚本里 `Start-Process -Wait` 遇到静默安装会一直等:`[Run]` 会把应用拉起来;判完成要轮询 `ProductVersion`。
 - UIA 在 Inno 向导里:`TNewButton` 不支持 InvokePattern,翻页只能 `SendKeys::SendWait('{ENTER}')`,且窗口要先 `SetForegroundWindow`;Inno 的文字元素 ControlType 都是 Pane。
-- 托盘程序点 X 只隐藏窗口,`Restart Manager` 关不掉 → 安装器里用 `taskkill /f /im FastTranslation.exe`(走 `/UPDATEPID` 时跳过)。
-- 旧 MSI(WiX,1.0.x)有「同版本改名重装 = 1603 且先删后拷」的陷阱;安装器里 `UninstallLegacyMsi()` 会在装新包前静默卸掉它。
+- 托盘程序点 X 只隐藏窗口。应用内更新先等 `/UPDATEPID` 指定的进程退出，手动安装前请保存工作并从托盘退出。安装器检查目标目录下的程序和主程序集，遇到占用时停止，不强制结束同名进程。
+- [安装准备](../../installer/Preparation.iss)只迁移名称、发布者、Windows Installer 标记、1.0.x 版本和卸载命令中的产品编号均匹配的旧 WiX 包。若系统卸载程序启动失败、返回非零或旧登记仍在，安装中止。可用[隔离回归](../../tools/qa/test_installer_preparation.py)检查，回归使用模拟卸载命令。
 
 ## 发布验收清单
 

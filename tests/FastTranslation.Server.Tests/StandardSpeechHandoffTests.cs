@@ -6,7 +6,7 @@ using Xunit;
 
 namespace FastTranslation.Server.Tests;
 
-public sealed partial class LiveTranslationTests
+public sealed partial class LiveTranslationPhraseTests
 {
     [Theory]
     [InlineData(80, 230, " you", true)]
@@ -24,7 +24,7 @@ public sealed partial class LiveTranslationTests
     public async Task Standard_handoff_holds_only_the_unconfirmed_word_at_a_timed_pauseAsync(
         int silence, int wordStart, string suffix, bool hold)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -93,7 +93,7 @@ public sealed partial class LiveTranslationTests
     public async Task Standard_handoff_uses_the_sentence_window_for_a_new_stable_openingAsync(
         string opening, string continuation)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -158,7 +158,7 @@ public sealed partial class LiveTranslationTests
     public async Task Standard_handoff_advances_stable_sentence_openings_without_sending_the_tailAsync(
         string opening, string before, string after, string finalTail)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -271,7 +271,7 @@ public sealed partial class LiveTranslationTests
     public async Task Standard_handoff_sends_a_confirmed_parallel_phrase_before_the_next_frameAsync(
         string opening, string continuation, int elapsedMs, string request)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -322,7 +322,7 @@ public sealed partial class LiveTranslationTests
     public async Task Standard_handoff_filters_only_confirmed_debris_in_the_requestAsync(
         string mark, string tail, string? expected)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -342,7 +342,7 @@ public sealed partial class LiveTranslationTests
     [Fact]
     public async Task Standard_handoff_recovers_the_filtered_opening_with_original_offsetsAsync()
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -371,7 +371,7 @@ public sealed partial class LiveTranslationTests
     public async Task Standard_handoff_rechecks_a_revised_comma_without_retranslating_the_prefixAsync(
         string before, string after, bool inFlight)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);
@@ -439,7 +439,7 @@ public sealed partial class LiveTranslationTests
     public async Task Standard_handoff_preserves_a_linked_phrase_until_the_finalAsync(
         string head, string rest, string last)
     {
-        using var factory = new LiveFactory();
+        var factory = await FreshFactoryAsync();
         using var http = await SpeechEndpointTests.SignedInAsync(factory, PlanTier.Light);
         using var model = factory.StandardSocket;
         using var socket = await OpenStandardAsync(factory, http, model);

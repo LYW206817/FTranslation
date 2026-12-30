@@ -15,8 +15,10 @@ public sealed class HotkeyService : IDisposable
     private uint _vk;
     private int _registeredId = -1;
 
-    /// <summary>按住热键时是否只触发一次；仅在需要切换状态的入口启用。</summary>
+    /// <summary>抑制按住按键产生的重复消息，松开后可立即再次触发。</summary>
     public bool IsAutoRepeatSuppressed { get; init; }
+
+    public bool IsRegistered => _registeredId >= 0;
 
     public event Action? Pressed;
 
@@ -39,7 +41,7 @@ public sealed class HotkeyService : IDisposable
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == WM_HOTKEY && (int)wParam == HotkeyId)
+        if (msg == WM_HOTKEY && IsRegistered && (int)wParam == _registeredId)
         {
             Pressed?.Invoke();
             handled = true;
@@ -49,30 +51,49 @@ public sealed class HotkeyService : IDisposable
 
     public bool Register(string hotkey)
     {
-        var previousVk = _vk;
-        var previousModifiers = _modifiers;
-        var wasRegistered = _registeredId >= 0;
-        Unregister();
-        if (!TryParse(hotkey, out _modifiers, out _vk) ||
-            !TryRegister(_modifiers, _vk))
-        {
-            // 重新注册失败时不能让应用一个热键都不剩
-            // (bugbot P1：设置失败时提示「保留旧值」，但旧值其实从未重新注册)
-            if (wasRegistered && TryRegister(previousModifiers, previousVk))
-            {
-                _vk = previousVk;
-                _modifiers = previousModifiers;
-                _registeredId = HotkeyId;
-            }
-            return false;
-        }
-        _registeredId = HotkeyId;
+        using var change = Prepare(hotkey);
+        if (change is null) return false;
+        change.Apply();
         return true;
     }
 
-    // v244：语音热键连发会让刚结束的会话再次启动。注册与回退都交给系统按松键区分，不屏蔽快速的第二次按键。
-    private bool TryRegister(uint modifiers, uint vk) =>
-        NativeMethods.RegisterHotKey(_source.Handle, HotkeyId, IsAutoRepeatSuppressed ? modifiers | ModNoRepeat : modifiers, vk);
+    /// <summary>用另一个消息 ID 先占用新组合键。返回 null 时旧键保持有效。调用方在 UI 线程应用或释放。</summary>
+    public PendingChange? Prepare(string hotkey)
+    {
+        if (!TryParse(hotkey, out var modifiers, out var vk)) return null;
+        if (IsRegistered && _modifiers == modifiers && _vk == vk)
+            return new PendingChange(this, -1, modifiers, vk);
+        var id = _registeredId == HotkeyId ? HotkeyId + 1 : HotkeyId;
+        var flags = IsAutoRepeatSuppressed ? modifiers | ModNoRepeat : modifiers;
+        return NativeMethods.RegisterHotKey(_source.Handle, id, flags, vk)
+            ? new PendingChange(this, id, modifiers, vk) : null;
+    }
+
+    /// <summary>保存两个快捷键时，任一冲突或写盘失败都只释放预留的新键。</summary>
+    public sealed class PendingChange : IDisposable
+    {
+        private readonly HotkeyService _owner;
+        private readonly uint _modifiers;
+        private readonly uint _vk;
+        private int _id;
+
+        internal PendingChange(HotkeyService owner, int id, uint modifiers, uint vk) =>
+            (_owner, _id, _modifiers, _vk) = (owner, id, modifiers, vk);
+
+        public void Apply()
+        {
+            if (_id < 0) return;
+            _owner.Unregister();
+            (_owner._registeredId, _owner._modifiers, _owner._vk) = (_id, _modifiers, _vk);
+            _id = -1;
+        }
+
+        public void Dispose()
+        {
+            if (_id >= 0) NativeMethods.UnregisterHotKey(_owner._source.Handle, _id);
+            _id = -1;
+        }
+    }
 
     public void Unregister()
     {
@@ -81,12 +102,18 @@ public sealed class HotkeyService : IDisposable
         _registeredId = -1;
     }
 
+    /// <summary>按系统实际注册的修饰键和虚拟键比较，允许别名、不同大小写或不同顺序。</summary>
+    public static bool AreEquivalent(string first, string second) =>
+        TryParse(first, out var firstMask, out var firstKey)
+        && TryParse(second, out var secondMask, out var secondKey)
+        && (firstMask, firstKey) == (secondMask, secondKey);
+
     public static bool TryParse(string text, out uint modifiers, out uint vk)
     {
         modifiers = 0;
         vk = 0;
         if (string.IsNullOrWhiteSpace(text)) return false;
-        foreach (var rawPart in text.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var rawPart in text.Split('+', StringSplitOptions.TrimEntries))
         {
             var part = rawPart.ToLowerInvariant();
             switch (part)
@@ -96,7 +123,9 @@ public sealed class HotkeyService : IDisposable
                 case "shift": modifiers |= 0x0004; break;
                 case "win": modifiers |= 0x0008; break;
                 default:
-                    vk = part.Length == 1
+                    // WM_HOTKEY 只有一个非修饰键，不能把后输入的键静默覆盖到前一个键上。
+                    if (part.Length == 0 || vk != 0) return false;
+                    vk = part.Length == 1 && char.IsAsciiLetterOrDigit(part[0])
                         ? char.ToUpperInvariant(part[0])
                         : part switch
                         {
@@ -109,7 +138,8 @@ public sealed class HotkeyService : IDisposable
                     break;
             }
         }
-        return vk != 0 && modifiers != 0;
+        // 系统复制键也用于受控的剪贴板兜底，不能被任一全局快捷键截走。
+        return vk != 0 && modifiers != 0 && !(modifiers == 0x0002 && vk == 'C');
     }
 
     private static uint ParseNamedKey(string part)
@@ -120,11 +150,10 @@ public sealed class HotkeyService : IDisposable
         {
             return 0x70 + f - 1; // VK_F1 = 0x70，后续依次加一
         }
-        if (part.Length == 2 && (part[0] == 'd' || part[0] == 'D') && char.IsDigit(part[1]))
+        if (part.Length == 2 && part[0] == 'd' && char.IsAsciiDigit(part[1]))
         {
             return part[1]; // VK_D0..VK_D9 就是 ASCII 数字键本身
         }
-        if (part.Length == 1 && char.IsDigit(part[0])) return part[0];
         return 0;
     }
 

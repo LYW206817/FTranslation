@@ -19,7 +19,12 @@ public sealed class AppSettings
     public string Hotkey { get; set; } = "Ctrl+Alt+T";
 
     // 截图翻译单独一个热键：取词热键保持不变，两个入口互不影响
-    public string ImageHotkey { get; set; } = "Ctrl+Alt+S";
+    private const string DefaultImageHotkey = "Ctrl+Alt+S";
+    public string ImageHotkey
+    {
+        get;
+        set => field = string.IsNullOrWhiteSpace(value) ? DefaultImageHotkey : value;
+    } = DefaultImageHotkey;
     public bool ClipboardFallbackEnabled { get; set; } = true;
     public bool WriteBackEnabled { get; set; } = true;
     public List<string> ExcludedProcesses { get; set; } = new();

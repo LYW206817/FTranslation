@@ -189,8 +189,7 @@ public sealed partial class SpeechPage : UserControl
     private string HotkeyHelp(string key) => string.Equals(key, _startupHotkey, StringComparison.OrdinalIgnoreCase)
         ? "输入组合键，翻译中再按一次即可结束。" : $"重启后生效，当前仍用 {_startupHotkey}。";
 
-    // 失焦才校验，避免输入一半就弹冲突提示；校验用 HotkeyService.TryParse，
-    // 注册（连同占用检测）在 App 的热键重注册里做，与 SettingsPage 的分工一致。
+    // 语音键下次启动才注册，先排除已保存的划词与截图热键，避免重启后静默冲突。
     private void HotkeyBox_LostFocus(object sender, RoutedEventArgs e)
     {
         if (_loading) return;
@@ -206,7 +205,20 @@ public sealed partial class SpeechPage : UserControl
             HotkeyHint.Text = HotkeyHelp(text);
             return;
         }
-        _settings().SpeechHotkey = text;
-        HotkeyHint.Text = Launcher.SavePreferences() ? HotkeyHelp(text) : "保存失败，当前快捷键未更改。";
+        var settings = _settings();
+        if (HotkeyService.AreEquivalent(text, settings.ImageHotkey) || HotkeyService.AreEquivalent(text, settings.Hotkey))
+        {
+            HotkeyBox.Text = settings.SpeechHotkey;
+            HotkeyHint.Text = "语音快捷键不能与划词或截图翻译重复，已还原。";
+            return;
+        }
+        var previous = settings.SpeechHotkey;
+        settings.SpeechHotkey = text;
+        if (Launcher.SavePreferences()) HotkeyHint.Text = HotkeyHelp(text);
+        else
+        {
+            HotkeyBox.Text = settings.SpeechHotkey = previous;
+            HotkeyHint.Text = "保存失败，当前快捷键未更改。";
+        }
     }
 }

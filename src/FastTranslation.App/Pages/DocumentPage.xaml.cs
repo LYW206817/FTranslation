@@ -10,6 +10,10 @@ using FastTranslation.Core.Documents;
 
 namespace FastTranslation.App.Pages;
 
+/// <summary>将文档回调绑定到发起操作的页面，避免切换账号后命中新页面。</summary>
+public delegate DocumentTranslationCoordinator DocumentCoordinatorFactory(Action<DocumentJobResult> present,
+    Action<string> reportError, Action<double, int, int> progress);
+
 /// <summary>
 /// 文档翻译页（v72，设计 §8.3）：选文件 → 预检段数与预计消耗 → 逐段翻译 → 落地 + 未译段清单。
 /// <para>
@@ -17,13 +21,19 @@ namespace FastTranslation.App.Pages;
 /// 它把成功 / 错误 / 进度三个回调交给外面，所以这个类不碰翻译逻辑，只把回调画到控件上。
 /// </para>
 /// <para>
-/// 页面是单例（见 <c>MainWindow.Document()</c>）：一次只跑一份文档，切走再切回来时
+/// 同一账号内页面会复用：一次只跑一份文档，切走再切回来时
 /// 进度与清单都还在——用户不会因为点了一下别的标签就丢掉跑到一半的作业。
 /// </para>
 /// </summary>
 public partial class DocumentPage : UserControl
 {
-    private readonly DocumentTranslationCoordinator _documents;
+    private readonly DocumentCoordinatorFactory _createDocuments;
+    private CancellationTokenSource? _previewCts;
+    private long _quotaRequest;
+    private readonly long _ownerGeneration;
+    private bool _detached;
+    private Task _runCompletion = Task.CompletedTask;
+    private bool IsCurrentAccount => !_detached && _ownerGeneration == _account.SessionGeneration;
     private readonly AccountCoordinator _account;
     private readonly Func<AppSettings> _settings;
     private readonly SettingsService _settingsService;
@@ -36,6 +46,8 @@ public partial class DocumentPage : UserControl
     private int? _remainingChars;
     private bool _running;
 
+    internal bool IsRunning => _running;
+
     // 进度回调在后台线程上、每秒可以有几十次，攒着由计时器每 100ms 刷一次：
     // 每来一次就 Dispatcher 排队会让 200 页文档译完时 UI 线程还积着一堆过期的更新。
     private double _pendingFraction;
@@ -44,15 +56,16 @@ public partial class DocumentPage : UserControl
     private bool _progressDirty;
 
     public DocumentPage(
-        DocumentTranslationCoordinator documents,
+        DocumentCoordinatorFactory documents,
         AccountCoordinator account,
         Func<AppSettings> settings,
         SettingsService settingsService)
     {
         InitializeComponent();
 
-        _documents = documents;
         _account = account;
+        _ownerGeneration = account.SessionGeneration;
+        _createDocuments = documents;
         _settings = settings;
         _settingsService = settingsService;
 
@@ -78,7 +91,8 @@ public partial class DocumentPage : UserControl
         RunOnUi(() =>
         {
             _lastResult = result;
-            EndRun();
+            RetryButton.IsEnabled = result.CanRetry;
+            if (result.Warning is { } warning) ReportError(warning);
             ProgressCard.Visibility = Visibility.Visible;
             ProgressText.Text = string.Format(
                 CultureInfo.InvariantCulture, "已完成 {0} / {1} 段", result.TotalSegments, result.TotalSegments);
@@ -112,7 +126,6 @@ public partial class DocumentPage : UserControl
     {
         RunOnUi(() =>
         {
-            EndRun();
             ErrorCard.Visibility = Visibility.Visible;
             ErrorText.Text = message;
         });
@@ -179,8 +192,7 @@ public partial class DocumentPage : UserControl
     {
         if (_running)
         {
-            // v210: 运行中换文件不能走 ReportError——那个入口会 EndRun 并释放 CTS，
-            // 旧作业既停不下来，又能被再开一份并发扣费。这里只提示，不动正在跑的作业。
+            // v210: 运行中换文件只提示，不动正在跑的作业。
             RunOnUi(() =>
             {
                 ErrorCard.Visibility = Visibility.Visible;
@@ -189,6 +201,7 @@ public partial class DocumentPage : UserControl
             return;
         }
 
+        CancelPreview();
         _path = path;
         _preview = null;
         _lastResult = null;
@@ -212,25 +225,46 @@ public partial class DocumentPage : UserControl
         _ = PreviewAsync(path);
     }
 
+    private void CancelPreview()
+    {
+        var preview = _previewCts;
+        _previewCts = null;
+        preview?.Cancel();
+    }
+
     private async Task PreviewAsync(string path)
     {
-        var preview = await _documents.PreviewAsync(path, CancellationToken.None);
-        if (preview is null) return; // 具体原因已经由 reportError 送到 ReportError
-
-        if (!string.Equals(path, _path, StringComparison.Ordinal)) return; // 用户又换了一份
-
-        _preview = preview;
-        RunOnUi(() =>
+        using var preview = new CancellationTokenSource();
+        _previewCts = preview;
+        // 账号变化可能先于 Dispatcher 清理页面。释放令牌之前始终撤掉自己持有的引用。
+        string? error = null;
+        DocumentPreview? result;
+        try
         {
-            DropMeta.Text = string.Format(
-                CultureInfo.InvariantCulture,
-                "{0} · {1} 段 · 预计消耗 {2:N0} 字符",
-                FormatSize(new FileInfo(path).Length),
-                preview.TotalSegments,
-                preview.Chars);
-            UpdateQuotaText();
-        });
-
+            var documents = _createDocuments(_ => { }, message => error = message, (_, _, _) => { });
+            result = await documents.PreviewAsync(path, preview.Token);
+            if (!ReferenceEquals(_previewCts, preview) || !IsCurrentAccount) return;
+        }
+        catch (Exception ex)
+        {
+            App.Trace($"document preview failed: {ex.GetType().Name}");
+            if (ReferenceEquals(_previewCts, preview) && IsCurrentAccount) ReportError("无法预览文档，请重新选择。");
+            return;
+        }
+        finally
+        {
+            if (ReferenceEquals(_previewCts, preview)) _previewCts = null;
+        }
+        if (result is null)
+        {
+            DropMeta.Text = "未能解析文档";
+            if (error is not null) ReportError(error);
+            return;
+        }
+        _preview = result;
+        DropMeta.Text = string.Format(CultureInfo.InvariantCulture, "{0} · {1} 段 · 预计消耗 {2:N0} 字符",
+            FormatSize(result.FileSize), result.TotalSegments, result.Chars);
+        UpdateQuotaText();
         await RefreshQuotaAsync();
     }
 
@@ -242,6 +276,7 @@ public partial class DocumentPage : UserControl
 
     private async Task RefreshQuotaAsync()
     {
+        if (!IsCurrentAccount) return;
         if (!_account.IsSignedIn)
         {
             _remainingChars = null;
@@ -249,7 +284,9 @@ public partial class DocumentPage : UserControl
             return;
         }
 
+        var request = ++_quotaRequest;
         var usage = await _account.ReadUsageAsync(CancellationToken.None);
+        if (!IsCurrentAccount || request != _quotaRequest) return;
         _remainingChars = usage.Succeeded ? usage.Value!.RemainingMonthlyChars : null;
         RunOnUi(UpdateQuotaText);
     }
@@ -327,16 +364,22 @@ public partial class DocumentPage : UserControl
 
     // ── 翻译 ────────────────────────────────────────────────────────────────
 
-    private async void Start_Click(object sender, RoutedEventArgs e) => await RunFromButtonAsync();
+    private void Start_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_running) _runCompletion = RunFromButtonAsync(null);
+    }
 
-    private async void Retry_Click(object sender, RoutedEventArgs e) => await RunFromButtonAsync();
+    private void Retry_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_running && _lastResult is { CanRetry: true } previous)
+            _runCompletion = RunFromButtonAsync(previous);
+    }
 
-    /// <summary>两个按钮只差在重试入口，异常文案与日志收在同一处。</summary>
-    private async Task RunFromButtonAsync()
+    private async Task RunFromButtonAsync(DocumentJobResult? previous)
     {
         try
         {
-            await RunAsync();
+            await RunAsync(previous);
         }
         catch (Exception ex)
         {
@@ -346,9 +389,9 @@ public partial class DocumentPage : UserControl
         }
     }
 
-    private async Task RunAsync()
+    private async Task RunAsync(DocumentJobResult? previous)
     {
-        if (_path is not { } path || _running) return;
+        if (!IsCurrentAccount || _path is not { } path || _running) return;
 
         // v184：未登录不翻译文档。判定必须在选文件 / 预检之后、作业开始之前：
         // 换文档、读额度都不该在未登录时白跑一轮网络。
@@ -358,30 +401,63 @@ public partial class DocumentPage : UserControl
             return;
         }
 
+        BeginRun(previous);
         _running = true;
-        _cts = new CancellationTokenSource();
-        StartButton.IsEnabled = false;
-        RetryButton.IsEnabled = false;
-        CancelButton.Visibility = Visibility.Visible;
-        ProgressCard.Visibility = Visibility.Visible;
-        ErrorCard.Visibility = Visibility.Collapsed;
-        _pendingDone = 0;
-        _pendingTotal = _preview?.TotalSegments ?? 0;
-        SetProgress(0);
-
+        using var run = new CancellationTokenSource();
+        _cts = run;
         try
         {
-            await _documents.RunAsync(path, TargetLanguage, _remainingChars, _cts.Token);
+            DocumentJobResult? result = null;
+            string? error = null;
+            var documents = _createDocuments(value => result = value, message => error = message,
+                (fraction, done, total) => RunOnUi(() =>
+                {
+                    if (ReferenceEquals(_cts, run) && !run.IsCancellationRequested)
+                        ReportProgress(fraction, done, total);
+                }));
+            if (previous is null)
+                await documents.RunAsync(path, TargetLanguage, _remainingChars, run.Token);
+            else
+                await documents.RetryAsync(path, TargetLanguage, _remainingChars, previous, run.Token);
+            if (!ReferenceEquals(_cts, run) || !IsCurrentAccount) return;
+            if (result is not null) Present(result);
+            if (error is not null) ReportError(error);
         }
         finally
         {
-            EndRun();
-            await RefreshQuotaAsync();
+            // 成功、失败、取消共用唯一的收尾点。展示文案不再有权取消作业。
+            if (ReferenceEquals(_cts, run))
+            {
+                EndRun();
+                await RefreshQuotaAsync();
+            }
         }
     }
 
-    /// <summary>登出时由 App 调用：取消正在跑的作业；收尾仍走 RunAsync 的 finally。</summary>
-    public void CancelRunning() => RunOnUi(() => _cts?.Cancel());
+    private void BeginRun(DocumentJobResult? previous)
+    {
+        if (_previewCts is not null) RestoreLastFolder();
+        CancelPreview();
+        _lastResult = previous;
+        StartButton.IsEnabled = false;
+        TargetCombo.IsEnabled = false;
+        RetryButton.IsEnabled = false;
+        ResultCard.Visibility = FailedCard.Visibility = ErrorCard.Visibility = Visibility.Collapsed;
+        CancelButton.Visibility = ProgressCard.Visibility = Visibility.Visible;
+        _pendingDone = 0;
+        _pendingTotal = _preview?.TotalSegments ?? 0;
+        SetProgress(0);
+    }
+
+    /// <summary>换账号或退出时停用本页，返回等待最后一批已译段落盘的任务。</summary>
+    internal Task DetachAsync()
+    {
+        _detached = true;
+        CancelPreview();
+        _progressTimer.Stop();
+        _cts?.Cancel();
+        return _runCompletion;
+    }
 
     private void Cancel_Click(object sender, RoutedEventArgs e)
     {
@@ -397,11 +473,9 @@ public partial class DocumentPage : UserControl
         _progressDirty = false;
         CancelButton.Visibility = Visibility.Collapsed;
         StartButton.IsEnabled = _path is not null;
-        RetryButton.IsEnabled = true;
-        // v210: 先取消再释放。只 Dispose 不会取消作业，旧作业会继续跑、
-        // 继续扣额度，却再也停不下来。
-        _cts?.Cancel();
-        _cts?.Dispose();
+        TargetCombo.IsEnabled = true;
+        RetryButton.IsEnabled = _lastResult?.CanRetry == true;
+        if (_lastResult is { FailedSegments: > 0 }) FailedCard.Visibility = ResultCard.Visibility = Visibility.Visible;
         _cts = null;
     }
 
@@ -430,6 +504,8 @@ public partial class DocumentPage : UserControl
 
     private void Again_Click(object sender, RoutedEventArgs e)
     {
+        if (_running) return;
+        CancelPreview();
         _path = null;
         _preview = null;
         _lastResult = null;
@@ -466,7 +542,11 @@ public partial class DocumentPage : UserControl
 
     private void RunOnUi(Action action)
     {
-        if (Dispatcher.CheckAccess()) action();
-        else Dispatcher.BeginInvoke(action);
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => RunOnUi(action));
+            return;
+        }
+        if (IsCurrentAccount) action();
     }
 }

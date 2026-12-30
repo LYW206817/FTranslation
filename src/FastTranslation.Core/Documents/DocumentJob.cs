@@ -12,8 +12,8 @@ namespace FastTranslation.Core.Documents;
 /// <c>%LOCALAPPDATA%</c> 等于把用户的正文留在磁盘上多一份，而它的价值只是省一次重译。
 /// </para>
 /// <para>
-/// 断点文件名里带源文件的大小与最后写入时间：用户改了文档，落点就变，
-/// 旧断点自然不会被读到——比在文件里记指纹再比对少一套可能写错的逻辑。
+/// 断点名固定在作业开始时读取的文件版本上。后续写入不再读取源文件元数据，
+/// 即使编辑器保留了大小与修改时间，正文不同的文件也不会共用译文。
 /// </para>
 /// </summary>
 public sealed class DocumentJob
@@ -39,6 +39,12 @@ public sealed class DocumentJob
         string targetLanguage,
         IReadOnlyList<DocumentSegment> segments,
         string? checkpointDirectory = null)
+        : this(sourcePath, outputPath, targetLanguage, segments, checkpointDirectory, null)
+    {
+    }
+
+    internal DocumentJob(string sourcePath, string outputPath, string targetLanguage,
+        IReadOnlyList<DocumentSegment> segments, string? checkpointDirectory, string? revision)
     {
         ArgumentException.ThrowIfNullOrEmpty(sourcePath);
         ArgumentException.ThrowIfNullOrEmpty(outputPath);
@@ -49,8 +55,13 @@ public sealed class DocumentJob
         OutputPath = outputPath;
         TargetLanguage = targetLanguage;
         _segments = [.. segments];
-        CheckpointPath = Path.Combine(checkpointDirectory ?? DefaultDirectory, CheckpointName(sourcePath));
+        Revision = revision ?? ReadRevision(sourcePath);
+        var stamp = $"{Path.GetFullPath(sourcePath)}|{Revision}|{targetLanguage}";
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(stamp));
+        CheckpointPath = Path.Combine(checkpointDirectory ?? DefaultDirectory, Convert.ToHexStringLower(hash) + ".json");
     }
+
+    internal string Revision { get; }
 
     public string SourcePath { get; }
 
@@ -65,10 +76,13 @@ public sealed class DocumentJob
 
     public int TotalSegments => Segments.Count;
 
-    /// <summary>把当前已译完的段落盘。调用方在每批译完之后调一次，崩掉时最多重译最后一批。</summary>
-    public async Task SaveCheckpointAsync(CancellationToken cancellationToken)
+    /// <summary>保存当前已译完的段。常规写入会限频，进程异常终止时可能丢失上次保存以后的进度。</summary>
+    public Task SaveCheckpointAsync(CancellationToken cancellationToken) =>
+        SaveCheckpointAsync(_segments, cancellationToken);
+
+    internal async Task SaveCheckpointAsync(IEnumerable<DocumentSegment> segments, CancellationToken cancellationToken)
     {
-        var done = _segments
+        var done = segments
             .Where(segment => segment is { Status: SegmentStatus.Done, Target: { Length: > 0 } })
             .Select(segment => new CheckpointSegment(segment.Index, segment.Path, segment.Target!))
             .ToList();
@@ -77,12 +91,19 @@ public sealed class DocumentJob
         var directory = Path.GetDirectoryName(CheckpointPath);
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
 
-        var payload = new CheckpointPayload(SourcePath, TargetLanguage, TotalSegments, done);
+        var payload = new CheckpointPayload(SourcePath, Revision, TargetLanguage, TotalSegments, done);
         var json = JsonSerializer.Serialize(payload, JsonOptions);
         // 先写临时文件再替换：翻译途中被杀进程时，留下半个 JSON 会让下次启动读断点直接抛。
-        var temp = CheckpointPath + ".tmp";
-        await File.WriteAllTextAsync(temp, json, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
-        File.Move(temp, CheckpointPath, overwrite: true);
+        var temp = CheckpointPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await File.WriteAllTextAsync(temp, json, new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
+            File.Move(temp, CheckpointPath, overwrite: true);
+        }
+        finally
+        {
+            DocumentOutput.RemoveTemporary(temp);
+        }
     }
 
     /// <summary>
@@ -97,7 +118,8 @@ public sealed class DocumentJob
             if (!File.Exists(CheckpointPath)) return false;
             var json = await File.ReadAllTextAsync(CheckpointPath, cancellationToken).ConfigureAwait(false);
             var payload = JsonSerializer.Deserialize<CheckpointPayload>(json, JsonOptions);
-            if (payload is null) return false;
+            if (payload is null || payload.Revision != Revision ||
+                !string.Equals(payload.SourcePath, SourcePath, StringComparison.Ordinal)) return false;
             if (!string.Equals(payload.TargetLanguage, TargetLanguage, StringComparison.Ordinal)) return false;
             if (payload.TotalSegments != TotalSegments || payload.Segments is null) return false;
 
@@ -143,17 +165,25 @@ public sealed class DocumentJob
         }
     }
 
-    /// <summary>断点名：源文件路径 + 大小 + 最后写入时间 的 SHA-256。</summary>
-    private static string CheckpointName(string sourcePath)
+    // 读指纹时持有与解析或导出相同的一把只读文件句柄，避免检查和打开之间被替换。
+    internal static async Task<string> ReadRevisionAsync(FileStream stream, CancellationToken cancellationToken)
     {
-        var info = new FileInfo(sourcePath);
-        var stamp = $"{Path.GetFullPath(sourcePath)}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(stamp));
-        return Convert.ToHexString(hash).ToLowerInvariant() + ".json";
+        var digest = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
+        return RevisionOf(stream, digest);
     }
+
+    private static string ReadRevision(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return RevisionOf(stream, SHA256.HashData(stream));
+    }
+
+    private static string RevisionOf(FileStream stream, byte[] digest) =>
+        FormattableString.Invariant($"{stream.Length}|{File.GetLastWriteTimeUtc(stream.SafeFileHandle).Ticks}|{Convert.ToHexString(digest)}");
 
     private sealed record CheckpointPayload(
         string SourcePath,
+        string Revision,
         string TargetLanguage,
         int TotalSegments,
         List<CheckpointSegment> Segments);
