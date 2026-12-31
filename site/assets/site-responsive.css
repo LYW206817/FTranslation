@@ -1,10 +1,4 @@
-@media (min-aspect-ratio: 2/1) {
-  .hero { background-position: center 45%; }
-}
 @media (max-width: 1100px) {
-  .nav-inner { gap: 18px; }
-  .nav nav { gap: 16px; }
-  .nav nav a { font-size: 12px; }
   .scene, .lookup, .practice, .product-advantages { column-gap: 6%; }
   .entry-title { column-gap: 12px; }
   .entry-actions { gap: 14px; }
@@ -18,15 +12,6 @@
 
 /* 横向导航在平板与触屏上单列，保留每个入口。 */
 @media (max-width: 960px) {
-  .nav-inner { flex-wrap: wrap; gap: 0 14px; padding-top: 6px; }
-  .nav-actions { margin-left: auto; }
-  .nav-download { margin-left: auto; min-height: 44px; }
-  .nav nav { order: 3; width: 100%; margin: 0; overflow-x: auto; justify-content: space-between; gap: 18px; scrollbar-width: none; }
-  .nav nav::-webkit-scrollbar { display: none; }
-  .nav nav a { flex: 0 0 auto; min-height: 44px; font-size: 13px; }
-  .nav nav a:focus-visible { outline-offset: -2px; }
-  .hero { min-height: clamp(744px, 100svh, 964px); }
-  .hero-lede span { display: block; }
   .scene { grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: 4%; }
   .scene-copy h3 { font-size: 32px; }
   #passage button { font-size: 21px; }
@@ -81,29 +66,7 @@
 }
 @media (max-width: 600px) {
   .wrap { width: calc(100% - 40px); }
-  .nav-inner { width: calc(100% - 32px); }
   .js .section-nav { display: none !important; }
-  .brand { font-size: 16px; gap: 7px; }
-  .brand img { width: 28px; height: 28px; }
-  .nav-download { padding-inline: 12px; font-size: 12px; gap: 9px; }
-  .nav nav { gap: 0; }
-  .nav-long { display: none; }
-  .nav-short { display: inline; }
-  .hero { min-height: clamp(734px, 100svh, 914px); background-position: 55% center; }
-  .hero-copy { padding-top: 32px; }
-  .hero h1 { font-size: clamp(43px, 12.8vw, 56px); line-height: 1.17; }
-  .hero-comma { display: none; }
-  .hero-underline { display: block; width: fit-content; margin-inline: auto; }
-  .hero-lede { font-size: clamp(14px, 4.1vw, 16px); margin-top: 22px; }
-  .hero-actions { margin-top: 20px; gap: 22px; }
-  .hero-actions .button { padding-inline: 16px; }
-  .hero-actions .button, .hero-actions .text-action { font-size: 14px; }
-  .hero-meta { font-size: 11px; }
-  .playbar { gap: 10px; padding: 8px 0; }
-  .playbar > span, .playbar button { font-size: 13px; gap: 6px; }
-  .js .playbar #demo-instruction, .playbar .language-pair { display: none !important; }
-  .landscape { min-height: 306px; }
-  .subtitles { padding-bottom: 26px; }
   h2 { font-size: clamp(28px, 7.1vw, 36px); }
   .section { padding-block: 64px; }
   .lessons-ready .scenes, .scene { gap: 20px; }
@@ -184,12 +147,6 @@
   .wrap { width: calc(100% - 32px); }
   .interface-section h2 { font-size: clamp(24px, 8vw, 28px); }
   .interface-section .center-heading p { font-size: clamp(13px, 4.15vw, 15px); }
-  .nav-inner .brand { font-size: 13px; gap: 4px; }
-  .nav-inner .brand img { width: 23px; height: 23px; }
-  .nav nav a, .scene-tabs a { font-size: 12px; }
-  .hero-lede { font-size: 14px; }
-  .hero-actions { gap: 14px; }
-  .hero-actions .button, .hero-actions .text-action { font-size: 13px; }
   .entry-actions { gap: 10px; }
   .entry-actions .study-action { min-width: 141px; padding-inline: 10px; }
   .entry-actions .text-action, .entry-actions .study-action { font-size: 12px; }
@@ -203,7 +160,6 @@
 }
 @media (forced-colors: active) {
   #passage button.selected-line, .scene-tabs [aria-selected="true"], #notebook [aria-current] { outline: 2px solid Highlight; }
-  .hero, .sky-lesson, .prism-lesson { color: CanvasText; text-shadow: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .page-scroll { scroll-behavior: auto; }
