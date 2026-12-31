@@ -1,0 +1,49 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Fast Translation 设备列表",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/api/v1/account/devices": {
+      "get": {
+        "operationId": "listAccountDevices",
+        "summary": "读取当前账号的活跃设备",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "依次按最近活动时间、注册时间降序排列。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "../schemas/account-devices.schema.json"
+                },
+                "examples": {
+                  "multipleDevices": {
+                    "summary": "当前设备位于第二行",
+                    "externalValue": "../fixtures/account-devices.json"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "登录凭据缺失或无效。"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}

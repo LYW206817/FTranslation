@@ -1,0 +1,19 @@
+{
+  "devices": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "示例电脑",
+      "createdAt": 1704067200,
+      "lastSeenAt": 1704240000,
+      "isCurrent": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "示例手机",
+      "createdAt": 1704153600,
+      "lastSeenAt": 1704157200,
+      "isCurrent": true
+    }
+  ],
+  "maxDevices": 3
+}

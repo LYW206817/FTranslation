@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AccountDeviceList",
+  "type": "object",
+  "required": [
+    "devices",
+    "maxDevices"
+  ],
+  "properties": {
+    "devices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "createdAt",
+          "lastSeenAt",
+          "isCurrent"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "integer",
+            "description": "设备登记时间，Unix 秒。"
+          },
+          "lastSeenAt": {
+            "type": "integer",
+            "description": "设备最近活动时间，Unix 秒。"
+          },
+          "isCurrent": {
+            "type": "boolean",
+            "description": "是否为当前会话所在设备。"
+          }
+        }
+      }
+    },
+    "maxDevices": {
+      "type": "integer",
+      "description": "服务端返回的账号活跃设备上限。"
+    }
+  }
+}
