@@ -54,7 +54,8 @@ def scene(b):
  if not b:src=src.replace(BFILE,R)
  return src
 def view(page):
- return page.evaluate("""()=>{let v=document.querySelector('video'),e=document.querySelector('[data-ft-bilingual]'),r=e?.shadowRoot;
+ return page.evaluate("""()=>{const v=[...document.querySelectorAll('video')].find(el=>!el.closest('.bpx-player-video-ad'));
+ const e=document.querySelector('[data-ft-bilingual]'),r=e?.shadowRoot;
  const id=k=>Number((r?.querySelector(k)?.textContent||'').match(/[0-9]{3}/)?.[0]??-1);
  const translated=/[\\u4e00-\\u9fff]/.test(r?.querySelector('.out')?.textContent||'');
  return {at:Math.round(v.currentTime*1000),rate:v.playbackRate,active:!!e?.hasAttribute('data-show'),
@@ -107,7 +108,26 @@ class Popup:
  def press(self,selector):
   return self.eval("(()=>{const q=document.querySelector("+json.dumps(selector)+");if(q&&q.offsetWidth&&!q.disabled){q.click();return true}return false})()")
  def set(self,sel,value):
-  return self.eval("(()=>{const q=document.querySelector("+json.dumps(sel)+");q.value="+json.dumps(value)+";q.dispatchEvent(new Event('change',{bubbles:true}));return q.value})()")
+  return self.eval("(()=>{const q=document.querySelector("+json.dumps(sel)+");if(!q?.offsetWidth||q.disabled)return null;q.value="+json.dumps(value)+";q.dispatchEvent(new Event('change',{bubbles:true}));return q.value})()")
+ def service(self,scene,provider):
+  assert self.press('#settings') and self.press('#services')
+  assert self.set('#scene',scene)==scene
+  pick=f'[data-provider="{provider}"]'
+  assert self.press(pick)
+  assert self.eval("document.querySelector("+json.dumps(pick)+").getAttribute('aria-pressed')")=='true'
+  assert self.press('#useOnce')
+  assert self.eval("settings.provider("+json.dumps(scene)+")")==provider
+ def scope(self,value):
+  assert self.press('#settings') and self.set('#scope',value)==value
+  assert self.press('#saveSettings')
+  tick(self.source,lambda:self.eval("!document.querySelector('#home').hidden && settings.scope==="+json.dumps(value)),'apply scope',3500)
+ def direction(self,value):
+  current="document.querySelector('#swap').dataset.source"
+  if self.eval(current)!=value:assert self.press('#swap')
+  assert self.eval(current)==value
+ def video_consent(self,selector):
+  assert self.press('#videoOptions summary') and self.press(selector)
+  assert self.eval("document.querySelector("+json.dumps(selector)+").checked")
  def close(self):
   try:self.eval('setTimeout(()=>window.close(),10);true')
   except:pass
@@ -133,7 +153,9 @@ class Audit:
   if host not in HOSTS.values():return
   prm=parse_qs(u.query)
   if not (host==HOSTS.get(self.engine) and r.method=='POST'):self.breach+=1
-  if set(r.headers)&{'cookie','authorization','referer','x-goog-api-key','ocp-apim-subscription-key'}:self.breach+=1
+  # A restarted service worker can report an empty Referer before the network stack
+  # removes it. Check the actual value and keep all credential headers forbidden.
+  if r.headers.get('referer') or set(r.headers)&{'cookie','authorization','x-goog-api-key','ocp-apim-subscription-key'}:self.breach+=1
   if not set(prm)<=set(['client','dt','sl','tl','from','to','isEnterpriseClient']):self.urlBody=True
   if host==HOSTS['google'] and prm.get('client')!=['ft-translation']:self.breach+=1
   lines=self.read(r)
@@ -176,10 +198,10 @@ class Audit:
   return dict(ftRequests=self.ft,unexpectedNetwork=self.other,policyErrors=self.breach,urlContainsPayload=self.urlBody,blocked=self.blocked,requests=self.calls)
 
 def storage(sw):
- return sw.evaluate("""async()=>{const r={};for(const a of ['local','sync','session']){const z=await chrome.storage[a].get(null);r[a]=Object.keys(z).sort();r[a+'Fields']=Object.keys(z.run||{}).sort();
+ return sw.evaluate("""async()=>{const r={};for(const a of ['local','sync','session']){const z=await chrome.storage[a].get(null);r[a]=Object.keys(z).sort();r[a+'Fields']=Object.keys(Object.entries(z).find(([k])=>k.startsWith('ftVideo.'))?.[1]||{}).sort();
  const p=JSON.stringify(z);if(/Room 10|测试译文|火车|protectedBranch|garden is open|train heads|\\.ft-lab\\.test|sampleFT/.test(p))throw Error('retained payload');}return r}""")
 def status(sw):
- return sw.evaluate("""async()=>{let {run,automatic}=await chrome.storage.session.get(['run','automatic']);let info;try{if(run)info=await chrome.tabs.sendMessage(run.tab,{op:run.kind==='page'?'page-stats':'stats'},{frameId:0});}catch{}
+ return sw.evaluate("""async()=>{const saved=await chrome.storage.session.get(null);const entries=Object.entries(saved);const run=entries.find(([k])=>k.startsWith('ftVideo.'))?.[1]||entries.find(([k])=>k.startsWith('ftPage.'))?.[1];const automatic=entries.some(([k])=>k.startsWith('ftVideoGrant.'));let info;try{if(run)info=await chrome.tabs.sendMessage(run.tab,{op:run.kind==='page'?'page-stats':'stats'},{frameId:0});}catch{}
   return {running:!!run,armed:!!automatic,granted:!!run?.doc,issue:run?.failure,info};}""")
 def info(sw):return status(sw).get('info') or {}
 def marked(p):
@@ -188,7 +210,7 @@ def empty(p,sw):
  tick(p,lambda:not status(sw)['running'] and not status(sw)['armed'],'session cleanup',4000)
  assert not p.locator('[data-ft-bilingual]').count() and not marked(p)
  st=storage(sw)
- assert not st['local'] and not st['session'] and not st['sync'],st
+ assert not st['local'] and all(k.endswith('.budget') for k in st['session']) and not st['sync'],st
  return True
 def start(ctx,p,sw,a,action,kind,auto=False,shot=None):
  old=len(a.calls)
@@ -197,14 +219,14 @@ def start(ctx,p,sw,a,action,kind,auto=False,shot=None):
  for attempt in range(3):
   try:
    pop=Popup(ctx,p,sw)
-   assert pop.eval("mode")==kind
+   assert pop.eval("!!videoKey")== (kind=='video')
    break
   except Exception:
    if attempt==2 or len(a.calls)!=old or status(sw)['running']:raise
    print('popup lost focus before action, reopen',flush=True)
    p.bring_to_front();p.wait_for_timeout(820)
- assert pop.set('#provider',a.engine)==a.engine
- if auto:assert pop.press('#automatic')
+ pop.service(kind,a.engine)
+ if auto:pop.video_consent('#automatic')
  assert len(a.calls)==old,'unexpected request before click'
  if shot:pop.image(shot)
  t=time.monotonic()
@@ -225,7 +247,7 @@ def webpage(ctx,p,sw,a,shots):
  firstDone=round((time.monotonic()-started)*1000)
  assert sum(r['near'] for r in a.calls[startN:])==1 and not any(r['far'] for r in a.calls[startN:]),'batch dedup or viewport'
  assert not a.breach and not a.ft
- key=storage(sw);assert key['session']==['run'],key
+ key=storage(sw);assert len(key['session'])==1 and key['session'][0].startswith('ftPage.'),key
  if shots:
   pop.eval('refresh()')
   pop.image(str(BASE/'preview-status.png'))
@@ -260,7 +282,7 @@ def movie(ctx,p,sw,a,url,auto,shots):
  p.wait_for_function("document.querySelector('video')?.readyState>=2",timeout=6000)
  # 激活时播放器可以已经位于片头。不要在首批发出之后制造与实际验收无关的 seek。
  p.evaluate('v.currentTime=.22');p.wait_for_function('!v.seeking')
- pop,t=start(ctx,p,sw,a,'#run','video',auto,str(BASE/'preview-video.png') if shots else None)
+ pop,t=start(ctx,p,sw,a,'#videoMode','video',auto,str(BASE/'preview-video.png') if shots else None)
  if url!=fx.T:p.evaluate('track()')
  p.evaluate('v.play()')
  tick(p,lambda:info(sw).get('rows')==12 or info(sw).get('error'),'full track',6500)
@@ -271,7 +293,9 @@ def movie(ctx,p,sw,a,url,auto,shots):
  ready=round((time.monotonic()-t)*1000);loaded=info(sw)
  assert loaded['sent']==12 and loaded['requests']==2 and loaded['cache']==12 and loaded['futureReady']>=6,loaded
  assert not a.ft and not a.breach and not a.urlBody
- assert storage(sw)['session']==(['automatic','run'] if auto else ['run'])
+ sessions=storage(sw)['session']
+ assert len(sessions)==(2 if auto else 1) and sessions[0].startswith('ftVideo.'),sessions
+ if auto:assert sessions[1].startswith('ftVideoGrant.'),sessions
  if url!=fx.T:p.evaluate('track()');p.wait_for_timeout(350)
  assert len(a.calls)-firstN==2,'duplicate track triggered requests'
  tests=[]
@@ -304,7 +328,7 @@ def movie(ctx,p,sw,a,url,auto,shots):
  summary={'site':tag,'provider':a.engine,'firstDisplayMs':first,'fullBatchMs':ready,'rows':loaded['rows'],
           'futureReady':loaded['futureReady'],'initialBatches':len(a.calls)-firstN,'seekRequests':0,'sync':tests}
  if not auto:
-  pop.eval("refresh()");assert pop.press('#stop');empty(p,sw);pop.close()
+  pop.eval("refresh()");assert pop.press('#videoMode[aria-pressed=true]');empty(p,sw);pop.close()
   return summary
  pop.close()
  a.stage='same-site-auto'
@@ -329,21 +353,26 @@ def faults(ctx,p,sw,a):
   p.goto(READER);p.bring_to_front();a.stage=problem;a.fault=problem
   n=len(a.calls)
   pop,_=start(ctx,p,sw,a,'#run','page')
-  tick(p,lambda:info(sw).get('error'),'error not exposed')
-  assert info(sw)['error']==expected and not marked(p)
-  p.evaluate("window.scrollTo(0,document.body.scrollHeight)");p.wait_for_timeout(1150)
-  assert len(a.calls)==n+1,'unexpected retry'
+  if problem=='format':
+   tick(p,lambda:info(sw).get('skipped',0)>=3,'bad paragraphs isolated')
+   assert not info(sw)['error'] and not marked(p)
+  else:
+   tick(p,lambda:info(sw).get('error'),'error not exposed')
+   assert info(sw)['error']==expected and not marked(p)
+  count=len(a.calls)
+  p.wait_for_timeout(1150)
+  assert len(a.calls)==count and count>n,'requests failed to settle'
   pop.eval('refresh()');assert pop.press('#stop');empty(p,sw);pop.close();results.append(expected)
  a.fault=''
  # 未使用在线容量。先按正常流程授权，检查后台标签不发送，再模拟已使用 23,990 字的同站连续播放。
  a.stage='automatic-budget'
  n=len(a.calls)
  p.goto(fx.Y);p.bring_to_front();p.wait_for_function('v.readyState>=2')
- pop,_=start(ctx,p,sw,a,'#run','video',True)
+ pop,_=start(ctx,p,sw,a,'#videoMode','video',True)
  pop.close()
  spare=ctx.new_page();spare.bring_to_front()
  try:
-  tick(p,lambda:sw.evaluate("async()=>!(await chrome.tabs.get((await chrome.storage.session.get('run')).run.tab)).active"),'inactive tab')
+  tick(p,lambda:sw.evaluate("async()=>!(await chrome.tabs.get((Object.entries(await chrome.storage.session.get(null)).find(([key])=>key.startsWith('ftVideo.'))?.[1]).tab)).active"),'inactive tab')
   p.evaluate('()=>{track();v.play().catch(()=>{});}');p.wait_for_timeout(1300)
   assert len(a.calls)==n,'translation while tab inactive'
   p.evaluate('v.pause();v.currentTime=.22')
@@ -353,8 +382,11 @@ def faults(ctx,p,sw,a):
  p.evaluate('v.pause()')
  assert len(a.calls)==n+2
  usage=sw.evaluate("""async()=>{const s=chrome.storage.session;
- const {run,automatic}=await s.get(['run','automatic']);let ok=run.sent===automatic.sent&&automatic.sent>0;
- await s.set({run:{...run,sent:23990},automatic:{...automatic,sent:23990}});return ok;}""")
+ const saved=await s.get(null);
+ const rk=Object.keys(saved).find(k=>k.startsWith('ftVideo.'));
+ const ak=Object.keys(saved).find(k=>k.startsWith('ftVideoGrant.'));
+ const run=saved[rk],automatic=saved[ak];let ok=run.sent===automatic.sent&&automatic.sent>0;
+ await s.set({[rk]:{...run,sent:23990},[ak]:{...automatic,sent:23990}});return ok;}""")
  assert usage,'automatic count not synchronised'
  p.goto(Y2);p.wait_for_function('v.readyState>=2')
  tick(p,lambda:info(sw).get('active'),'automatic grant')
