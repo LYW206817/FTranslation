@@ -210,7 +210,7 @@ function downloadStatus(m) {
       : `${fmt(n)} 次带编号的点击中，${fmt(started)} 次有传输记录，${fmt(complete)} 次覆盖全部字节。未匹配的点击不判定为失败。`;
   const coverage =
     firstDistribution && firstDistribution <= growthData.to
-      ? '匿名安装与启动数据从 ' + firstDistribution + ' 起，仅包含同意上报的副本。'
+      ? '匿名安装与启动数据从 ' + firstDistribution + ' 起，仅包含开启统计的副本。'
       : '区间内没有安装或启动数据，旧版本未采集的记录无法补回。';
   const from =
     firstTicket && firstTicket > growthData.from && firstTicket <= growthData.to ? '下载编号从 ' + firstTicket + ' 起。' : '';
@@ -268,7 +268,7 @@ function exportConversion() {
   saveCSV(
     '用户转化_' + growthData.from + '_' + growthData.to,
     [
-      ['下载完成为完整传输估算。空白表示缺少记录，不能确认保存。安装与启动仅统计同意上报的副本。'],
+      ['下载完成为完整传输估算。空白表示缺少记录，不能确认保存。安装与启动仅计入开启统计的副本。'],
       [...conversionDailyHeader, '访客（按日去重）', '点击下载（按日去重）', '带编号点击', '注册24小时首用', '注册7天首付'],
       ...m.daily.map((d) => [...conversionDay(d), d.visitors, d.downloaders, d.tracked, d.used24h, d.paid7d]),
       [],
