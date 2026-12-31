@@ -4,6 +4,10 @@ from __future__ import annotations
 import base64
 from concurrent.futures import ThreadPoolExecutor
 import json
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from http.client import IncompleteRead
+import ssl
 import re
 import time
 import urllib.error
@@ -15,6 +19,7 @@ from ft_release_local import (
     Stop, digest, file_sha, git, json_bytes, require, run,
 )
 from ft_release_ssh import OLD, V2
+from ft_release_site import linked_assets
 
 REPOS = (SOURCE, UPDATES)
 REFERRER = "https://example.org/"
@@ -69,6 +74,18 @@ def read_ecs(host, names):
     return {n: decode(body) if body is not None else None for n, body in response.items()}
 
 
+def read_site(host, files, *, manifest=False):
+    """同一次 SSH 回读核对源站依赖，不能只看可能仍命中缓存的公网副本。"""
+    linked = linked_assets(ROOT / "site", files["index.html"].decode("utf-8"))
+    names = [*files, *linked]
+    if manifest:
+        names.append(V2)
+    current = read_ecs(host, names)
+    for name, content in linked.items():
+        require(current.pop(name) == content, f"官网源站依赖发生变化 {name}")
+    return current
+
+
 def apply_ecs(host, op, before, after):
     require(set(before) == set(after), "ECS 变更清单与审阅范围不符")
     if before == after:
@@ -83,21 +100,64 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def http(url, *, method="GET", headers=None, status=200, limit=5 * 1024 * 1024, missing=False):
-    """所有 URL 来自固定模板，原样核对响应内容和状态，不跟随中转下载。"""
-    req = urllib.request.Request(url, headers={"Accept-Encoding": "identity", **(headers or {})}, method=method)
+def _retry_after(hint):
     try:
-        with urllib.request.build_opener(NoRedirect).open(req, timeout=60) as response:
-            require(response.status == status, f"{url} HTTP {response.status}，预期 {status}")
-            body = response.read(limit + 1)
-            require(len(body) <= limit, f"响应长度超限 {url}")
-            return response.headers, body
-    except urllib.error.HTTPError as exc:
-        if missing and exc.code == 404:
-            return None, None
-        raise Stop(f"{url} HTTP {exc.code}") from exc
-    except (urllib.error.URLError, OSError) as exc:
-        raise Stop(f"无法读取 {url}，停止本次操作") from exc
+        if hint.isascii() and hint.isdigit():
+            delay = int(hint)
+        else:
+            delay = (parsedate_to_datetime(hint) - datetime.now(timezone.utc)).total_seconds()
+        return max(0.4, delay) if delay <= 5 else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _delay(exc, attempt):
+    """只为明确的临时故障退避。限流要求超出短重试窗口时交给用户稍后恢复。"""
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code not in {408, 429, 500, 502, 503, 504}:
+            return None
+        hint = (exc.headers or {}).get("Retry-After")
+        if hint:
+            return _retry_after(hint)
+    elif isinstance(getattr(exc, "reason", exc), ssl.SSLError) or not isinstance(
+            getattr(exc, "reason", exc), (ConnectionError, TimeoutError, IncompleteRead)):
+        return None
+    return (0.4, 1.2)[attempt]
+
+
+def _read_failure(url, exc, missing):
+    if not isinstance(exc, urllib.error.HTTPError):
+        return f"无法读取 {url}"
+    exc.close()
+    if missing and exc.code == 404:
+        return None
+    return f"{url} HTTP {exc.code}"
+
+
+def http(url, *, method="GET", headers=None, status=200, limit=5 * 1024 * 1024, missing=False):
+    """只重试同一个只读请求。内容、长度、证书或来源不符时立即停止。"""
+    require(method in {"GET", "HEAD"}, "此入口不允许网络写入")
+    req = urllib.request.Request(url, headers={"Accept-Encoding": "identity", **(headers or {})}, method=method)
+    timeout = 60 if limit > 5 * 1024 * 1024 else 10
+    deadline = time.monotonic() + timeout + 8
+    for attempt in range(3):
+        try:
+            left = deadline - time.monotonic()
+            require(left > 0, "只读请求已超出重试窗口")
+            with urllib.request.build_opener(NoRedirect).open(req, timeout=min(left, timeout)) as response:
+                require(response.status == status, f"{url} HTTP {response.status}，预期 {status}")
+                body = response.read(limit + 1)
+                require(len(body) <= limit, f"响应长度超限 {url}")
+                return response.headers, body
+        except (OSError, IncompleteRead) as exc:
+            message = _read_failure(url, exc, missing)
+            if message is None:
+                return None, None
+            delay = None if attempt == 2 else _delay(exc, attempt)
+            if delay is None or time.monotonic() + delay >= deadline:
+                raise Stop(message + "，停止本次操作") from exc
+            print(f"{message}，仅重试该只读请求（{attempt+1}/2）", flush=True)
+            time.sleep(delay)
 
 
 def poll_bytes(url, before, desired, seconds, confirm=None):
@@ -131,7 +191,16 @@ def check_download(candidate):
     require(len(body) == size and digest(body) == candidate.state["package"]["sha256"], "CDN 安装包完整摘要不符")
 
 
+def check_dependencies(files):
+    _check_static(linked_assets(ROOT / "site", files["index.html"].decode("utf-8")))
+
+
 def check_site(files):
+    linked = linked_assets(ROOT / "site", files["index.html"].decode("utf-8"))
+    _check_static({**files, **linked})
+
+
+def _check_static(files):
     def check(path):
         data = files[path]
         url = SITE if path == "index.html" else SITE + path + "?v=" + digest(data)[:12]
@@ -235,10 +304,13 @@ def latest(repo):
 
 def check_repo_identity():
     require(api("user")["login"] == SOURCE.split("/")[0], "当前 gh 账号与既定发布账号不一致")
-    for repo in REPOS:
+
+    def check(repo):
         meta = api(f"repos/{repo}")
         require(meta["full_name"] == repo and meta["default_branch"] == "main" and meta["permissions"]["push"],
                 f"{repo} 默认分支或账号权限异常")
+
+    parallel(REPOS, check)
 
 
 def push_source(candidate, previous):
@@ -358,9 +430,10 @@ def publish_releases(candidate, targets, ids):
 
 
 def verify_release(repo, target, candidate):
-    item = latest(repo)
+    checked = read_together(item=lambda: latest(repo), tag=lambda: ref(repo, "tags/v" + candidate.v))
+    item = checked["item"]
     validate_release(repo, item, release_fields(candidate, target), candidate)
-    require(not item["draft"] and ref(repo, "tags/v" + candidate.v) == target,
+    require(not item["draft"] and checked["tag"] == target,
             f"{repo} 最新公开 Release 的标签未指向已核对的提交")
     return item["id"]
 

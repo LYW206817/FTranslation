@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import base64
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
 import os
@@ -17,6 +16,7 @@ import xml.etree.ElementTree as ET
 from ft_release_timing import mark_start, timed, utc_now
 
 ROOT = Path(__file__).resolve().parents[2]
+CONTROL = None  # 仅由显式 --shared-project 设置，默认签名、产物和源码同根。
 QA = ROOT / "tools/qa"
 PIN = QA / "approved-update-key.sha256"
 TOOL = QA / "UpdateRelease/bin/Release/net10.0/UpdateRelease.dll"
@@ -136,7 +136,8 @@ def run(*args, timeout=120, data=None, label=None, show=False, missing=False):
         if args[0] == "dotnet" and args[1] in ("build", "test", "publish"):
             # 限制本次构建的工作进程，避免测试、WPF 编译和 Inno 同时耗尽内存。
             env.update(DOTNET_PROCESSOR_COUNT="4", MSBUILDDISABLENODEREUSE="1", DOTNET_gcServer="0")
-        result = subprocess.run([str(x) for x in args], cwd=ROOT, env=env,
+        cwd = project_root() if args[0] == SIGN_HOME / "FTReleaseSigner.exe" else ROOT
+        result = subprocess.run([str(x) for x in args], cwd=cwd, env=env,
                                 input=data if data is not None else b"", timeout=timeout,
                                 stdout=None if show else subprocess.PIPE,
                                 stderr=None if show else subprocess.PIPE, check=False)
@@ -152,25 +153,43 @@ def git(*args):
     return run("git", *args, label="git " + args[0]).decode("utf-8").strip()
 
 
-def check_origin():
+def check_origin(*location):
     for option in ((), ("--push",)):
-        url = git("remote", "get-url", *option, "--all", "origin")
+        url = git(*location, "remote", "get-url", *option, "--all", "origin")
         require(re.fullmatch(r"(git@github\.com:|ssh://git@github\.com/)" + SOURCE + r"(\.git)?", url),
                 "origin 的读取和推送地址须唯一且指向主仓 SSH")
 
 
+# 这些目录不参与 Windows 解决方案、安装包、配套测试和官网下载页。未知目录仍需核对。
+OTHER_WORK = ("browser-extension/", "mobile/", "desktop/linux/", "admin/", "docs/", "contracts/")
+
+
 def dirty():
-    return [x for x in run("git", "status", "--porcelain=v1", "-z", "--untracked-files=normal")
+    # 拆开重命名的两个端点，防止把从 Windows 输入移走的文件也当成其他端改动。
+    return [x for x in run("git", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")
             .decode("utf-8").split("\0") if x]
+
+
+def windows_changes(changes):
+    return [item for item in changes if not item[3:].startswith(OTHER_WORK)
+            or item[:2] in {"DD", "AU", "UD", "UA", "DU", "AA", "UU"}]
 
 
 def clean_master(head):
     require(re.fullmatch("[a-f0-9]{40}", head) and git("rev-parse", "HEAD") == head, "HEAD 与批准的提交不同")
     require(git("branch", "--show-current") == "master", "仅允许已验收的本地 master，不自动合并或切换分支")
-    require(not dirty(), "工作区或暂存区有其他改动，未自动暂存、还原或清理")
+    require(not windows_changes(dirty()), "工作区或暂存区有未确认的 Windows 发布输入，其他端改动原样保留")
     check_origin()
     for op in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-apply", "rebase-merge"):
         require(not (ROOT / git("rev-parse", "--git-path", op)).exists(), "先完成正在进行的 Git 操作")
+
+
+def project_root():
+    return CONTROL or ROOT
+
+
+def distribution():
+    return project_root() / "publish/dist" if CONTROL else DIST
 
 
 def current_version():
@@ -205,7 +224,7 @@ def windows_signer():
                 f"本机签名组件 {name} 缺失或路径异常。先核对本机配置，离线签名请明确使用 --manual-sign")
     profile = read_json(SIGN_HOME / "signer-v1.json")
     exe = SIGN_HOME / "FTReleaseSigner.exe"
-    require(profile.get("schema") == "ft-release-signer-v1" and Path(profile["project"]) == ROOT
+    require(profile.get("schema") == "ft-release-signer-v1" and Path(profile["project"]) == project_root()
             and profile.get("pin") == read_pin(), "签名器绑定的仓库或正式公钥不同")
     require(file_sha(exe) == profile.get("sha256"), "本机签名器摘要与登记值不同，禁止自动信任新程序")
     return exe, {"mode": "windows", "sha256": profile["sha256"]}
@@ -261,9 +280,8 @@ def bump(files, old, new):
                          package_line(new) + " 的大小和摘要待正式打包后核对。")
     readme = replace_one(readme, r'^发布后，从 .*?官方 Releases.*?(?=\r?$)',
                          _replace_download_line(readme, old, new))
-    page = replace_one(page, re.escape(f'href="#download">v{old} ·'), f'href="#download">v{new} ·')
-    for prefix, suffix in [(f'href="{CDN}', '"'), ('class="download-filename">', '</span>')]:
-        page = replace_one(page, re.escape(prefix + setup_name(old) + suffix), prefix + setup_name(new) + suffix)
+    from ft_release_site import render
+    page = render(page, old, new)
     return {f: s.encode("utf-8") for f, s in zip(FILES, (props, iss, readme, page))}
 
 
@@ -278,45 +296,14 @@ def metadata(files, v, size, sha256):
     mark = chr(96)
     readme = replace_one(files[FILES[2]].decode("utf-8"), re.escape(old),
                          f"{package_line(v)}共 {size:,} 字节，SHA-256 为 {mark}{sha256}{mark}。")
-    mb = (size + 999_999) // 1_000_000
-    page = files[FILES[3]].decode("utf-8")
-    for prefix in (f'v{v} · 约 ', 'class="download-description">约 '):
-        page = replace_one(page, re.escape(prefix) + "[0-9]+ MB", f"{prefix}{mb} MB")
+    from ft_release_site import render
+    page = render(files[FILES[3]].decode("utf-8"), v, v, size)
     return {FILES[2]: readme.encode(), FILES[3]: page.encode()}
 
 
 def website():
-    """只传站点入口、CSS、JS 和图标。管理后台、下载包和图片不会混进 ECS 目录。"""
-    site = ROOT / "site"
-    require(all(p.resolve() == p for p in (site, site / "assets", site / "assets/img")), "官网目录不可指向其他位置")
-    files = {}
-    for name in ("favicon.ico", "index.html", "robots.txt"):
-        path = site / name
-        require(path.is_file() and not path.is_symlink(), f"官网文件不是普通文件 {name}")
-        files[name] = path.read_bytes()
-    for p in (site / "assets").iterdir():
-        if re.fullmatch(r"site(?:-[a-z0-9-]+)?\.(?:js|css)", p.name):
-            require(not p.is_symlink() and p.is_file(), "官网资源须为普通文件")
-            files["assets/" + p.name] = p.read_bytes()
-    html = files["index.html"].decode("utf-8")
-    for name, data in files.items():
-        if name not in ("index.html", "robots.txt"):
-            require(f'{name}?v={digest(data)[:12]}' in html, f"官网资源缺少正确的版本摘要 {name}")
-    images = {}
-    for name, data in files.items():
-        if not name.endswith((".html", ".css", ".js")):
-            continue
-        text = data.decode("utf-8")
-        urls = re.findall(re.escape(STATIC) + r"(assets/img/[A-Za-z0-9_.-]+)\?v=([a-f0-9]{12})\b", text)
-        require(len(urls) == text.count("assets/img/"), f"{name} 含未受控的图片地址")
-        for path, short in urls:
-            asset = site / path
-            require(not asset.is_symlink() and asset.is_file(), f"官网图片缺失 {path}")
-            sha = file_sha(asset)
-            require(short == sha[:12], f"官网图片版本与文件摘要不符 {path}")
-            images[path] = sha
-    require(images and "assets/img/icon.png" in images, "缺少官网图标或图片")
-    return files, images
+    from ft_release_site import inventory as site_inventory
+    return site_inventory(ROOT / "site")
 
 
 def inventory(folder):
@@ -378,68 +365,10 @@ def verified_counts(work, config, record):
     return counts
 
 
-def local_gates(work, previous, checkpoint, *, stage=None, preflight=None, serial=False, scratch=None):
-    """一次 Release 构建，完整运行两个配置。仅主线程按完成顺序保存独立的测试记录。"""
-    configurations = ("Debug", "Release")
-    counts = {cfg: verified_counts(work, cfg, previous[cfg]) for cfg in configurations if cfg in previous}
-    # 演练可让两个配置都走临时输出，避免与日常开发共用 bin/obj。
-    release_flags = ("--artifacts-path", scratch / "release-build") if scratch else ()
-    debug_flags = ("--artifacts-path", (scratch or work) / "debug-build")
-
-    def test(config):
-        # Release 只读刚构建的输出。Debug 独立还原和构建，连 obj 与依赖清单都隔离。
-        flags = ("--no-build", *release_flags) if config == "Release" else debug_flags
-        with timed(work, f"{config} 全仓测试"):
-            reports = Path(tempfile.mkdtemp(prefix=f"trx-{config}-", dir=work))
-            run("dotnet", "test", SOLUTION, "-c", config, *flags, "--logger", "trx",
-                "--results-directory", reports, "--nologo", timeout=3600, label=f"{config} 全仓测试", show=True)
-            return {"folder": reports.name, "counts": count_tests(reports), "sha256": report_hashes(reports)}
-
-    with ThreadPoolExecutor(max_workers=1 if serial else 3) as pool:
-        probe = pool.submit(preflight) if preflight else None
-        with timed(work, "版本检查与 Release 零警告构建"):
-            run(*PS, QA / "check-version.ps1", label="四处版本检查", show=True)
-            run("dotnet", "build", SOLUTION, "-c", "Release", "-warnaserror", "--nologo", *release_flags,
-                timeout=1800, label="Release 零警告构建", show=True)
-        if probe:
-            probe.result()
-
-        def record_pass(config, record):
-            nonlocal previous
-            reports = {**previous, config: record}
-            checkpoint(test_reports=reports)
-            previous = reports
-            counts[config] = record["counts"]
-
-        if serial:
-            for config in configurations:
-                if config not in counts:
-                    record_pass(config, test(config))
-            if stage:
-                stage()
-            return counts
-        jobs = {pool.submit(test, cfg): cfg for cfg in configurations if cfg not in counts}
-        if stage:
-            jobs[pool.submit(stage)] = None
-        error = None
-        for task in as_completed(jobs):
-            config = jobs[task]
-            if task.cancelled():
-                continue
-            try:
-                record = task.result()
-                if config:
-                    record_pass(config, record)
-            except Exception as exc:
-                # 在途任务要等到退出。另一配置若通过，仍核对干净提交并独立存档。
-                error = error or exc
-                for pending, kind in jobs.items():
-                    if not kind:
-                        pending.cancel()
-        if error:
-            raise error
-    require(set(counts) == set(configurations), "两个配置的完整测试未全部通过")
-    return counts
+def local_gates(work, previous, checkpoint, *, stage=None, preflight=None, serial=False, scratch=None,
+                build_head=None, build_proof=None):
+    from ft_release_build import Gates
+    return Gates(work, previous, checkpoint, scratch, build_head, build_proof).run(stage, preflight, serial)
 
 
 def reviewer(assistant):
@@ -453,12 +382,12 @@ class Candidate:
     def __init__(self, v):
         self.name = setup_name(v)
         self.v = v
-        self.work = ROOT / "publish" / ("release-" + v)
-        require(self.work.resolve() == self.work and DIST.resolve() == DIST, "发布目录不可重定向到其他位置")
+        self.work = project_root() / "publish" / ("release-" + v)
+        require(self.work.resolve() == self.work and distribution().resolve() == distribution(), "发布目录不可重定向到其他位置")
         self.record = self.work / "state.json"
         self.app = self.work / "app"
         self.dll = self.app / "FastTranslation.dll"
-        self.setup = DIST / self.name
+        self.setup = distribution() / self.name
         self.pending = self.work / "pending" / self.name
         self._state_lock = Lock()
         self.signed = self.work / "version.json"
@@ -485,7 +414,15 @@ class Candidate:
         require(not self.work.exists(), "候选目录已存在但没有执行记录，请先人工核对")
         require(not git("ls-files", "--", *PRIVATE_PATHS),
                 "禁止将本机附件、资产或发布目录纳入提交")
+        from ft_release_workspace import completed
         previous = current_version()
+        last = completed(project_root())
+        if last:
+            from ft_release_sync import check_main, preflight
+            check_main(last)
+            require(version(previous) >= version(last["version"]), "当前源码低于上次终验版本，先对齐发布基线")
+            git("merge-base", "--is-ancestor", last["source"], source)
+            preflight(source)
         require(version(self.v) > version(previous), "必须选择高于源码的版本")
         website()
         bump({p: (ROOT / p).read_bytes() for p in FILES}, previous, self.v)
@@ -504,7 +441,8 @@ class Candidate:
         after = transform(before)
         changed = [p for p in paths if before[p] != after[p]]
         head = git("rev-parse", "HEAD")
-        require(changed and not git("diff", "--cached", "--name-only"), "没有版本变化或暂存区非空，请核对")
+        require(changed and not git("diff", "--cached", "--name-only", "--", *paths),
+                "没有版本变化或版本文件已有暂存内容，请核对")
         if head == parent:
             self._write_version(parent, before, after, changed)
             run("git", "commit", "--only", "-m", title, *reviewer(self.state["assistant"]), "--", *changed,
@@ -520,7 +458,8 @@ class Candidate:
 
     def _write_version(self, parent, before, after, changed):
         # 仅接续自己精确写出的内容。工作区 CRLF 与 Git LF 的普通差异不构成额外改动。
-        require(all(s.startswith(" M ") and s[3:] in changed for s in dirty()), "版本文件以外存在修改或暂存")
+        require(all(s.startswith(" M ") and s[3:] in changed for s in windows_changes(dirty())),
+                "发布输入中存在其他修改或暂存")
         for p in changed:
             data = (ROOT / p).read_bytes().replace(b"\r\n", b"\n")
             require(data in (before[p], after[p]), f"检测到并行编辑 {p}")
@@ -532,12 +471,10 @@ class Candidate:
                 and all((ROOT / p).read_bytes().replace(b"\r\n", b"\n") == after[p] for p in changed),
                 "版本提交前 HEAD、分支或目标文件发生变化")
 
-    def stage_package(self, key):
+    def stage_package(self, key, wait_build=None):
         if "package" in self.state or "staged" in self.state:
             return
         clean_master(self.state["build"])
-        with timed(self.work, "构建清单工具"):
-            build_tool()
         # ISCC 有可能在进程被打断前已经生成成品。缺少成功凭据时宁可停止，也不再次打包。
         require(self.pending.resolve() == self.pending and not self.pending.exists()
                 and not self.setup.exists() and not self.state.get("inno_started"),
@@ -560,6 +497,10 @@ class Candidate:
                 output.rename(self.app)
             write_once(self.work / "payload-files.json", listing)
             self.update(payload=digest(listing))
+        if wait_build:
+            wait_build()
+        with timed(self.work, "构建清单工具"):
+            build_tool()
         require(digest(inventory(self.app)) == self.state["payload"], "正式载荷在打包前发生变化")
         run("dotnet", TOOL, "check-package-key", self.dll, PIN, label="正式 DLL 公钥", show=True)
         clean_master(self.state["build"])
@@ -585,7 +526,7 @@ class Candidate:
         path = self.pending if self.pending.exists() else self.setup
         self.check_package(path, staged)
         if path == self.pending:
-            DIST.mkdir(parents=True, exist_ok=True)
+            self.setup.parent.mkdir(parents=True, exist_ok=True)
             self.pending.rename(self.setup)
         self.update(package=staged)
 
@@ -660,7 +601,8 @@ class Candidate:
 
             clean_master(build)
             counts = local_gates(self.work, dict(self.state.get("test_reports", {})), save_reports,
-                                 stage=lambda: self.stage_package(key), preflight=preflight, serial=args.serial)
+                                 stage=lambda wait: self.stage_package(key, wait), preflight=preflight, serial=args.serial,
+                                 scratch=self.work, build_head=build, build_proof=self.state.get("build_proof"))
             clean_master(build)
             self.update(checks=counts)
         elif "package" not in self.state and "staged" not in self.state:

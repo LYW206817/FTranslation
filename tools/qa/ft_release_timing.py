@@ -92,7 +92,10 @@ def timing_table(rows):
              f"从{origin}到终验共 {summary['elapsed_seconds']:.1f} 秒，包含中断与等待。"
              f"各阶段实际执行共 {summary['active_seconds']:.1f} 秒，重叠时间只计一次。",
              "", "| 阶段 | 状态 | 耗时（秒） |", "|---|---|---:|"]
+    from ft_release_coordinator import LIMITS
     for row in sorted(rows, key=lambda r: r["started"]):
         state = "完成" if row["ok"] else "中断"
+        if row["ok"] and row["seconds"] > LIMITS.get(row["step"], math.inf):
+            state += "（超分项预算）"
         table.append(f"| {row['step']} | {state} | {row['seconds']:.1f} |")
     return table

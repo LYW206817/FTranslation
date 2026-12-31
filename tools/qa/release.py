@@ -18,10 +18,14 @@ import ft_release_channels as channels
 from ft_release_local import (
     ACCESS, ACCESS_HOME, CDN, FILES, ISCC, MANIFESTS, PIN, PS, ROOT, SOURCE, TOOL, UPDATES,
     Candidate, Stop, bump, check_origin, clean_master, current_version, digest, dirty, file_sha,
-    git, json_bytes, public_key, read_json, require, run, save, setup_name, version,
-    check_windows_signer, website, windows_signer, write_once, validate_notes, PRIVATE_PATHS,
+    git, json_bytes, project_root, public_key, read_json, require, run, save, setup_name, version,
+    check_windows_signer, website, windows_signer, windows_changes, write_once, validate_notes, PRIVATE_PATHS,
 )
 from ft_release_ssh import V2
+from ft_release_site import check_live_layout, linked_assets
+import ft_release_workspace as workspace
+import ft_release_sync as sync
+import ft_release_coordinator as coordinator
 from ft_release_timing import parse_requested_at, read_timings, timed, timing_summary, timing_table
 
 SCOPES = ("push", "oss", "github", "site", "pages", "ecs")
@@ -70,7 +74,7 @@ def plan_scope(current, head, changes):
     if changes:
         areas = Counter(item[3:].split("/", 1)[0] for item in changes if len(item) > 3 and item[2] == " ")
         print("本地变更分布", "、".join(f"{key} {count}" for key, count in areas.most_common()))
-    result = ROOT / "publish" / ("release-" + current) / "result.json"
+    result = project_root() / "publish" / ("release-" + current) / "result.json"
     if not result.is_file() or result.resolve() != result:
         return
     try:
@@ -78,21 +82,23 @@ def plan_scope(current, head, changes):
         base = last["source"]
         require(last["version"] == current and re.fullmatch("[a-f0-9]{40}", base), "无效的本机基线")
         git("merge-base", "--is-ancestor", base, head)
-        entries = git("log", "--reverse", "--format=%h %s", base + ".." + head).splitlines()
+        scope = ("src", "installer", "site", "server")
+        history = git("log", "--reverse", "--format=%h", base + ".." + head).splitlines()
+        entries = git("log", "--reverse", "--format=%h %s", base + ".." + head, "--", *scope).splitlines()
         paths = set(run("git", "diff", "--name-only", "--no-renames", "-z", base, "--",
-                        "src", "installer", "site", "server", "admin").decode("utf-8").split("\0")) - {""}
+                        *scope).decode("utf-8").split("\0")) - {""}
         paths.update(item[3:] for item in changes if item.startswith("?? "))
     except (Stop, KeyError, TypeError):
         print("本机上次验收记录与当前分支不匹配，未推断提交范围。")
         return
-    print(f"从 {current} 的本机发布提交 {base[:8]} 起新增 {len(entries)} 笔提交")
+    print(f"从 {current} 的本机发布提交 {base[:8]} 起新增 {len(entries)} 笔 Windows 相关提交")
     areas = Counter(p.split("/", 1)[0] for p in paths)
     if areas:
         print("功能变更范围", "、".join(f"{k} {v}" for k, v in sorted(areas.items())))
     notes = ROOT / "src/FastTranslation.App/ReleaseNotes.cs"
     draft = draft_notes(paths, [entry.partition(" ")[2] for entry in entries],
                         notes.read_text("utf-8-sig") if notes.is_file() and notes.resolve() == notes else "")
-    print("本地提交", " ".join(e.split(" ", 1)[0] for e in entries) or "无")
+    print("主仓全部新增提交（推送前须逐笔核对）", " ".join(history) or "无")
     print("待审核的更新说明草稿", draft or "缺少可用的用户可见变更，请核对本次范围。")
 
 
@@ -101,27 +107,51 @@ def plan(args):
     branch, head, changes = git("branch", "--show-current"), git("rev-parse", "HEAD"), dirty()
     current = current_version()
     print(f"PLAN ONLY | {branch} {head} | 源码 {current} | 工作区变更 {len(changes)} 项")
-    plan_scope(current, head, changes)
-    major, minor, patch = version(current)
+    relevant = windows_changes(changes)
+    print(f"Windows 发布待核对 {len(relevant)} 项，其他端及独立资料原地保留 {len(changes) - len(relevant)} 项")
+    last = workspace.completed(project_root())
+    if last:
+        try:
+            sync.check_main(last)
+        except Stop as exc:
+            print(f"阻塞 | 主开发工作区待同步 {last['version']}，{exc}。请核对 sync --version {last['version']}")
+    baseline = last["version"] if last and version(last["version"]) > version(current) else current
+    if baseline != current:
+        print("阻塞 | 本机终验基线", baseline, last["source"][:10], "高于当前源码，请先完成上次回同步")
+        tree = workspace.available_tree(project_root(), last)
+        if tree:
+            print("已定位隔离目录", tree.name, "请核对正式提交及主项目历史")
+        print("版本分叉期间只按本次已审核的文件起草说明，未使用旧版公告或原型提交。")
+    else:
+        plan_scope(current, head, relevant)
+    major, minor, patch = version(baseline)
     proposed = args.version
-    work = ROOT / "publish" / ("release-" + current)
-    if not proposed and (work / "state.json").is_file() and not (work / "result.json").is_file():
-        print("当前版本已有未完成的候选，请核对原记录后续跑。")
+    work = project_root() / "publish" / ("release-" + baseline)
+    pending = [p for p in (work.parent / ("release-" + baseline),
+                           work.parent / f"release-{major}.{minor}.{patch + 1}")
+               if (p / "state.json").is_file() and not (p / "result.json").is_file()]
+    if not proposed and pending:
+        print("已有未完成的候选", pending[0].name, "请核对原记录后续跑。")
     elif not proposed and patch < 65535:
         proposed = f"{major}.{minor}.{patch + 1}"
         print("建议补丁版本", proposed, "（仅预览）")
     if proposed:
-        if version(proposed) > version(current):
+        if version(proposed) > version(baseline):
             bump({k: (ROOT / k).read_bytes() for k in FILES}, current, proposed)
             print("内存版本预览通过", CDN + setup_name(proposed))
         else:
             print("初次准备须选择更高版本。若为续跑，请核对原候选记录。")
+    plan_dependencies(args, branch, relevant)
+
+
+def plan_dependencies(args, branch, relevant):
     check_origin()
     files, images = website()
-    print(f"官网 {len(files)} 个静态文件，{len(images)} 张 CDN 图片，本地引用摘要通过")
+    linked = linked_assets(ROOT / "site", files["index.html"].decode("utf-8"))
+    print(f"官网 {len(files)} 个静态文件，{len(linked)} 个只读依赖，{len(images)} 张 CDN 图片，本地引用摘要通过")
     blockers = []
-    if branch != "master" or changes:
-        blockers.append("初次准备需要已验收、干净的 master。不会自动提交业务改动或切换分支")
+    if branch != "master" or relevant:
+        blockers.append("请在 master 核对 Windows 发布输入。无需清理其他端或单独复制工作区")
     if git("ls-files", "--", *PRIVATE_PATHS):
         blockers.append("存在已跟踪的本机附件、临时文件或构建产物，请核对发布范围")
     for exe in ("git", "powershell.exe", "dotnet", "gh", "ssh"):
@@ -140,7 +170,7 @@ def plan(args):
         print(f"自动签名 | Windows 本机程序摘要通过 {signer['sha256'][:12]}，未解锁密钥")
     except Stop as exc:
         blockers.append(str(exc))
-    print("本地准备 → 只读审阅 → push、OSS、双仓 Release、官网、Pages v2、ECS v2 → 复核")
+    print("本地准备 → 只读审阅 → push、OSS、双仓 Release、官网、Pages v2、ECS v2 → 终验 → 同步主开发工作区")
     for issue in blockers:
         print("阻塞 |", issue)
     print("仅预览。未执行签名器或核验在线凭据，未修改文件、Git 或线上资源。")
@@ -151,9 +181,9 @@ def locked():
     """进程退出由操作系统释放，避免另一个发布进程同时进入本机候选目录。"""
     require(os.name == "nt", "实际发布只支持 Windows")
     import msvcrt
-    publish = ROOT / "publish"
+    publish = project_root() / "publish"
     require(not publish.is_symlink() and not publish.is_junction(), "publish 目录不允许外部联接")
-    require(git("check-ignore", "publish/.ft-release.lock") == "publish/.ft-release.lock", "publish 必须被 Git 忽略")
+    workspace.guard_publish_root()
     publish.mkdir(exist_ok=True)
     with (publish / ".ft-release.lock").open("a+b") as lock:
         lock.seek(0)
@@ -188,7 +218,9 @@ def guest_receipt(c):
 
 
 def bytes_for_review(c, files, images):
-    return {"version": c.v, "candidate": digest(json_bytes(c.state)), "site": {k: digest(v) for k, v in files.items()},
+    linked = linked_assets(ROOT / "site", files["index.html"].decode("utf-8"))
+    return {"version": c.v, "candidate": digest(json_bytes(c.state)),
+            "site": {k: digest(v) for k, v in {**files, **linked}.items()},
             "images": images, "entry": file_sha(ACCESS)}
 
 
@@ -218,24 +250,27 @@ def baseline(c, files, images, host, checked=None):
     if checked is None:
         checked = preflight(c, host)
     require(file_sha(ACCESS) == checked, "渠道预检之后本机 OSS 工具发生变化")
-    checks = channels.read_together(ecs=lambda: channels.read_ecs(host, [*files, V2]),
-                                    main=lambda: channels.ref(SOURCE), updates=lambda: channels.ref(UPDATES))
+    checks = channels.read_together(ecs=lambda: channels.read_site(host, files, manifest=True),
+                                    main=lambda: channels.ref(SOURCE), updates=lambda: channels.ref(UPDATES),
+                                    assets=lambda: channels.check_dependencies(files))
     main, updates = checks["main"], checks["updates"]
     git("merge-base", "--is-ancestor", main, c.state["source"])
     def check_repo(repo):
         require(channels.latest(repo)["tag_name"] == "v" + c.state["previous"], f"{repo} 线上版本与基线不一致")
         require(not channels.release_for(repo, "v" + c.v) and not channels.ref(repo, "tags/v" + c.v, missing=True),
                 f"{repo} 新版标签或 Release 已占用，不能开始另一批发布")
-    channels.parallel(channels.REPOS, check_repo)
-    old = channels.frozen(host)
-    sha, prior = channels.content(V2)
-    remote = checks["ecs"]
-    public = channels.parallel(MANIFESTS, lambda endpoint: channels.http(endpoint, limit=65536)[1])
+    checks.update(channels.read_together(
+        repos=lambda: channels.parallel(channels.REPOS, check_repo), frozen=lambda: channels.frozen(host),
+        prior=lambda: channels.content(V2),
+        public=lambda: channels.parallel(MANIFESTS, lambda url: channels.http(url, limit=65536)[1])))
+    old, remote, public = checks["frozen"], checks["ecs"], checks["public"]
+    sha, prior = checks["prior"]
     require(remote.pop(V2) == prior and all(data == prior for data in public.values()),
             "当前两份 v2 清单与源文件不一致")
     require(json.loads(prior)["payload"]["version"] == c.state["previous"], "旧版签名清单的版本不匹配")
     require(remote["index.html"] and channels.http(channels.SITE)[1] == remote["index.html"], "SSH 目标和公网首页不同")
     require(setup_name(c.state["previous"]).encode() in remote["index.html"], "线上首页版本不符合预期")
+    check_live_layout(remote, files, c)
     require(channels.ref(UPDATES) == updates, "审阅期间更新仓已变化")
     require(file_sha(ACCESS) == checked, "渠道预检之后本机 OSS 工具发生变化")
     return {"host": host, "source": main, "updates": updates, "frozen": old, "legacy": legacy_summary(old),
@@ -344,20 +379,28 @@ class Delivery:
         return data, head
 
     def gate(self):
-        channels.check_repo_identity()
-        self.frozen()
-        require(channels.ref(SOURCE) in (self.snapshot["source"], self.targets[SOURCE]), "主仓 main 有其他提交")
-        for repo in channels.REPOS:
-            require(channels.latest(repo)["tag_name"] in {"v" + self.c.state["previous"], "v" + self.c.v},
+        # 生产写入仍在同一个线程按序进行，这里只并行收集相互独立的读结果。
+        refs = channels.read_together(identity=channels.check_repo_identity, legacy=self.frozen,
+                                      main=lambda: channels.ref(SOURCE), pages=self.check_pages)
+        require(refs["main"] in (self.snapshot["source"], self.targets[SOURCE]), "主仓 main 有其他提交")
+        if refs["main"] != self.targets[SOURCE]:
+            sync.preflight(self.targets[SOURCE])
+        gh, _ = refs["pages"]
+        live = channels.read_together(
+            releases=lambda: channels.parallel(channels.REPOS, channels.latest),
+            site=lambda: channels.read_site(self.host, self.files, manifest=True),
+            public=lambda: channels.parallel(MANIFESTS, lambda url: channels.http(url, limit=65536)[1]),
+            assets=lambda: channels.check_dependencies(self.files))
+        for repo, item in live["releases"].items():
+            require(item["tag_name"] in {"v" + self.c.state["previous"], "v" + self.c.v},
                     f"{repo} 版本已变化，禁止回退或抢占最新版本")
-        gh, _ = self.check_pages()
-        current = channels.read_ecs(self.host, [*self.files, V2])
+        current = live["site"]
         ecs = current.pop(V2)
         require(ecs == self.old or ecs == gh == self.new, "ECS 清单与发布顺序不符")
         for key, value in current.items():
             require(value in (self.before[key], self.files[key]), f"官网 {key} 出现未审阅改动")
         for endpoint, actual in zip(MANIFESTS, (ecs, gh)):
-            require(channels.http(endpoint, limit=65536)[1] in (self.old, actual), f"公网清单状态异常 {endpoint}")
+            require(live["public"][endpoint] in (self.old, actual), f"公网清单状态异常 {endpoint}")
 
     def change_manifest(self, label, operation):
         self.frozen()
@@ -370,14 +413,18 @@ class Delivery:
             self.journal(label + " 写入请求后，旧清单未变")
 
     def recheck_switch(self):
-        # 上传和等待 Pages 时可能发生热修。两次切换都只允许交付最初审阅的字节。
-        files, images = self.c.ready()
-        require(bytes_for_review(self.c, files, images) == self.snapshot["plan"], "切换前候选内容发生变化")
-        require(channels.ref(SOURCE) == self.targets[SOURCE], "切换前主仓 main 发生变化")
-        require(channels.read_ecs(self.host, self.files) == self.files, "切换前官网文件发生变化")
-        channels.parallel(channels.REPOS, lambda repo: channels.verify_release(repo, self.targets[repo], self.c))
+        # 上传和 Pages 等待期间可能有热修。每次切换重新读取，不跨越写入边界复用快照。
+        checks = channels.read_together(
+            candidate=self.c.ready, main=lambda: channels.ref(SOURCE),
+            site=lambda: channels.read_site(self.host, self.files),
+            assets=lambda: channels.check_dependencies(self.files),
+            releases=lambda: channels.parallel(channels.REPOS,
+                                              lambda repo: channels.verify_release(repo, self.targets[repo], self.c)))
+        require(bytes_for_review(self.c, *checks["candidate"]) == self.snapshot["plan"], "切换前候选内容发生变化")
+        require(checks["main"] == self.targets[SOURCE], "切换前主仓 main 发生变化")
+        require(checks["site"] == self.files, "切换前官网文件发生变化")
 
-    def switch(self):
+    def switch(self, receipt):
         def confirm_pages():
             require(self.check_pages()[0] == self.new, "更新仓 v2 切换未确认")
 
@@ -395,6 +442,8 @@ class Delivery:
             self.journal("Pages 已按公网原始 URL 核对")
             ecs = channels.read_ecs(self.host, [V2])[V2]
             require(ecs in (self.old, self.new), "ECS 当前清单发生变化")
+            # 先落盘，再发最后一次写请求。即使成功回复丢失，续跑也不能把运维回退当成未完成部署。
+            write_once(self.c.work / "cutover-intent.json", json_bytes(receipt))
             if ecs == self.old:
                 self.change_manifest("ECS", lambda: channels.apply_ecs(self.host, "manifest", {V2: self.old}, {V2: self.new}))
             channels.poll_bytes(MANIFESTS[0], self.old, self.new, 60)
@@ -409,10 +458,39 @@ class Delivery:
         if (self.c.work / "result.json").exists():
             finished = read_json(self.c.work / "result.json")
             require(finished["review"] == self.review and finished["guest"] == evidence, "已完成记录与当前候选不匹配")
-            self.verify()
+            require(self.verify()["releases"] == finished["releases"], "已终验版本的双仓 Release 身份发生变化")
             if not (self.c.work / "result.md").exists():
                 report(self.c.work, finished)
             return
+        receipt = self.recovery_receipt(evidence)
+        if receipt:
+            ids = receipt["releases"]
+            self.journal("已发起或完成双源切换，仅重新执行全渠道只读终验")
+        else:
+            ids = self.deliver(evidence)
+            write_once(self.c.work / "cutover.json", json_bytes(self.cutover_receipt(ids, evidence)))
+        self.finish(evidence, ids)
+
+    def recovery_receipt(self, evidence):
+        found = None
+        for name in ("cutover-intent.json", "cutover.json"):
+            path = self.c.work / name
+            require(path.resolve() == path, "终验恢复记录路径异常")
+            if not path.exists():
+                continue
+            receipt = read_json(path)
+            require(isinstance(receipt, dict) and receipt == self.cutover_receipt(receipt.get("releases"), evidence)
+                    and (found is None or receipt == found), "终验恢复记录不匹配")
+            found = receipt
+        return found
+
+    def cutover_receipt(self, ids, evidence):
+        require(isinstance(ids, dict) and set(ids) == set(channels.REPOS)
+                and all(type(i) is int and i > 0 for i in ids.values()), "双仓发布记录缺失")
+        return {"review": self.review, "source": self.targets[SOURCE], "manifest": digest(self.new),
+                "guest": evidence, "releases": ids}
+
+    def deliver(self, evidence):
         self.journal("开始或续跑，已核对安装实测报告" if evidence else "开始或续跑，常规发布不执行本机安装")
         with timed(self.c.work, "发布前复核与主仓推送"):
             self.gate()
@@ -425,28 +503,37 @@ class Delivery:
         with timed(self.c.work, "双仓公开与核对"):
             files, images = self.c.ready()
             require(bytes_for_review(self.c, files, images) == self.snapshot["plan"], "上传期间候选发生变化")
-            self.frozen()
+            channels.read_together(legacy=self.frozen, assets=lambda: channels.check_dependencies(self.files))
             channels.publish_releases(self.c, self.targets, ids)
         self.journal("两仓均已公开并命中 latest", releases=ids)
         with timed(self.c.work, "官网部署与回读"):
-            self.frozen()
-            if channels.read_ecs(self.host, self.files) != self.files:
+            actual = channels.read_together(legacy=self.frozen, assets=lambda: channels.check_dependencies(self.files),
+                                            site=lambda: channels.read_site(self.host, self.files))
+            if actual["site"] != self.files:
                 channels.apply_ecs(self.host, "site", self.before, self.files)
             channels.check_site(self.files)
         self.journal("官网静态站验收通过")
-        self.switch()
+        self.switch(self.cutover_receipt(ids, evidence))
+        return ids
+
+    def finish(self, evidence, ids):
         with timed(self.c.work, "全部渠道终验"):
             result = self.verify()
+            require(result["releases"] == ids, "核验期间双仓 Release 身份发生变化")
+            write_once(self.c.work / "cutover.json", json_bytes(self.cutover_receipt(ids, evidence)))
         timings = read_timings(self.c.work)
         report(self.c.work, {**result, "guest": evidence, "finished": now(),
                              "timings": timings, "timing_summary": timing_summary(timings)})
         self.journal("全部公开入口通过终验")
 
     def verify(self):
-        self.frozen()
-        require(channels.ref(SOURCE) == self.targets[SOURCE], "主仓 main 未命中候选提交")
-        current, commit = self.check_pages()
-        require(current == self.new and channels.read_ecs(self.host, [V2])[V2] == self.new, "线上 v2 文件不符")
+        checked = channels.read_together(legacy=self.frozen, main=lambda: channels.ref(SOURCE),
+                                         pages=self.check_pages, site=lambda: channels.read_site(self.host, self.files, manifest=True))
+        require(checked["main"] == self.targets[SOURCE], "主仓 main 未命中候选提交")
+        current, commit = checked["pages"]
+        remote = checked["site"]
+        require(current == self.new and remote.pop(V2) == self.new, "线上 v2 文件不符")
+        require(remote == self.files, "官网源站文件不符")
         checks = channels.read_together(
             signed=lambda: channels.verify_signed(self.c), download=lambda: channels.check_download(self.c),
             releases=lambda: channels.parallel(channels.REPOS, lambda r: channels.verify_release(r, self.targets[r], self.c)),
@@ -462,12 +549,24 @@ class Delivery:
 
 def parser():
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    cli.add_argument("--shared-project", action="store_true", help="从已批准的隔离仓使用主项目锁、发布目录及登记签名器")
     sub = cli.add_subparsers(dest="mode")
+    stage = sub.add_parser("workspace", help="预览向已有干净发布目录复制的逐文件差异", allow_abbrev=False)
+    stage.add_argument("--tree", help="主项目 .agents/qa 下已有发布目录名")
+    stage.add_argument("--selection", type=Path, help="UTF-8 文本，每行一个已核准的相对路径")
+    stage.add_argument("--apply", help="显式允许复制同一份已审阅文件清单，传入预览摘要")
     preview = sub.add_parser("plan", help="默认，仅离线预览", allow_abbrev=False)
     preview.add_argument("--version", help="仅在内存中预览四处版本替换")
     preview.add_argument("--spki", type=Path, default=SPKI)
     sub.add_parser("signer-check", help="本机核对签名密钥与批准公钥，无签名、无写入、无网络", allow_abbrev=False)
-    local = sub.add_parser("prepare", help="本地版本提交、全仓验收、一次打包、受控签名", allow_abbrev=False)
+    summary = sub.add_parser("status", help="离线显示当前阶段、恢复位置和计时预算", allow_abbrev=False)
+    summary.add_argument("--version", required=True)
+    back = sub.add_parser("sync", help="离线核对主开发工作区，必要时从本机已验收的隔离仓安全快进", allow_abbrev=False)
+    back.add_argument("--version", required=True)
+    dry = sub.add_parser("rehearse", help="隔离构建、诊断包、临时签名和模拟通道，禁止生产写入", allow_abbrev=False)
+    dry.add_argument("--serial", action="store_true", help="串行对照")
+    dry.add_argument("--history", help="使用本机指定版本的历史计时单独估算公网耗时")
+    local = sub.add_parser("prepare", aliases=["flow"], help="本地版本提交、全仓验收、一次打包、受控签名", allow_abbrev=False)
     local.add_argument("--source", required=True, help="审核过的起始 master 完整提交号，续跑不变")
     local.add_argument("--notes", required=True, type=Path, help="已审阅的 UTF-8 公开说明")
     local.add_argument("--assisted-by", default="", help="AI 协助时填实际工具名")
@@ -495,6 +594,29 @@ def parser():
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     args = parser().parse_args(argv or ['plan'])
+    with workspace.project_scope(args.shared_project):
+        execute(args)
+
+
+def execute(args):
+    if args.mode == "status":
+        coordinator.status(args.version)
+        return
+    if args.mode == "rehearse":
+        import benchmark_release
+        args.isolated_build = True
+        benchmark_release.rehearse(args)
+        return
+    if args.mode == "flow":
+        version(args.version)
+        require(args.requested_at or (project_root() / "publish" / ("release-" + args.version)
+                                      / "state.json").is_file(), "首次 flow 请传 --requested-at（收到发版指令的时间）")
+        args.host = args.host or "last-approved"
+        args.mode = "prepare"
+    if args.mode == "workspace":
+        require(not args.shared_project, "从日常工作区执行逐文件预览")
+        workspace.workspace(args)
+        return
     if args.mode == "plan":
         plan(args)
         return
@@ -509,26 +631,38 @@ def main(argv=None):
         require(bool(args.signer) == bool(args.signer_sha256), "--signer 和 --signer-sha256 必须一起提供")
         require(re.fullmatch("[a-f0-9]{40}", args.source), "--source 要求完整提交号")
     if getattr(args, "host", None):
+        if args.host == "last-approved":
+            args.host = workspace.host_from_project(project_root())
         channels.check_host(args.host)
     if args.mode == "verify":
         Delivery(Candidate(args.version)).verify()
         return
     with locked():
-        c = Candidate(args.version)
-        checked = None
-        if args.mode == "prepare":
-            def probe():
-                nonlocal checked
-                checked = preflight(c, args.host)
+        run_candidate(args)
 
-            c.prepare(args, probe if args.host and not (c.work / "review.json").exists() else None)
-            write_once(c.work / "guest.template.json", json_bytes(guest_template(c)))
-        if args.mode == "review" or (args.mode == "prepare" and args.host):
-            require(c.state, "缺少本版准备记录，请先核对候选版本")
-            with timed(c.work, "渠道只读审阅与备份"):
-                review(c, args.host, checked)
-        elif args.mode == "publish":
-            Delivery(c, args.review).publish(args.approve)
+
+def run_candidate(args):
+    if args.mode == "sync":
+        sync.sync(args.version)
+        return
+    c = Candidate(args.version)
+    checked = None
+    if args.mode == "prepare":
+        def probe():
+            nonlocal checked
+            checked = preflight(c, args.host)
+
+        c.prepare(args, probe if args.host and not (c.work / "review.json").exists() else None)
+        write_once(c.work / "guest.template.json", json_bytes(guest_template(c)))
+    if args.mode == "review" or (args.mode == "prepare" and args.host):
+        require(c.state, "缺少本版准备记录，请先核对候选版本")
+        with timed(c.work, "渠道只读审阅与备份"):
+            review(c, args.host, checked)
+        coordinator.status(c.v)
+    elif args.mode == "publish":
+        Delivery(c, args.review).publish(args.approve)
+        # 首次终验、切换后续跑和已有终验报告的复核都必须回到主工作区核验。
+        sync.sync(c.v)
 
 
 if __name__ == "__main__":

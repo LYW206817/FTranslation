@@ -15,10 +15,14 @@ V2 = "v2/version.json"
 STATIC_FILE = r"(?:index\.html|favicon\.ico|robots\.txt|assets/site(?:-[a-z0-9-]+)?\.(?:js|css))"
 
 
-def checked_path(site, updates, name):
+# 新版额外脚本与样式只开放源站回读，部署入口仍使用原有更窄的白名单。
+READ_ASSET = r"assets/(?:(?:centered|motion)/)?[a-z][a-z0-9-]*\.(?:js|css)"
+
+
+def checked_path(site, updates, name, *, reading=False):
     if name in (OLD, V2):
         root = updates
-    elif re.fullmatch(STATIC_FILE, name):
+    elif re.fullmatch(STATIC_FILE, name) or (reading and re.fullmatch(READ_ASSET, name)):
         root = site
     else:
         raise ValueError("unapproved file")
@@ -81,7 +85,7 @@ def exchange(request, site=SITE_ROOT, updates=UPDATE_ROOT):
     op, files = request["op"], request["files"]
     if not files or len(files) > 64 or op not in ("read", "site", "manifest"):
         raise ValueError("invalid operation")
-    paths = {name: checked_path(site, updates, name) for name in files}
+    paths = {name: checked_path(site, updates, name, reading=op == "read") for name in files}
     if op == "read":
         result = {}
         for name, path in paths.items():
