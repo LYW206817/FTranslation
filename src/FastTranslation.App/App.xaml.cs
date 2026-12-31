@@ -47,8 +47,9 @@ public partial class App : Application, IResultPresenter
         RegisterToolHotkeys(_tray);
 
         _ = Task.Run(RunGatewayProbeLoopAsync);
-        StartUpdatesAndPrewarm();
+        InitializeUpdatesAndPrewarm();
         if (TryOpenUiProbe()) return;
+        _updates?.Start();
         InitializeDistribution(e.Args);
 
         // v186：未登录先弹独立登录/注册弹窗，不显示主界面；已登录直接进首页。
@@ -181,10 +182,8 @@ public partial class App : Application, IResultPresenter
         return hotkey;
     }
 
-    private void StartUpdatesAndPrewarm()
+    private void InitializeUpdatesAndPrewarm()
     {
-        // 更新器放最后：它只调度一个定时器，而在 UI 存在之前跑的检查，
-        // 弹窗会无处可放
         _updates = new UpdateCoordinator(
             Dispatcher,
             PresentUpdate,
@@ -192,7 +191,6 @@ public partial class App : Application, IResultPresenter
             // 用主题化的窗口而不是 MessageBox——原生那个不认调色板（v38）
             ShowNotice,
             ExitApp);
-        _updates.Start();
 
         // 预热不阻塞首次显示。失败只记日志，首次使用时 UIA 和浮层仍能按正常路径初始化。
         _ = Task.Run(() =>

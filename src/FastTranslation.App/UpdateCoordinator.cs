@@ -18,26 +18,29 @@ namespace FastTranslation.App;
 /// </summary>
 internal sealed class UpdateCoordinator : IDisposable
 {
-    private static readonly TimeSpan FirstCheckDelay = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan CheckInterval = TimeSpan.FromHours(6);
 
-    private readonly Dispatcher _dispatcher;
+    private readonly DispatcherTimer _timer;
+    private readonly TaskCompletionSource _firstRender = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Action<UpdateManifest, ReleaseVersion> _present;
     private readonly Action<UpdateCheckNotice> _show;
     private readonly Action _shutdown;
     private readonly HttpClient _http;
-    private readonly UpdateChecker _checker;
-    private DispatcherTimer? _timer;
-    private bool _busy;
+    private readonly Func<CancellationToken, Task<UpdateCheckResult>> _check;
+    private readonly Action<string> _log;
+    private Task _inFlight = Task.CompletedTask;
+    private bool _interactive;
     private bool _disposed;
 
     public UpdateCoordinator(
         Dispatcher dispatcher,
         Action<UpdateManifest, ReleaseVersion> present,
         Action<UpdateCheckNotice> show,
-        Action shutdown)
+        Action shutdown,
+        Func<CancellationToken, Task<UpdateCheckResult>>? check = null,
+        Action<string>? log = null)
     {
-        _dispatcher = dispatcher;
+        _timer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = CheckInterval };
         _present = present;
         _show = show;
         _shutdown = shutdown;
@@ -47,7 +50,8 @@ internal sealed class UpdateCoordinator : IDisposable
             MaxResponseContentBufferSize = UpdateManifest.MaxManifestChars * 4,
         };
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("FastTranslation-Updater");
-        _checker = new UpdateChecker(_http, UpdateChannel.ManifestUrls, CurrentVersion, PublisherKey);
+        _check = check ?? new UpdateChecker(_http, UpdateChannel.ManifestUrls, CurrentVersion, PublisherKey).CheckAsync;
+        _log = log ?? UpdateLog.Write;
     }
 
     public static ReleaseVersion CurrentVersion
@@ -72,7 +76,7 @@ internal sealed class UpdateCoordinator : IDisposable
     // UI 探针即使从正式安装目录启动，也不能读取、消耗安装器留给用户的首次启动记录。
     internal static bool IsOfficialInstalledCopy() =>
         Environment.GetEnvironmentVariable("FT_UITEST") is null
-        && typeof(App).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+        && typeof(UpdateCoordinator).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
             .Any(a => a.Key == "UpdateChannelBuild" && a.Value == "Official")
         && IsInstalledCopy();
 
@@ -82,51 +86,62 @@ internal sealed class UpdateCoordinator : IDisposable
 
     public void Start()
     {
-        // 托盘应用一天要启动几十次；首次检查刻意往后排，这样它不会和冷启动阶段的
-        // 工作（正是这些工作让应用变得可用）抢时间
-        _timer = new DispatcherTimer { Interval = FirstCheckDelay };
-        _timer.Tick += async (_, _) =>
-        {
-            _timer!.Interval = CheckInterval;
-            await CheckAsync(interactive: false).ConfigureAwait(true);
-        };
+        if (_disposed || _timer.IsEnabled) return;
+        _timer.Tick += Timer_Tick;
         _timer.Start();
+        _ = CheckAsync(interactive: false);
     }
 
-    public async Task CheckAsync(bool interactive)
+    internal void FirstWindowRendered() => _firstRender.TrySetResult();
+
+    private void Timer_Tick(object? sender, EventArgs e) => _ = CheckAsync(interactive: false);
+
+    public Task CheckAsync(bool interactive)
     {
-        if (_busy || _disposed) return;
-        _busy = true;
+        if (_disposed) return Task.CompletedTask;
+        // 启动、定时器、托盘和设置都在 UI 线程发起。手动检查复用在途请求，并保留可见反馈。
+        if (!_inFlight.IsCompleted)
+        {
+            _interactive |= interactive;
+            return _inFlight;
+        }
+        _interactive = interactive;
+        return _inFlight = CheckCoreAsync();
+    }
+
+    private async Task CheckCoreAsync()
+    {
         try
         {
+            // 将首轮公钥导入和网络初始化移出 UI 线程，与账号恢复并行。
+            var result = await Task.Run(() => _check(CancellationToken.None)).ConfigureAwait(true);
+            if (_disposed) return;
             var current = CurrentVersion;
-            var result = await _checker.CheckAsync(CancellationToken.None).ConfigureAwait(true);
             switch (result.Status)
             {
                 case UpdateCheckStatus.Available when result.Manifest is { } manifest:
-                    UpdateLog.Write($"check ok via {result.SourceUrl}");
-                    UpdateLog.Write($"update available: {manifest.Version} (running {current})");
-                    _present(manifest, current);
+                    _log($"check ok via {result.SourceUrl}");
+                    _log($"update available: {manifest.Version} (running {current})");
+                    // 登录窗或主窗首帧出现后才弹窗，避免结果先到却被启动窗口遮挡。
+                    await _firstRender.Task.ConfigureAwait(true);
+                    if (!_disposed) _present(manifest, current);
                     break;
                 case UpdateCheckStatus.UpToDate:
-                    UpdateLog.Write($"check ok via {result.SourceUrl}");
-                    UpdateLog.Write($"up to date ({current})");
-                    if (interactive) _show(UpdateCheckNotice.UpToDate(current));
+                    _log($"check ok via {result.SourceUrl}");
+                    _log($"up to date ({current})");
+                    if (_interactive) _show(UpdateCheckNotice.UpToDate(current));
                     break;
                 default:
-                    UpdateLog.Write($"check failed: {result.Detail}");
-                    if (interactive) _show(UpdateCheckNotice.Failed(UpdateChannel.ReleasesPageUrl));
+                    _log($"check failed: {result.Detail}");
+                    if (_interactive) _show(UpdateCheckNotice.Failed(UpdateChannel.ReleasesPageUrl));
                     break;
             }
         }
         catch (Exception ex)
         {
-            UpdateLog.Write($"check threw: {ex}");
-            if (interactive) _show(UpdateCheckNotice.Failed(UpdateChannel.ReleasesPageUrl));
-        }
-        finally
-        {
-            _busy = false;
+            if (_disposed) return;
+            _log($"check threw: {ex}");
+            if (_interactive) _show(UpdateCheckNotice.Failed(UpdateChannel.ReleasesPageUrl));
         }
     }
 
@@ -143,10 +158,10 @@ internal sealed class UpdateCoordinator : IDisposable
         }
         if (!UpdateInstaller.LaunchInstaller(manifest, setupPath, Environment.ProcessId, InstallDirectory(), out error))
         {
-            UpdateLog.Write($"installer launch failed: {error}");
+            _log($"installer launch failed: {error}");
             return false;
         }
-        UpdateLog.Write($"installer launched: {setupPath}");
+        _log($"installer launched: {setupPath}");
         _shutdown();
         return true;
     }
@@ -164,8 +179,9 @@ internal sealed class UpdateCoordinator : IDisposable
     public void Dispose()
     {
         _disposed = true;
-        _timer?.Stop();
-        _timer = null;
+        _timer.Stop();
+        _timer.Tick -= Timer_Tick;
+        _firstRender.TrySetResult();
         _http.Dispose();
     }
 }

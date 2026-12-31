@@ -33,7 +33,7 @@ public partial class App
 
     internal static void ObserveFirstRender(Window window)
     {
-        if (Current is not App { _distribution: not null, _firstWindowShown: false } app) return;
+        if (Current is not App { _firstWindowShown: false } app) return;
         window.ContentRendered += app.Window_ContentRendered;
     }
 
@@ -41,8 +41,12 @@ public partial class App
     {
         if (sender is not Window window) return;
         window.ContentRendered -= Window_ContentRendered;
-        if (_firstWindowShown || _reallyExiting || !window.IsVisible || _distribution is null) return;
+        if (_firstWindowShown || _reallyExiting) return;
+        // 首帧回调排队期间可能已收回托盘。更新检查仍须结束，首次显示统计只认可见窗口。
+        _updates?.FirstWindowRendered();
+        if (!window.IsVisible) return;
         _firstWindowShown = true;
+        if (_distribution is null) return;
         _distribution.WindowShown(UpdateCoordinator.CurrentVersion.ToString(), _launchSource);
         _distributionTimer?.Start();
         _ = _distribution.FlushAsync(CancellationToken.None);
