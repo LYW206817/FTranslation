@@ -84,6 +84,12 @@ __DOMAIN__ www.__DOMAIN__ {
 		respond @staticWrite 405
 		redir @legacySetups https://pkg.ftranslation.cn{uri} 302
 		redir @legacyImages https://static.ftranslation.cn{uri} 302
+		@wwwPage {
+			host www.__DOMAIN__
+			method GET HEAD
+			path / /index.html /robots.txt /sitemap.xml /favicon.ico /assets/*
+		}
+		redir @wwwPage https://__DOMAIN__{uri} 301
 	}
 
 	# 两个摘要分别覆盖现有首页与新版配色初始化脚本。变更脚本时运行 check-caddy.py。
@@ -102,7 +108,7 @@ __DOMAIN__ www.__DOMAIN__ {
 	header @immutable Cache-Control "public, max-age=31536000, immutable"
 
 	# HTML 外壳必须重新校验，否则部署完用户看不到。
-	@document path / /index.html /robots.txt
+	@document path / /index.html /robots.txt /sitemap.xml
 	header @document Cache-Control "no-cache"
 
 	header {
@@ -170,7 +176,7 @@ __DOMAIN__ www.__DOMAIN__ {
 		reverse_proxy 127.0.0.1:5080
 	}
 
-	@publicFiles path / /index.html /robots.txt /favicon.ico /assets/*
+	@publicFiles path / /index.html /robots.txt /sitemap.xml /favicon.ico /assets/*
 	handle @publicFiles {
 		root * /var/www/fasttranslation
 		file_server

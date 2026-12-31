@@ -44,7 +44,7 @@ def check(binary, temp, backend_port):
         sock.bind((HOST, 0))
         port = sock.getsockname()[1]
     for folder, name in [
-        ("fasttranslation", "index.html"), ("fasttranslation", "assets/site.js"),
+        ("fasttranslation", "index.html"), ("fasttranslation", "sitemap.xml"), ("fasttranslation", "assets/site.js"),
         ("fasttranslation", "assets/hidden.bak"), ("fasttranslation", "unlisted.txt"),
         ("fasttranslation-admin", "index.html"), ("fasttranslation-updates", "version.json"),
         ("fasttranslation-updates", "v2/version.json"), ("fasttranslation-download", "test.exe"),
@@ -54,7 +54,8 @@ def check(binary, temp, backend_port):
         path.write_text("fixture " + name, encoding="utf8")
 
     config = (ROOT / "deploy/Caddyfile").read_text(encoding="utf8")
-    config = config.replace("__DOMAIN__ www.__DOMAIN__ {", f"http://{HOST}:{port} {{\n\tbind {HOST}")
+    config = config.replace("__DOMAIN__ www.__DOMAIN__ {", f"http://:{port} {{\n\tbind {HOST}")
+    config = config.replace("__DOMAIN__", "ftranslation.cn")
     config = config.replace("__ACME_EMAIL__", "qa@example.test")
     config = config.replace("127.0.0.1:5080", f"{HOST}:{backend_port}")
     config = config.replace("/var/www/", "./").replace("/var/log/caddy/", "./")
@@ -100,6 +101,16 @@ def check(binary, temp, backend_port):
                 assert f"'sha256-{digest}'" in policy, "Homepage inline script does not match CSP"
             assert "unsafe-inline" not in policy
             request("/assets/site.js", 200)
+            assert request("/sitemap.xml", 200)[0]["Cache-Control"] == "no-cache"
+            h, _ = request("/", 301, headers={"Host": "www.ftranslation.cn"})
+            assert h["Location"] == "https://ftranslation.cn/", h["Location"]
+            h, _ = request("/index.html?from=www", 301, headers={"Host": "www.ftranslation.cn"})
+            assert h["Location"] == "https://ftranslation.cn/index.html?from=www", h["Location"]
+            request("/", 200, headers={"Host": "ftranslation.cn"})
+            request("/health", 200, headers={"Host": "www.ftranslation.cn"})
+            request("/updates/version.json", 200, headers={"Host": "www.ftranslation.cn"})
+            request("/dl/test.exe", 200, headers={"Host": "www.ftranslation.cn"})
+            request("/api/v1/auth/login", 200, "POST", 16, headers={"Host": "www.ftranslation.cn"})
             request("/unlisted.txt", 404)
             request("/assets/hidden.bak", 404)
             request("/assets/.hidden", 404)
