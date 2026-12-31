@@ -21,3 +21,6 @@ qa-plan.js
 # 浏览器生成的扩展包和签名文件
 *.crx
 *.pem
+
+# Qoder 本机会话快照
+/.qoder-credits/
