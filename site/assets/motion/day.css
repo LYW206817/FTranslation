@@ -1,0 +1,191 @@
+/* 独立浅色稿。整页共享底色，色彩随产品配色变化，不在分节位置换明暗模式。 */
+html[data-light="day"] {
+  --sheet:#f6faff;
+  --inset:#eef5ff;
+  --text:#0e2343;
+  --reading:#344e70;
+  --note:#506584;
+  --action:#2256db;
+  --translation:#235be7;
+  --tone-deep:#1944bb;
+  --wave:#008e80;
+  --detail:#006e66;
+  --title-dot:#00a78c;
+  --signal:#007e72;
+  --signal-ink:#2359e6;
+  --window-halo:#216fe52b;
+  --stage-image:url('day-stage-classic.webp');
+  --pocket-image:url('day-phone-classic.webp');
+  --first-image:url('day-first-classic.webp');
+  --pocket-intro:url('day-intro-mobile-classic.webp');
+  --subtitle-flight:#102e60;
+  --caption-highlight:var(--signal);
+  --ink:var(--text);
+  --secondary:var(--reading);
+  --muted:var(--note);
+  --line:#d6e2f1;
+  --stage-line:#c6d7eb;
+  --canvas:var(--inset);
+  --paper-wash:var(--inset);
+  --hero-ink:var(--translation);
+  --brand-green:var(--title-dot);
+  --prism-blue:var(--action);
+  --brand-ink:var(--tone-deep);
+  --brand-soft:#e6eeff;
+  --copy-light:var(--reading);
+}
+html[data-light="day"][data-site-tone="bolt-lake"] {
+  --sheet:#f4fbfc;
+  --inset:#eaf7f8;
+  --text:#0b2845;
+  --reading:#2d5262;
+  --note:#476675;
+  --line:#d1e6eb;
+  --action:#165bc9;
+  --translation:#007c78;
+  --title-dot:#1c67e5;
+  --signal:#00786d;
+  --window-halo:#009f9530;
+  --stage-image:url('day-stage-bolt-lake.webp');
+  --pocket-image:url('day-phone-bolt-lake.webp');
+  --first-image:url('day-first-bolt-lake.webp');
+  --pocket-intro:url('day-intro-mobile-bolt-lake.webp');
+}
+html[data-light="day"][data-site-tone="blue"] {
+  --sheet:#f8f8ff;
+  --inset:#f1f1fb;
+  --text:#18234c;
+  --reading:#434e71;
+  --note:#556080;
+  --line:#dcdff0;
+  --action:#374cd7;
+  --translation:#6147c5;
+  --tone-deep:#5037b4;
+  --title-dot:#2562f4;
+  --signal:#6245ba;
+  --detail:#5942b3;
+  --window-halo:#7e60fe2e;
+  --stage-image:url('day-stage-blue.webp');
+  --pocket-image:url('day-phone-blue.webp');
+  --first-image:url('day-first-blue.webp');
+  --pocket-intro:url('day-intro-mobile-blue.webp');
+}
+
+body, .page-scroll, .hero { background:var(--sheet); color:var(--text); }
+.hero { overflow:visible; }
+.signal-field { mask-image:linear-gradient(to bottom, #000 85%, transparent 99.5%); }
+.hero .nav, .hero .brand, .hero #menu-toggle, .hero .nav-download, .hero h1 { color:var(--text); }
+.hero .nav nav a, .hero .site-palette summary { color:#283e5d; }
+.hero .nav nav a:hover, .hero .nav-download:hover { color:var(--action); }
+.hero .site-palette summary:hover, .hero .site-palette[open] summary { background:#204ba20b; }
+.hero .site-palette .palette-dot { outline-color:#23479326; }
+.hero .nav-download { background:#ffffff96; border-color:#1739742d; }
+.hero .nav-download:hover { background:white; border-color:var(--action); }
+.hero .nav nav.open { background:var(--sheet); border-color:var(--line); }
+.hero .nav nav.open a { border-color:var(--line); }
+.hero :focus-visible, .hero .real-window:focus-visible { outline-color:var(--action); }
+.signal-field::before { opacity:.15; filter:blur(52px); }
+.hero .hero-line { color:var(--translation); }
+.hero h1 .brand-stop, .emphasis-line .brand-stop { color:var(--title-dot); }
+.hero-lede { color:var(--reading); }
+.hero-actions .button.primary {
+  color:white; background:var(--action);
+  box-shadow:0 8px 19px -9px #184eca80,inset 0 1px 0 #ffffff2b;
+}
+.hero-actions .button.primary .icon { color:inherit; }
+.hero-actions .button.primary:hover { color:white; background:var(--tone-deep); box-shadow:0 8px 22px -10px #1642af96; }
+.hero-actions .text-action { color:var(--text); }
+.hero-actions .text-action .icon { color:var(--translation); }
+.hero-actions .text-action:hover, .hero-meta:hover { color:var(--action); }
+.hero-meta, .js .hero .handoff, html:not(.js) .hero .hero-meta { color:var(--note); }
+.js .hero .handoff span { color:var(--detail); }
+.real-window {
+  outline:1px solid #5895f14f;
+  box-shadow:0 0 0 5px #ffffffae,0 0 0 6px #26467517,0 19px 46px -24px #21488742,0 28px 65px -31px var(--window-halo);
+}
+.hero .replay-show,.hero .skip-show { color:var(--reading); }
+.hero .replay-show:hover,.hero .skip-show:hover { color:var(--action); }
+:is(.above-fold,.in-gallery) .section-nav a::before { background:#90a7c5; box-shadow:0 0 0 1px #ffffffb0; }
+:is(.above-fold,.in-gallery) .section-nav a[aria-current]::before { background:var(--action); box-shadow:0 0 0 2px white; }
+:is(.above-fold,.in-gallery) .section-nav a:hover::before { background:var(--action); }
+:is(.above-fold,.in-gallery) .section-nav a:focus-visible { outline-color:var(--action); }
+.opening .opening-shot { color:var(--subtitle-flight); }
+.opening-shot .opening-source { color:#345078; }
+.opening-shot .opening-source, .opening-shot .opening-translation { text-shadow:none; }
+.opening-mark img { filter:drop-shadow(0 9px 17px #115ede29); }
+
+/* 字幕是操作区。原文、译文、波形与全文按钮沿用相同的交互。 */
+.caption-window {
+  color:var(--text);
+  background:#fefefffa;
+  border:1px solid #adc7ef;
+  box-shadow:0 18px 50px -16px #14356852,0 7px 15px -5px #18345526;
+  backdrop-filter:blur(18px);
+}
+.caption-window .cue span { color:#374f73; }
+.caption-window .cue { color:var(--subtitle-flight); font-weight:700; }
+@media(min-width:1001px) { .caption-window { bottom:0; } }
+.caption-heading, .demo-muted, #demo-instruction { color:var(--note); }
+.caption-heading .history-toggle, #play-captions { color:var(--action); }
+.caption-window .language-pair .icon:first-child { color:var(--signal); }
+.demo-muted { border-color:var(--line); }
+.playbar { border-color:var(--line); }
+.track button { color:#8097b8; }
+.track button[aria-current], .track button:hover { color:var(--signal); }
+.caption-heading button:hover, #play-captions:hover { color:var(--tone-deep); }
+.caption-window :focus-visible { outline-color:var(--action); }
+
+/* 滚动交界不换底色，依靠标题、行距与细分隔线组织层次。 */
+#features { border-top:0; padding-top:clamp(50px,6.6svh,78px); }
+.scene-copy .emphasis-line, .entry-intro .emphasis-line { color:var(--translation); }
+.scene-tabs a[aria-current], .scene-tabs a:hover { color:var(--action); }
+.scene-key kbd { background:#ffffffa8; }
+#passage button.selected-line { background:var(--brand-soft); box-shadow:0 0 0 2px var(--brand-soft); }
+.study {background:var(--inset); }
+.practice { border-color:var(--line); }
+.download-icon { background:var(--action); }
+
+/* 图库与阅读区共用纸面。只在选中界面周围保留对应的产品色。 */
+.gallery-stage, .gallery-stage:has(#accent-preview[data-accent]) {
+  --room:var(--sheet);
+  --ink:var(--text);
+  --secondary:var(--reading);
+  --muted:var(--note);
+  --line:#cfdded;
+  --stage-line:#ccdaed;
+  --brand:var(--action);
+  --brand-ink:var(--gallery-color);
+  color:var(--text);
+  background:var(--sheet);
+}
+.gallery-stage { --gallery-color:#2255d5; --gallery-light:#397fff20; }
+.gallery-stage:has(#accent-preview[data-accent="lake"]) { --gallery-color:#056b87; --gallery-light:#00a3b929; }
+.gallery-stage:has(#accent-preview[data-accent="violet"]) { --gallery-color:#5a39bf; --gallery-light:#7258dc28; }
+.gallery-stage .app-page-picker select { color-scheme:light; }
+.gallery-stage .app-page-picker option { color:var(--text); background:white; }
+.gallery-stage .accent-switch button[aria-pressed="true"] { color:var(--text); font-weight:600; }
+.gallery-stage .accent-switch button[aria-pressed="true"] span { outline-color:var(--preview-accent); }
+.gallery-stage .app-pager button:hover, .gallery-stage .filmstrip > button:enabled:hover { color:var(--gallery-color); background:#163e800a; }
+.gallery-stage .app-preview > a {
+  box-shadow:0 0 0 1px #22416e26,0 0 0 5px #ffffffa6,0 18px 46px -24px #25488342,0 12px 66px -8px var(--gallery-light);
+}
+.gallery-stage .thumb > img { opacity:.92; }
+.gallery-stage .thumb[aria-pressed="true"] > img { outline-color:var(--gallery-color); }
+.gallery-stage #accent-preview.failed #accent-caption { color:#a33125; }
+@media(max-width:820px) {
+  .opening .first-print { background-image:var(--pocket-intro); background-size:100% 100%; background-position:center; }
+  .signal-field::before { opacity:.10; }
+  #features { padding-top:36px; }
+}
+@media(max-width:600px) {
+  .hero .nav-download, .hero .nav-download:hover { background:none; border:none; }
+  .real-window { box-shadow:0 0 0 4px #ffffffad,0 0 0 5px #26467517,0 15px 36px -21px var(--window-halo); }
+  .caption-window { box-shadow:0 12px 30px -8px #21478630; }
+  #features { padding-top:28px; }
+}
+@media(min-width:780px) and (max-height:530px) {
+  .signal-field { opacity:.19; }
+}
+@media(forced-colors:active) {
+  .caption-window { border-color:CanvasText; }
+}

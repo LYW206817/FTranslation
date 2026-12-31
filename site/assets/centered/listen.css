@@ -1,0 +1,20 @@
+/* 波形颜色跟随音频进度，沿用当前主题的翻译色与强调色。 */
+#how .playbar .track button i {
+  animation: none;
+  transition: background-color 80ms linear;
+}
+#how .playbar.in-track .track button i {
+  background-color: color-mix(in srgb, var(--translation) 32%, var(--sheet));
+}
+#how .playbar.in-track .track button:hover i {
+  background-color: color-mix(in srgb, var(--translation) 59%, var(--sheet));
+}
+#how .playbar.in-track .track button i.heard { background-color: var(--action); }
+#how .playbar.in-track .track button i.reading-now { background-color: var(--title-dot); }
+@media (prefers-reduced-motion: reduce) {
+  #how .playbar .track button i { transition: none; }
+}
+@media (forced-colors: active) {
+  #how .playbar.in-track .track button i { background-color: ButtonText; }
+  #how .playbar.in-track .track button i.heard { background-color: Highlight; }
+}
