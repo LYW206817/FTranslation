@@ -185,7 +185,7 @@ end;
 #include "WizardC4.iss"
 
 { 旧 MSI 必须在新文件落地之前清掉：两个包会抢占同样的路径。
-  C4 在当前窗口显示准备状态，内置向导沿用跑马灯，静默升级不显示额外页面。 }
+  C4 和应用内更新在原窗口显示准备状态，交互式内置向导沿用跑马灯。 }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   page: TOutputMarqueeProgressWizardPage;

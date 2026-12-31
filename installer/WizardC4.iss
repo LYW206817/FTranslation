@@ -9,6 +9,8 @@ const
 var
   C4Active, UpdateActive, Night, IsUpgrade, FieldFocused: Boolean;
   C4Page, C4Dpi, Percent, ClockTicks: Integer;
+  NativeBounds: TRect;
+  NativeBorder: TFormBorderStyle;
   Pulse, DragProc: LongWord;
   Surface: TPanel;
   Art, Field, Bar, Gradient, SuccessMark, Shortcut: TBitmapImage;
@@ -424,6 +426,13 @@ begin
   if Hot <> nil then PaintButton(Hot);
 end;
 
+procedure SyncUpdateActions;
+begin
+  Secondary.Visible := (C4Page = wpInstalling) and WizardForm.CancelButton.Enabled;
+  Dismiss.Visible := C4Page = wpInstalling;
+  Dismiss.Enabled := Secondary.Visible;
+end;
+
 procedure Tick(Window: HWND; Msg: Cardinal; ID: LongWord; Time: Cardinal);
 var
   Dark: Boolean;
@@ -441,10 +450,7 @@ begin
   end;
   if C4Active and Field.Visible and (FieldFocused <> (WizardForm.DirEdit.Focused or Browse.Focused)) then
     PaintField;
-  if UpdateActive then begin
-    Secondary.Visible := WizardForm.CancelButton.Enabled;
-    Dismiss.Enabled := Secondary.Visible;
-  end;
+  if UpdateActive then SyncUpdateActions;
   UpdateHover;
 #ifdef C4Preview
   if (C4Page = wpInstalling) and IsWindowEnabled(WizardForm.Handle) then begin
@@ -521,7 +527,7 @@ end;
 
 procedure InitializeWizard;
 begin
-  { 应用内更新等到进入安装页再接管，准备失败、等待旧进程等仍由 Inno 处理。 }
+  { 只有应用内更新接管静默向导，命令行指定任务和高对比度保留原生流程。 }
 #ifdef C4Preview
   UpdateActive := CmdLineParamExists('/UPDATEUI');
 #else
@@ -581,27 +587,56 @@ begin
 #endif
 end;
 
+{ /SILENT 在调用 PrepareToInstall 之前就会显示 wpPreparing。
+  首次显示前完成改尺寸和绘制，进入安装页后只更新同一面板的状态。 }
+procedure ShowUpdatePage(Page: Integer);
+begin
+  C4Page := Page;
+  if Surface = nil then begin
+    NativeBorder := WizardForm.BorderStyle;
+    NativeBounds.Left := WizardForm.Left;
+    NativeBounds.Top := WizardForm.Top;
+    NativeBounds.Right := WizardForm.Left + WizardForm.Width;
+    NativeBounds.Bottom := WizardForm.Top + WizardForm.Height;
+    WizardForm.OuterNotebook.Visible := False;
+    CreateSurface(UpdateSizeX, UpdateSizeY);
+    WizardForm.Left := (NativeBounds.Left + NativeBounds.Right - WizardForm.Width) div 2;
+    WizardForm.Top := (NativeBounds.Top + NativeBounds.Bottom - WizardForm.Height) div 2;
+    Surface.BringToFront;
+  end;
+  if Page = wpPreparing then Headline.Caption := '正在准备更新'
+  else Headline.Caption := '正在安装更新';
+  SyncUpdateActions;
+  Surface.Update;
+end;
+
+{ 准备失败或要求重启时，Inno 会带着说明再次进入准备页。恢复原生布局和操作。 }
+procedure RestorePreparationPage;
+begin
+  UpdateActive := False;
+  if Surface = nil then Exit;
+  if Pulse <> 0 then StopPulse(WizardForm.Handle, Pulse);
+  Pulse := 0;
+  Surface.Visible := False;
+  WizardForm.BorderStyle := NativeBorder;
+  WizardForm.SetBounds(NativeBounds.Left, NativeBounds.Top,
+    NativeBounds.Right - NativeBounds.Left, NativeBounds.Bottom - NativeBounds.Top);
+  WizardForm.OuterNotebook.Visible := True;
+end;
+
 procedure CurPageChanged(CurPageID: Integer);
 var
   UseC4: Boolean;
-  CenterX, CenterY: Integer;
 begin
   if UpdateActive then begin
 #ifdef C4Preview
-    if CurPageID <> wpSelectDir then Exit;
+    if CurPageID = wpSelectDir then ShowUpdatePage(wpInstalling);
 #else
-    if CurPageID <> wpInstalling then Exit;
+    if (CurPageID = wpPreparing) and WizardForm.PreparingLabel.Visible then
+      RestorePreparationPage
+    else if (CurPageID = wpPreparing) or (CurPageID = wpInstalling) then
+      ShowUpdatePage(CurPageID);
 #endif
-    if Surface = nil then begin
-      C4Page := wpInstalling;
-      CenterX := WizardForm.Left + WizardForm.Width div 2;
-      CenterY := WizardForm.Top + WizardForm.Height div 2;
-      WizardForm.OuterNotebook.Visible := False;
-      CreateSurface(UpdateSizeX, UpdateSizeY);
-      WizardForm.Left := CenterX - WizardForm.Width div 2;
-      WizardForm.Top := CenterY - WizardForm.Height div 2;
-      Surface.BringToFront;
-    end;
     Exit;
   end;
   if not C4Active or (CurPageID = wpWelcome) then Exit;
