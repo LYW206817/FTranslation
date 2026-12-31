@@ -9,7 +9,7 @@
       if (u.protocol !== 'https:' || u.port) return '';
       if (u.hostname === 'www.tiktok.com') {
         const m=u.pathname.match(/^\/(?:[a-z]{2}(?:-[A-Za-z]{2,4})?\/)?@[\w.]{1,48}\/video\/([0-9]{12,24})\/?$/);
-        return m?'t/'+m[1]:'';
+        return m?'t/'+m[1]:/^\/(?:[a-z]{2}(?:-[A-Za-z]{2,4})?(?:\/|$))?(?:(?:foryou|following|explore)\/?)?$/.test(u.pathname)?'t/feed':'';
       }
       if (u.hostname === 'www.youtube.com' && u.pathname === '/watch') {
         const id = u.searchParams.get('v');
@@ -45,12 +45,16 @@
     out.sort((a,b) => a.start - b.start || a.end - b.end);
     return out.filter((r,i) => !i || r.start !== out[i-1].start || r.text !== out[i-1].text);
   }
-  function find(rows, now) {
+  function nextRow(rows, now) {
     let l=0, r=rows.length;
     while (l<r) {
       const m=(l+r)>>>1;
       if (rows[m].start<=now) l=m+1; else r=m;
     }
+    return l;
+  }
+  function find(rows, now) {
+    const l=nextRow(rows,now);
     // In an overlap, prefer the most recently started line.
     for (let j=l-1;j>=0 && rows[j].start >= now-90;j--) if (rows[j].end>now) return j;
     return -1;
@@ -89,31 +93,40 @@
     return out;
   }
   // 直连数组不需要编号。仅短轨预读全文件，长轨随播放速度扩大前瞻窗口。
-  function directBatch(rows,index,at,rate,source,seen) {
+  function directBatch(rows,index,at,rate,source,seen,bufferEnd=0) {
     const out=[], pending=new Set();
     const short=rows.length<=24 && rows.at(-1)?.end<=150;
-    const horizon=short?Infinity:at+Math.min(60,Math.max(25,28*rate));
+    // 稳定播放时再补已缓冲的后文。即使站点预载了整部片，也只读最近两分钟。
+    const ahead=Math.min(60,Math.max(25,28*rate));
+    const horizon=short?Infinity:Math.max(at+ahead,Math.min(at+120,bufferEnd));
     let size=0;
     if(!Number.isInteger(index)||index<0||index>=rows.length)return out;
     // 先取当前句及后文。用户在短片中途开启时再补片头，回拖无需额外请求。
-    const count=short?rows.length:Math.min(48,rows.length-index);
+    const count=short?rows.length:Math.min(bufferEnd>at+ahead?64:48,rows.length-index);
     for(let step=0;step<count;step++) {
       const i=(index+step)%rows.length;
       const r=rows[i],t=r.text;
       if(r.start>horizon)break;
-      if(!isLine(t)||language(t)!==source||pending.has(t)||seen(t))continue;
+      // 平台译句按时码复用。同文缺口仍可独立送译，在线结果继续按原文去重。
+      if(!isLine(t)||language(t)!==source||pending.has(t)||seen(t,i))continue;
       if(size+t.length>1600)break;
       out.push(t);pending.add(t);size+=t.length;
       if(out.length>=8)break;
     }
     return out;
   }
-  function pageKey(raw) {
+  // 只适用于视频直连。由后台记连续失败次数，重试仍检查授权并计入原字符上限。
+  function retryDelay(reason,failures) {
+    if(!['network','timeout','provider-temporary'].includes(reason))return 0;
+    return failures===1?500:failures===2?1500:0;
+  }
+  function pageKey(raw,ignoreAnchor=false) {
     try {
       const u=new URL(raw);
       if(!['http:','https:'].includes(u.protocol)||u.username||u.password||u.hostname==='chromewebstore.google.com')return '';
-      return 'page/'+u.origin+u.pathname+u.search+u.hash;
+      const route=!ignoreAnchor||/^#(?:\/|!)/.test(u.hash)?u.hash:'';
+      return 'page/'+u.origin+u.pathname+u.search+route;
     } catch{return '';}
   }
-  globalThis.FTCore=Object.freeze({clean,key,locationKey,language,isLine,normalize,find,panelTime,numbered,split,batch,directBatch,pageKey});
+  globalThis.FTCore=Object.freeze({clean,key,locationKey,language,isLine,normalize,find,nextRow,panelTime,numbered,split,batch,directBatch,retryDelay,pageKey});
 })();
