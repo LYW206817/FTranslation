@@ -1,0 +1,10 @@
+PDF.js 6.5.438  — Copyright Mozilla Foundation and contributors
+https://github.com/mozilla/pdf.js/tree/v6.5.438
+Apache License, Version 2.0. See LICENSE and the copyright headers on both JavaScript modules.
+Source artifact: https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz
+npm dist.integrity: sha512-vg8Pw1x+AFKy4AMDvhuWl5cOYV8d698UoEANoFFhc79hqXDnZQqnOXoxw3HG907WHOg1JYOvLhP756boddFxpA==
+The upstream npm artifact has no standalone NOTICE. The vendored files are unmodified.
+
+cmaps/ — Adobe CMap and related upstream notices in cmaps/LICENSE.
+standard_fonts/ — Foxit Type 1 fonts as distributed by PDF.js; see standard_fonts/LICENSE_FOXIT.
+The Liberation fonts, upstream PDF viewer, scripting sandbox, ICC profiles, and WASM assets are omitted.
