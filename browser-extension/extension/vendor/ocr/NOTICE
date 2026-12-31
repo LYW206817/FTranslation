@@ -1,0 +1,31 @@
+Fast Translation local OCR prototype
+
+Tesseract.js Core 7.0.0, Apache License 2.0. The baseline LSTM loader
+and WebAssembly binary are copied verbatim from the official npm release.
+https://registry.npmjs.org/tesseract.js-core/7.0.0
+https://github.com/naptha/tesseract.js-core/tree/acffef2b66eb44a31df297e11d905f4b39001068
+npm archive integrity:
+sha512-WnNH518NzmbSq9zgTPeoF8c+xmilS8rFIl1YKbk/ptuuc7p6cLNELNuPAzcmsYw450ca6bLa8j3t0VAtq435Vw==
+
+tessdata_fast 4.1.0 English integer LSTM weights, Apache License 2.0.
+The English traineddata was losslessly gzip-compressed for distribution.
+Upstream commit 65727574dfcd264acbb0c3e07860e4e9e9b22185.
+Upstream Git blob bbef4675053b5b468cdb477053e28b1c698ba08e.
+https://github.com/tesseract-ocr/tessdata_fast/tree/65727574dfcd264acbb0c3e07860e4e9e9b22185
+
+The WebAssembly build uses Tesseract and native libraries from the Core
+release's third_party directory. Attribution and license texts are in licenses/.
+Emscripten 4.0.15 is the toolchain declared by the Core release. The notices
+also include the LLVM project license for toolchain runtime attribution.
+
+Tesseract  https://github.com/Balearica/tesseract/tree/2a9c1c49c360462733c386d2a44fcd22c4e21411
+Leptonica  https://github.com/DanBloomberg/leptonica/tree/4af068b56a9674da915debea4ed7e1b9885b17e8
+giflib     https://github.com/mirrorer/giflib/tree/fa37672085ce4b3d62c51627ab3c8cf2dda8009a
+libjpeg    https://github.com/LuaDist/libjpeg/tree/6c0fcb8ddee365e7abc4d332662b06900612e923
+libpng     https://github.com/glennrp/libpng/tree/a37d4836519517bdce6cb9d956092321eca3e73b
+libtiff    https://gitlab.com/libtiff/libtiff/-/tree/b51bb157123264e26d34c09cc673d213aea61fc7
+libwebp    https://github.com/webmproject/libwebp/tree/20ef03ee351d4ff03fc5ff3ec4804a879d1b9d5c
+zlib       https://github.com/madler/zlib/tree/21767c654d31d2dccdde4330529775c6c5fd5389
+openlibm   https://github.com/JuliaMath/openlibm/tree/ae2d91698508701c83cab83714d42a1146dccf85
+Emscripten https://github.com/emscripten-core/emscripten/tree/4.0.15
+LLVM       https://github.com/llvm/llvm-project/blob/20d4e5cb8c51dc191e06554dd0d0def84a9edd0a/LICENSE.TXT
