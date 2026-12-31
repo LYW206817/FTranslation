@@ -10,6 +10,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\..\src\FastTranslation.App\UpdateCoordinator.cs" Link="App\UpdateCoordinator.cs" />
     <ProjectReference Include="..\..\src\FastTranslation.Core\FastTranslation.Core.csproj" />
     <ProjectReference Include="..\..\src\FastTranslation.Platform.Windows\FastTranslation.Platform.Windows.csproj" />
   </ItemGroup>
