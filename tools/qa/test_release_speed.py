@@ -12,6 +12,17 @@ from ft_release_timing import parse_requested_at, read_timings, timing_summary
 
 
 class ReleaseSpeedChecks:
+    def test_flow_requires_a_start_and_stops_for_review_without_writing_online(self):
+        args = ["flow", *self.args[1:]]
+        with self.assertRaisesRegex(Stop, "requested-at"):
+            release.main(args)
+        self.assertFalse(self.fake.events)
+        release.main([*args, "--requested-at", "2025-01-01T00:00:00+00:00"])
+        self.assertTrue((self.work / "review.json").exists())
+        self.assertFalse((self.work / "approval.json").exists())
+        self.assertFalse(self.fake.published)
+        self.assertNotIn("push", self.fake.events)
+
     def test_plan_suggests_next_patch_without_writing_or_unlocking(self):
         output = StringIO()
         self.configure_synthetic_signer()
@@ -20,6 +31,51 @@ class ReleaseSpeedChecks:
         self.assertIn("建议补丁版本 2.1.10", output.getvalue())
         self.assertFalse(self.work.exists())
         self.assertFalse(self.fake.events)
+
+    def test_debug_and_payload_start_while_release_build_is_running(self):
+        started = Barrier(3, timeout=10)
+        built = Event()
+
+        def run(*cmd, **kwargs):
+            if cmd[:3] == ("dotnet", "build", local.SOLUTION):
+                started.wait()
+                built.set()
+            if cmd[:2] == ("dotnet", "publish") or cmd[:2] == ("dotnet", "test") and "Debug" in cmd:
+                started.wait()
+            if cmd[0] == local.ISCC or cmd[:2] == ("dotnet", "test") and "Release" in cmd:
+                self.assertTrue(built.is_set())
+            return self.fake.process(*cmd, **kwargs)
+
+        with patch.object(local, "run", run):
+            self.prepare()
+        self.assertTrue(built.is_set())
+        self.assertEqual(self.fake.events.count("inno"), 1)
+
+    def test_release_build_failure_cannot_produce_installer_or_release_test(self):
+        def failed(*cmd, **kwargs):
+            if cmd[:3] == ("dotnet", "build", local.SOLUTION):
+                raise Stop("warnings as errors")
+            return self.fake.process(*cmd, **kwargs)
+
+        with patch.object(local, "run", failed), self.assertRaisesRegex(Stop, "warnings as errors"):
+            self.prepare()
+        self.assertNotIn("Release", self.fake.test_runs)
+        self.assertNotIn("sign", self.fake.events)
+        self.assertNotIn("inno", self.fake.events)
+
+    def test_parallel_gate_rechecks_identity_and_frozen_content_before_push(self):
+        args = self.prepare()
+        overlap = Barrier(2, timeout=8)
+        original = net.frozen
+
+        def frozen(host):
+            if "push" not in self.fake.events:
+                overlap.wait()
+            return original(host)
+
+        with patch.object(net, "check_repo_identity", side_effect=overlap.wait), patch.object(net, "frozen", frozen):
+            release.main(args)
+        self.assertEqual(self.fake.events.count("push"), 1)
 
     def test_no_build_only_for_release_after_same_invocation_build(self):
         commands = []

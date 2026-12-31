@@ -14,6 +14,7 @@ import ft_release_local as local
 import ft_release_ssh as remote
 import release
 from test_release_speed import ReleaseSpeedChecks
+from test_release_recovery import RecoveryChecks
 from ft_release_local import CDN, FILES, LEGACY, MANIFESTS, SITE, SOURCE, STATIC, UPDATES, Stop, digest, json_bytes
 
 OLD, NEW = "2.1.9", "2.1.10"
@@ -206,7 +207,7 @@ class Machine:
                 return {"Content-Range": f"bytes 0-31/{len(blob)}"}, blob[:32]
             return {"Content-Length": str(len(blob))}, blob
         if url.startswith(STATIC):
-            return {}, self.oss.get("icon.png")
+            return {}, self.oss.get(url.split("?")[0].rsplit("/", 1)[-1])
         if url.startswith(SITE):
             path = url[len(SITE):].split("?")[0] or "index.html"
             return {"Content-Security-Policy": STATIC}, (self.site / path).read_bytes()
@@ -272,7 +273,7 @@ class Machine:
                     type="file", sha="new" if data == self.repo_v2 and self.upstream == NEXT else "old")
 
 
-class WorkflowTests(ReleaseSpeedChecks, unittest.TestCase):
+class WorkflowTests(ReleaseSpeedChecks, RecoveryChecks, unittest.TestCase):
     def setUp(self):
         stack = self.enterContext(contextlib.ExitStack())
         self.root = root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
@@ -338,6 +339,37 @@ class WorkflowTests(ReleaseSpeedChecks, unittest.TestCase):
         release.main(args)
         release.main(["verify", "--version", NEW])
         self.assertEqual(events, self.fake.events)
+
+    def test_publication_requires_local_sync_and_can_finish_offline(self):
+        args = self.prepare()
+        deliver = release.Delivery.publish
+
+        def drift(target, scopes):
+            deliver(target, scopes)
+            put(self.root / FILES[0], fixture_files()[FILES[0]])
+
+        with patch.object(release.Delivery, "publish", drift):
+            with self.assertRaisesRegex(Stop, "主开发工作区"):
+                release.main(args)
+        self.assertTrue((self.work / "result.json").is_file())
+        self.assertIn("待同步", release.coordinator.next_step(self.work))
+        events = list(self.fake.events)
+        with self.assertRaises(Stop):
+            release.main(["sync", "--version", NEW])
+        put(self.root / FILES[0], self.fake.history[FINAL][FILES[0]])
+        with patch.object(release, "Delivery", side_effect=AssertionError("external delivery")):
+            release.main(["sync", "--version", NEW])
+        self.assertIn("已同步", release.coordinator.next_step(self.work))
+        self.assertEqual(events, self.fake.events)
+
+    def test_sync_preflight_blocks_before_the_first_push(self):
+        args = self.prepare()
+        events = list(self.fake.events)
+        with patch.object(release.sync, "preflight", side_effect=Stop("未对齐")):
+            with self.assertRaisesRegex(Stop, "未对齐"):
+                release.main(args)
+        self.assertEqual(events, self.fake.events)
+        self.assertFalse((self.work / "result.json").exists())
 
     def test_default_and_version_preview_have_no_side_effects(self):
         with patch.object(release, "SPKI", self.root / "public.txt"):
@@ -556,39 +588,6 @@ class WorkflowTests(ReleaseSpeedChecks, unittest.TestCase):
             release.main(args)
         self.assertFalse(self.fake.releases)
         self.assertEqual(self.fake.oss[local.setup_name(NEW)], b"conflict")
-
-    def test_failed_asset_ack_resumes_without_duplicate_or_repack(self):
-        args = self.prepare()
-        self.fake.fail_upload_ack = True
-        with self.assertRaisesRegex(Stop, "lost upload"):
-            release.main(args)
-        self.assertFalse(self.fake.published)
-        release.main(args)
-        for ev in ("inno", "push", "asset:" + SOURCE, "asset:" + UPDATES):
-            self.assertEqual(self.fake.events.count(ev), 1)
-
-    def test_failed_pages_ack_and_pending_cache_do_not_cut_over_ecs(self):
-        args = self.prepare()
-        self.fake.pause_pages = self.fake.fail_page_ack = True
-        with self.assertRaisesRegex(Stop, "lost Pages"):
-            release.main(args)
-        self.assertEqual((self.fake.updates / remote.V2).read_bytes(), self.fake.before)
-        with patch.object(net.time, "monotonic", side_effect=[0, 601]):
-            with self.assertRaisesRegex(Stop, "尚未切换"):
-                release.main(args)
-        self.assertNotIn("manifest", self.fake.events)
-        self.fake.pages = self.fake.repo_v2
-        release.main(args)
-        self.assertEqual(self.fake.events.count("pages"), 1)
-        self.assertEqual(self.fake.events.count("manifest"), 1)
-
-    def test_frozen_endpoint_change_aborts_after_pages(self):
-        args = self.prepare()
-        self.fake.drift = True
-        with self.assertRaisesRegex(Stop, "旧版清单"):
-            release.main(args)
-        self.assertNotIn("manifest", self.fake.events)
-        self.assertFalse((self.work / "result.json").exists())
 
     def test_manifest_changed_during_upload_cannot_reach_pages(self):
         args = self.prepare()
