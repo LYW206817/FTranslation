@@ -29,6 +29,9 @@ test('数组严格对齐，无需编号或换行分隔，缺项与语向不符�
   assert.deepEqual(D.parse('microsoft',a,2,'zh-Hans'),s);
   assert.equal(D.parse('microsoft',a,2,'en'),null);
   assert.equal(D.parse('microsoft',s,2,'zh-Hans'),null);
+  const partial=[a[0],{translations:[]},a[1]];
+  assert.deepEqual(D.parse('microsoft',partial,3,'zh-Hans',true),['火车',null,'火车票']);
+  assert.equal(D.parse('microsoft',partial.slice(1),3,'zh-Hans',true),null);
 });
 test('短轨合并、在途复用、长片限制预取和批量上限',()=>{
   const make=(n,step)=>Array.from({length:n},(_,i)=>({start:i*step,end:i*step+1,text:'Walk to the bridge '+i}));
@@ -58,4 +61,8 @@ test('明确的普通页面边界',()=>{
   for(const url of ['file:///C:/test','chrome://settings','javascript:alert(1)','data:,hello','https://secret@ex.test/','https://chromewebstore.google.com/'])assert.equal(C.pageKey(url),'');
   assert.notEqual(C.pageKey('https://abc.test/1'),C.pageKey('https://abc.test/2'));
   assert.notEqual(C.pageKey('https://abc.test/1'),C.pageKey('https://abc.test/1#next'));
+  assert.equal(C.pageKey('https://abc.test/1',true),C.pageKey('https://abc.test/1#next',true));
+  for(const suffix of ['#/next','#!/next','?item=2']){
+    assert.notEqual(C.pageKey('https://abc.test/1',true),C.pageKey('https://abc.test/1'+suffix,true));
+  }
 });
