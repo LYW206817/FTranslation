@@ -54,6 +54,7 @@
   const cues = [...document.querySelectorAll('#lake-history .cue'), activeCue.cloneNode(true)];
   const lakeToggle = document.querySelector('[aria-controls="lake-history"]');
   const instruction = document.getElementById('demo-instruction');
+  const timeline = [...document.querySelectorAll('[data-cue]')];
   let cueIndex = cues.length - 1;
   let cueTimer;
 
@@ -62,7 +63,12 @@
     const finished = cueIndex === cues.length - 1;
     playback.querySelector('path').setAttribute('d', playing ? 'M6 4h4v16H6zM14 4h4v16h-4z' : 'M7 4v16l13-8Z');
     playback.querySelector('span').textContent = playing ? '暂停' : finished ? '播放字幕' : '继续';
-    instruction.textContent = finished ? '无声示例 · 点「全文」回看' : '无声示例 · 第 ' + (cueIndex + 1) + ' / ' + cues.length + ' 句';
+    instruction.textContent = String(cueIndex + 1).padStart(2, '0') + ' / ' + String(cues.length).padStart(2, '0');
+    playback.closest('.playbar').classList.toggle('playing', playing);
+    timeline.forEach((item, index) => {
+      if (index === cueIndex) item.setAttribute('aria-current', 'true');
+      else item.removeAttribute('aria-current');
+    });
   };
   const pauseCues = () => {
     clearTimeout(cueTimer);
@@ -79,6 +85,14 @@
       updatePlayback();
     }
   };
+  // 波形的三个区段分别定位到三句示例。点击定位会暂停，避免刚选好的句子被计时器覆盖。
+  timeline.forEach((item, index) => {
+    item.addEventListener('click', () => {
+      cueIndex = index;
+      activeCue.replaceChildren(...cues[index].cloneNode(true).childNodes);
+      pauseCues();
+    });
+  });
   playback.addEventListener('click', () => {
     if (cueTimer) pauseCues();
     else playCue((cueIndex + 1) % cues.length);
@@ -86,8 +100,9 @@
   lakeToggle.addEventListener('click', () => {
     // 全文示意按完整顺序呈现，返回字幕时停留在最后一句。
     playCue(cues.length - 1);
-    playback.hidden = lakeToggle.getAttribute('aria-expanded') === 'true';
-    if (playback.hidden) instruction.textContent = '点「字幕」回到最后一句';
+    const inHistory = lakeToggle.getAttribute('aria-expanded') === 'true';
+    playback.closest('.playbar').hidden = inHistory;
+    lakeToggle.closest('.caption-window').classList.toggle('full-text', inHistory);
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && cueTimer) pauseCues();
@@ -137,12 +152,16 @@
     let timer, ring;
     let shown = { page: 0, tone: 0 };
     let target = shown;
+    let failed = null;
 
     const schedule = () => {
       clearTimeout(timer);
       ring?.cancel();
       // 离屏、切后台或暂停时撤销尚未解码完成的自动切换，手动选择仍有效。
-      if (target.automatic) target = shown;
+      if (target.automatic) {
+        target = shown;
+        preview.removeAttribute('aria-busy');
+      }
       if (!playing || !visible || document.hidden || target !== shown) return;
       if (!motion.matches) {
         ring = progress.animate?.([{ strokeDashoffset: '1' }, { strokeDashoffset: '0' }], interval);
@@ -151,6 +170,7 @@
         show((shown.page + 1) % pages.length, (shown.tone + 1) % accents.length, true);
       }, interval);
     };
+    // 画廊、缩略图与灯箱共享原来的请求序列和暂停规则。
     const setPlaying = (enabled) => {
       playing = enabled;
       toggle.classList.toggle('playing', playing);
@@ -159,10 +179,11 @@
       caption.setAttribute('aria-live', playing ? 'off' : 'polite');
       schedule();
     };
-    const show = async (page, tone, automatic = false) => {
+    const show = async (page, tone, automatic = false, fromPager = false) => {
       if (!automatic) setPlaying(false);
-      const request = { page, tone, automatic };
+      const request = { page, tone, automatic, fromPager };
       target = request;
+      preview.setAttribute('aria-busy', 'true');
       const accent = accents[tone].dataset.accent;
       const url = pages[page].dataset[accent];
       const label = pages[page].text + ' · ' + accents[tone].textContent.trim();
@@ -180,7 +201,10 @@
           target = shown;
           picker.selectedIndex = shown.page;
           setPlaying(false);
-          caption.textContent = '图片加载失败，请重新选择';
+          failed = request;
+          caption.textContent = '第 ' + (page + 1) + ' 页图片加载失败';
+          preview.removeAttribute('aria-busy');
+          preview.dispatchEvent(new CustomEvent('ft-preview-error', {detail: request}));
           return;
         }
         if (request !== target) return;
@@ -194,19 +218,24 @@
         }
         link.href = url;
       }
+      failed = null;
       shown = target = { page, tone };
       picker.selectedIndex = page;
       preview.dataset.page = pages[page].value;
       preview.dataset.accent = toggle.parentElement.dataset.accent = accent;
       accents.forEach((button, i) => button.setAttribute('aria-pressed', String(i === tone)));
       caption.textContent = link.dataset.preview = label;
+      preview.removeAttribute('aria-busy');
+      preview.dispatchEvent(new CustomEvent('ft-preview-change', {detail: {page, tone, automatic}}));
       schedule();
     };
 
     const pause = () => setPlaying(false);
     const step = (by) => {
       const base = target.automatic ? shown : target;
-      show((base.page + by + pages.length) % pages.length, base.tone);
+      // 顺序翻页时允许跳过坏图，界面仍保留最后成功的一张。手动选择失败不会移动目录位置。
+      const cursor = target === shown && failed?.fromPager ? failed.page : base.page;
+      show((cursor + by + pages.length) % pages.length, base.tone, false, true);
     };
     document.getElementById('app-previous').addEventListener('click', () => step(-1));
     document.getElementById('app-next').addEventListener('click', () => step(1));
@@ -228,6 +257,12 @@
       }, { root: scroller, threshold: 0.35 });
       observer.observe(link);
     }
+    preview.addEventListener('ft-preview-step', (event) => step(event.detail));
+    preview.addEventListener('ft-preview-pause', pause);
+    preview.addEventListener('ft-preview-retry', () => {
+      if (failed) show(failed.page, failed.tone, false, failed.fromPager);
+    });
+    preview.addEventListener('ft-preview-select', event => show(event.detail, target.automatic ? shown.tone : target.tone));
     toggle.parentElement.dataset.accent = preview.dataset.accent;
     setPlaying(!motion.matches && !navigator.connection?.saveData);
   };
@@ -244,6 +279,7 @@
         event.preventDefault();
         prepare?.(link);
         dialog.showModal();
+        dialog.dispatchEvent(new CustomEvent('ft-dialog-open', {detail: link}));
       });
     });
     dialog.addEventListener('click', (event) => {

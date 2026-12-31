@@ -1,17 +1,16 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-site-tone="classic">
+<html lang="zh-CN" data-light="day" data-site-tone="classic">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Fast Translation — 边听边翻，随时回看</title>
+  <title>Fast Translation 官网 — 实时字幕与划词翻译</title>
   <meta name="description" content="Windows 桌面翻译工具。网课、会议和视频都有实时双语字幕，点「全文」回看本轮原文和译文。也支持划词、截图、文档翻译与单词复习。">
-  <link rel="icon" type="image/x-icon" sizes="16x16 20x20 24x24 32x32 40x40 48x48 64x64 128x128 256x256" href="favicon.ico?v=84955648d77b">
-  <link rel="apple-touch-icon" href="https://static.ftranslation.cn/assets/img/icon.png?v=6853c69dba9a">
   <link rel="canonical" href="https://ftranslation.cn/">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Fast Translation","url":"https://ftranslation.cn/","description":"Windows 桌面翻译工具。网课、会议和视频都有实时双语字幕，点「全文」回看本轮原文和译文。也支持划词、截图、文档翻译与单词复习。","applicationCategory":"UtilitiesApplication","operatingSystem":"Windows 10, Windows 11","inLanguage":"zh-CN"}</script>
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://ftranslation.cn/">
   <meta property="og:locale" content="zh_CN">
-  <meta property="og:title" content="Fast Translation — 边听边翻，随时回看">
+  <meta property="og:title" content="Fast Translation 官网 — 实时字幕与划词翻译">
   <meta property="og:description" content="Windows 桌面翻译工具。网课、会议和视频都有实时双语字幕，点「全文」回看本轮原文和译文。也支持划词、截图、文档翻译与单词复习。">
   <meta property="og:image" content="https://static.ftranslation.cn/assets/img/og.png?v=b765fcabcae3">
   <meta property="og:image:type" content="image/png">
@@ -19,23 +18,39 @@
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Fast Translation 实时同传示意：湖畔日出画面上，浮窗同时显示英文原文与中文译文。">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Fast Translation — 边听边翻，随时回看">
+  <meta name="twitter:title" content="Fast Translation 官网 — 实时字幕与划词翻译">
   <meta name="twitter:description" content="Windows 桌面翻译工具。网课、会议和视频都有实时双语字幕，点「全文」回看本轮原文和译文。也支持划词、截图、文档翻译与单词复习。">
   <meta name="twitter:image" content="https://static.ftranslation.cn/assets/img/og.png?v=b765fcabcae3">
   <meta name="twitter:image:alt" content="Fast Translation 实时同传示意：湖畔日出画面上，浮窗同时显示英文原文与中文译文。">
   <meta name="theme-color" content="#F7FAFC">
-  <!-- v168：assets 缓存一年，脚本与样式都带内容摘要，避免新版页面配到旧入场逻辑。 -->
-  <link rel="preload" href="https://static.ftranslation.cn/assets/img/alpine-light.webp?v=52b080a02afd" as="image" fetchpriority="high">
-  <!-- 在样式表之前同步恢复配色，沿用官网现有的同源脚本策略。 -->
+  <link rel="icon" type="image/x-icon" sizes="16x16 20x20 24x24 32x32 40x40 48x48 64x64 128x128 256x256" href="favicon.ico?v=84955648d77b">
+  <link rel="apple-touch-icon" href="https://static.ftranslation.cn/assets/img/icon.png?v=6853c69dba9a">
+  <!-- 首屏声波背景使用本地 WebGL 曲面，预加载双语字幕演示的语音翻译原图。 -->
+  <link rel="preload" as="image" href="https://static.ftranslation.cn/assets/img/main-speech-electro.webp?v=437f969d1295" fetchpriority="high">
+  <!-- 在样式表之前同步恢复配色与开场初始状态，沿用同源脚本策略。 -->
   <script src="assets/site-palette.js?v=0a4c86a773f5"></script>
-  <!-- 保留原层叠顺序：基础与演示、内容区、屏幕适配、配色覆盖。并列加载，避免串行导入。 -->
-  <link rel="stylesheet" href="assets/site.css?v=25ae9b7adcd2">
-  <link rel="stylesheet" href="assets/site-sections.css?v=42d6979e2179">
+  <script src="assets/opening-init.js?v=125a83ee0350"></script>
+  <!-- 样式与脚本均带内容摘要，避免新版页面配到旧缓存资源。 -->
+  <link rel="stylesheet" href="assets/site.css?v=9e3901d9a8d0">
+  <link rel="stylesheet" href="assets/centered/sections.css?v=7474ae1982ef">
   <link rel="stylesheet" href="assets/site-lessons.css?v=a265892c36a6">
-  <link rel="stylesheet" href="assets/site-responsive.css?v=1b49b9d14b9f">
+  <link rel="stylesheet" href="assets/site-responsive.css?v=b38911562ae7">
   <link rel="stylesheet" href="assets/site-tones.css?v=e82a273c6be2">
-  <script src="assets/site-lessons.js?v=5ab89ab2b6a5" defer></script>
-  <script src="assets/site.js?v=0026718c248c" defer></script>
+  <link rel="stylesheet" href="assets/centered/studio.css?v=2dc5e53a8937">
+  <link rel="stylesheet" href="assets/motion/stage.css?v=2c60c226c10e">
+  <link rel="stylesheet" href="assets/motion/day.css?v=93ee2817d6b7">
+  <link rel="stylesheet" href="assets/centered/layout.css?v=1a2899c1d8ba">
+  <link rel="stylesheet" href="assets/centered/experience.css?v=9e0fbde511c5">
+  <link rel="stylesheet" href="assets/centered/plans.css?v=5a0dff9732be">
+  <link rel="stylesheet" href="assets/centered/story.css?v=1151a261b127">
+  <link rel="stylesheet" href="assets/centered/listen.css?v=2e35bdfd1995">
+  <script src="assets/centered/scenes.js?v=585ffcb088f1" defer></script>
+  <script src="assets/centered/site.js?v=9aacd2d01741" defer></script>
+  <script src="assets/studio.js?v=2eaed107a345" defer></script>
+  <script src="assets/centered/signal.js?v=17395911e525" defer></script>
+  <script src="assets/centered/flow.js?v=c85b9038bd13" defer></script>
+  <script src="assets/centered/experience.js?v=181aa16217d6" defer></script>
+  <script src="assets/centered/story.js?v=55a2d63bac47" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#hero-title">跳到主要内容</a>
@@ -50,76 +65,153 @@
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
     <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4Z"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 7h18M3 17h18"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></symbol>
+    <symbol id="i-caret" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-capture" viewBox="0 0 24 24"><path d="M8 3H4v4m12-4h4v4M4 17v4h4m8 0h4v-4M8 9h8v6H8z"/></symbol>
+    <symbol id="i-selection" viewBox="0 0 24 24"><path d="M3 8V5h13v3M9.5 5v14M6 19h7m2-8 6 5-3.4.5L16 20z"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="i-zoom" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M16 16l5 5M8 10.5h5m-2.5-2.5v5"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M16 16l5 5M8 10.5h5"/></symbol>
   </svg>
 
-  <div class="page-scroll" tabindex="0" role="region" aria-label="网页主要内容">
+  <div class="page-scroll" data-rotation-ms="3000" tabindex="0" role="region" aria-label="网页主要内容">
   <main id="main" tabindex="-1">
     <section class="hero" id="top" aria-labelledby="hero-title">
+      <div class="signal-field" aria-hidden="true">
+        <div class="signal-print"></div>
+        <div class="first-print"></div>
+        <canvas id="signal"></canvas>
+      </div>
+      <div class="opening-shot" aria-hidden="true">
+        <div class="opening-mark"><img src="assets/motion/emblem.png?v=3c90c4171195" width="640" height="640" alt="" fetchpriority="high"></div>
+        <div class="opening-voice"></div>
+        <div class="opening-source" lang="en"></div>
+        <div class="opening-translation"></div>
+      </div>
+      <button class="skip-show" type="button" aria-label="跳过开场动画">跳过开场<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4.5 5.5 15 12 4.5 18.5z" fill="currentColor" stroke="none"/><path d="M18.5 5v14"/></svg></button>
       <header class="nav"><div class="wrap nav-inner">
         <a class="brand" href="#top" aria-label="Fast Translation 首页"><img src="https://static.ftranslation.cn/assets/img/icon.png?v=6853c69dba9a" alt="" width="32" height="32"><span>Fast Translation</span></a>
-        <nav aria-label="页面导航"><a href="#how"><span class="nav-long">字幕演示</span><span class="nav-short">演示</span></a><a href="#features"><span class="nav-long">翻译场景</span><span class="nav-short">场景</span></a><a href="#words"><span class="nav-long">单词与复习</span><span class="nav-short">复习</span></a><a href="#look"><span class="nav-long">软件界面</span><span class="nav-short">界面</span></a><a href="#plans">套餐</a><a href="#faq">FAQ</a><a href="https://static.ftranslation.cn/assets/img/contact-wechat.jpg?v=439a8b4c6362" data-contact>联系<span class="nav-long">我们</span></a></nav>
+        <nav id="primary-nav" aria-label="页面导航"><a href="#how"><span class="nav-long">字幕演示</span><span class="nav-short">演示</span></a><a href="#features"><span class="nav-long">翻译场景</span><span class="nav-short">场景</span></a><a href="#words"><span class="nav-long">单词与复习</span><span class="nav-short">复习</span></a><a href="#look"><span class="nav-long">软件界面</span><span class="nav-short">界面</span></a><a href="#plans">套餐</a><a href="#faq">FAQ</a><a href="https://static.ftranslation.cn/assets/img/contact-wechat.jpg?v=439a8b4c6362" data-contact>联系<span class="nav-long">我们</span></a></nav>
         <div class="nav-actions">
           <details class="site-palette enhanced-only">
-            <summary><span class="palette-dot" aria-hidden="true"></span>配色</summary>
+            <summary aria-label="切换官网配色"><span class="palette-dot" aria-hidden="true"></span><span class="palette-name">配色</span><svg class="icon" aria-hidden="true"><use href="#i-caret"/></svg></summary>
             <div class="palette-options" role="group" aria-label="官网配色">
               <button type="button" aria-pressed="true" data-palette-option="classic"><span class="palette-dot" aria-hidden="true"></span>闪电蓝 → 雾光紫<span class="palette-note">经典</span></button>
               <button type="button" aria-pressed="false" data-palette-option="bolt-lake"><span class="palette-dot" aria-hidden="true"></span>闪电蓝 → 湖青</button>
               <button type="button" aria-pressed="false" data-palette-option="blue"><span class="palette-dot" aria-hidden="true"></span>闪电蓝 → 淡紫</button>
             </div>
           </details>
-          <a class="nav-download" href="#download">Windows 版<svg class="icon"><use href="#i-down"/></svg></a>
+          <a class="nav-download download-option" href="https://pkg.ftranslation.cn/dl/FastTranslation-1.5.17-Setup.exe" aria-label="下载 Windows 版"><span>Windows 版</span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></a>
+          <button id="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-nav" aria-label="展开导航"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
         </div>
       </div></header>
-      <div class="hero-copy wrap">
-        <h1 id="hero-title" tabindex="-1">边听边翻<span class="hero-comma">，</span><span class="hero-underline">随时回看<svg viewBox="0 0 260 16" preserveAspectRatio="none" aria-hidden="true"><path d="M2 13Q72 -1 201 2Q237 2 258 7Q259 10 255 10C181 4 97 7 8 16Q0 16 2 13Z"/></svg></span></h1>
-        <p class="hero-lede">听网课、开会、看视频，都有双语字幕。<span>划词读懂讲义，生词留到课后练。</span></p>
-        <div class="hero-actions">
-          <a class="button primary" href="#download"><svg class="icon"><use href="#i-windows"/></svg>免费下载 Windows 版</a>
-          <button class="button primary copy-site" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>复制官网链接</button>
-          <a class="text-action" href="#selection">试试划词翻译<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
-        </div>
-        <a class="hero-meta" href="#download">v1.5.17 · 约 53 MB · Windows 10 / 11 · 无需另装运行时</a>
-        <p class="handoff" role="status">仅支持 Windows，复制链接发到电脑打开。</p>
-      </div>
-      <div id="how" class="landscape" role="region" aria-label="实时同传无声示例">
-        <div class="subtitles wrap">
-          <div id="lake-history" hidden>
-            <p class="cue"><span lang="en">The lake is still.</span>湖面一片平静。</p>
-            <p class="cue"><span lang="en">The birds are waking up.</span>鸟儿陆续醒来。</p>
+      <div class="showcase wrap">
+        <div class="hero-copy">
+          <h1 id="hero-title" tabindex="-1">边听边翻<span class="hero-comma">，</span><br><span class="hero-line">随时回看<span class="brand-stop">。</span></span></h1>
+          <p class="hero-lede">网课、会议、视频，实时显示双语字幕。<br>遇到生词，划一下就能查。</p>
+          <div class="hero-actions">
+            <a class="button primary download-option" href="https://pkg.ftranslation.cn/dl/FastTranslation-1.5.17-Setup.exe"><svg class="icon" aria-hidden="true"><use href="#i-windows"/></svg>免费下载 Windows 版</a>
+            <button class="button primary copy-site" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>复制官网链接</button>
+            <a class="text-action" href="#selection">试试划词翻译<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
           </div>
-          <p class="cue" id="lake-current" aria-live="polite" aria-atomic="true"><span lang="en">Light spills over the mountains.</span>阳光漫过山脊。</p>
+          <a class="hero-meta" href="#download">v1.5.17 · 约 53 MB<span>Windows 10 / 11</span></a>
+          <p class="handoff" role="status">仅支持 Windows，复制链接到电脑上下载。</p>
         </div>
-        <div class="playbar wrap">
-          <span><svg class="icon" aria-hidden="true"><use href="#i-wave"/></svg>实时同传示例<span class="language-pair">英语 → 中文</span></span>
-          <button id="play-captions" class="enhanced-only" aria-controls="lake-current" type="button" aria-describedby="demo-instruction">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8Z" fill="currentColor" stroke="none"/></svg><span>播放字幕</span>
-          </button>
-          <button type="button" class="history-toggle enhanced-only" aria-controls="lake-history" aria-expanded="false">全文</button>
-          <span id="demo-instruction" class="enhanced-only" aria-live="polite">无声示例 · 点「全文」回看</span>
-        </div>
+
       </div>
+      <a class="jump-demo" href="#how">双语字幕演示<svg class="icon" aria-hidden="true"><use href="#i-caret"/></svg></a>
+      <button type="button" class="replay-show" aria-label="重播开场动画"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v6h6"/><path d="M4.2 9.5A8.2 8.2 0 1 1 5 16"/></svg>重播开场</button>
     </section>
+
+        <div id="how" class="demonstration wrap" role="region" aria-label="英文旁白与双语字幕示例" tabindex="-1">
+          <a class="real-window" data-preview="语音翻译 · 电光蓝" href="https://static.ftranslation.cn/assets/img/main-speech-electro.webp?v=437f969d1295" target="_blank" rel="noopener" aria-label="放大查看语音翻译窗口原图">
+            <img src="https://static.ftranslation.cn/assets/img/main-speech-electro.webp?v=437f969d1295" width="1750" height="1140" alt="Fast Translation 语音翻译窗口，含字幕预览、实时同传和语音记录" decoding="async">
+        <div class="listening-object" aria-hidden="true">
+          <div class="listening-lines"></div>
+          <div class="earphones"></div>
+        </div>
+            <span><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg>查看语音翻译界面</span>
+          </a>
+          <div class="caption-window">
+
+            <div class="caption-heading">
+              <span class="language-pair"><svg class="icon" aria-hidden="true"><use href="#i-wave"/></svg>英语<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg>中文</span>
+              <span class="demo-muted">有声示例</span>
+              <button type="button" class="history-toggle enhanced-only" aria-controls="lake-history" aria-expanded="false">全文</button>
+            </div>
+            <div class="subtitles">
+              <div id="lake-history" hidden>
+                <p class="cue"><span lang="en">The lake is still.</span>湖面一片平静。</p>
+                <p class="cue"><span lang="en">The birds are waking up.</span>鸟儿陆续醒来。</p>
+              </div>
+              <p class="cue" id="lake-current" aria-live="polite" aria-atomic="true"><span lang="en">Light spills over the mountains.</span>阳光漫过山脊。</p>
+            </div>
+            <audio id="lake-audio" preload="none" src="assets/centered/first-light.mp3?v=178839764fbb" hidden></audio>
+            <div class="playbar enhanced-only">
+              <button id="play-captions" aria-controls="lake-current" type="button" aria-describedby="demo-instruction">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8Z" fill="currentColor" stroke="none"/></svg><span>播放英文旁白</span>
+              </button>
+              <div class="track" role="group" aria-label="从选定的句子开始播放">
+                <button type="button" aria-label="从第一句开始播放" title="从第一句播放" data-cue="0" data-start="0" data-peaks="4,19,22,22,19,9,5,3,14,13,10,10,20,13,11,8,3,2,2,2,2,2,2,2"></button>
+                <button type="button" aria-label="从第二句开始播放" title="从第二句播放" data-cue="1" data-start="2.46" data-peaks="2,17,13,22,19,13,10,10,6,10,12,16,11,15,17,15,9,3,3,3,2,2,2,2"></button>
+                <button type="button" aria-label="从第三句开始播放" title="从第三句播放" data-cue="2" data-start="4.96" data-peaks="7,22,22,11,11,12,21,12,8,10,4,15,16,14,21,19,13,11,9,6,6,3,2,2" aria-current="true"></button>
+              </div>
+              <span id="demo-instruction" aria-live="polite">03 / 03</span>
+            </div>
+          </div>
+        </div>
 
     <section class="section wrap" id="features" aria-labelledby="features-title">
       <div class="scene-heading">
-        <h2 id="features-title">一堂课，四种翻译方式。</h2>
+        <h2 id="features-title">翻译场景</h2>
         <div class="scene-tabs" role="group" aria-label="翻译场景">
           <a id="tab-selection" href="#selection">划词翻译</a>
           <a id="tab-speech" href="#speech">实时同传</a>
           <a id="tab-capture" href="#capture">截图翻译</a>
           <a id="tab-doc" href="#doc">文档翻译</a>
+
         </div>
+        <button id="scene-playback" class="enhanced-only" type="button" aria-label="播放场景轮播" title="播放场景轮播" aria-controls="scene-pages" hidden>
+          <svg class="icon" aria-hidden="true" viewBox="0 0 28 28">
+              <circle class="playback-track" cx="14" cy="14" r="12"/>
+              <circle class="playback-progress" cx="14" cy="14" r="12" pathLength="1" transform="rotate(-90 14 14)"/>
+              <path class="playback-play" d="M11 8.7 19.5 14 11 19.3Z"/>
+              <path class="playback-pause" d="M10.3 9.5h2.5v9h-2.5zm4.9 0h2.5v9h-2.5z"/>
+            </svg>
+        </button>
       </div>
-      <div class="scenes">
+      <div class="scenes" id="scene-pages">
         <article class="scene" id="selection" aria-labelledby="selection-title">
-          <div class="scene-copy">
-            <h3 id="selection-title">选中一句，<br>在原文旁看懂。</h3>
-            <p>在网页、PDF 或 Word 里选中文字，点工具条上的「翻译」。看完译文，接着往下读。</p>
-            <div class="scene-key"><kbd>Ctrl + Alt + T</kbd></div>
-            <p class="scene-note">可编辑的位置还能替换或插入译文。<br><a href="#words">查一查 scatter<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a></p>
+        <div class="scene-copy">
+          <div class="glass-figure" aria-hidden="true">
+            <img src="assets/centered/prism.webp?v=b7addf793706" alt="" loading="lazy" width="992" height="992">
+            <svg viewBox="0 0 600 600" fill="none">
+              <defs>
+                <linearGradient id="beam-ink" gradientUnits="userSpaceOnUse" x1="-144" x2="225" y1="350" y2="248"><stop stop-color="var(--translation)" stop-opacity="0"/><stop offset=".72" stop-color="var(--translation)"/><stop offset="1" stop-color="#55edff"/></linearGradient>
+                <linearGradient id="glass-tint" gradientUnits="userSpaceOnUse" x1="353" y1="246" x2="339" y2="290"><stop stop-color="#f6ffff"/><stop offset=".4" stop-color="#c4ffff"/><stop offset="1" stop-color="#89acff"/></linearGradient>
+                <radialGradient id="glint"><stop stop-color="white"/><stop offset=".15" stop-color="#d5fbff" stop-opacity=".96"/><stop offset="1" stop-color="#3fc4ff" stop-opacity="0"/></radialGradient>
+                <linearGradient id="light-ends"><stop stop-color="white"/><stop offset=".38" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient>
+                <mask id="fade-light"><rect x="335" y="180" width="372" height="370" fill="url(#light-ends)"/></mask>
+              </defs>
+              <path d="M-144 350 212 248" stroke="url(#beam-ink)" stroke-width="21" opacity=".13"/>
+              <path d="M-144 350 212 248" stroke="url(#beam-ink)" stroke-width="5"/>
+              <path d="m212 246 134 -2 33 51 -167 -43Z" fill="url(#glass-tint)" opacity=".87"/>
+              <g mask="url(#fade-light)" class="rays"></g>
+              <circle fill="url(#glint)" cx="212" cy="248" r="49"/><circle fill="url(#glint)" cx="348" cy="248" r="45"/>
+              <path d="m170 260 41 -12 135 -4" stroke="white" stroke-width="2.6"/>
+            </svg>
           </div>
+          <h3 id="selection-title">选中一句，就地翻译<span class="brand-stop">。</span></h3>
+          <p>在网页、PDF 或 Word 中选中文字。<br>点「翻译」或按下快捷键，即可查看译文。</p>
+          <div class="scene-key"><kbd>Ctrl + Alt + T</kbd></div>
+          <p class="scene-note">在可编辑的位置，还能插入或替换译文。</p>
+        </div>
+
           <div class="lesson-stage selection-lesson">
-            <div class="lesson-tools"><span>英文讲义<span class="enhanced-only"> · 点选任意一句</span></span>
+
+            <div class="lesson-tools"><span>光学讲义<span class="enhanced-only"> · 点选英文试试</span></span>
               <button class="text-action enhanced-only" type="button" id="change-sentence" aria-controls="passage selection-result">换一句<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
             </div>
             <div id="passage" lang="en">
@@ -130,7 +222,7 @@
             </div>
             <div class="selection-answer">
               <div class="lesson-tools">
-                <span>英语 → 中文</span>
+            <a href="#words">查词 scatter<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
                 <button class="text-action enhanced-only" type="button" id="copy-sentence"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span role="status">复制原文</span></button>
                 <button class="text-action enhanced-only" id="selection-translate" type="button" aria-controls="selection-result" hidden>翻译<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
                 <button class="text-action enhanced-only" id="selection-copy" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg><span role="status">复制译文</span></button>
@@ -142,7 +234,7 @@
 
         <article class="scene" id="speech" aria-labelledby="speech-title">
           <div class="scene-copy">
-            <h3 id="speech-title">刚才那句，<br>再看一遍。</h3>
+            <h3 id="speech-title">刚才那句，<br><span class="emphasis-line">再看一遍<span class="brand-stop">。</span></span></h3>
             <p>点「全文」回看刚才的双语字幕。开启自动保存，课后还能在「语音记录」里搜原文和译文。</p>
             <div class="scene-key"><kbd>Ctrl + Alt + V</kbd></div>
             <p class="scene-note">需登录联网。仅采集电脑声音，经服务端转发，不播放译音。</p>
@@ -168,8 +260,8 @@
 
         <article class="scene" id="capture" aria-labelledby="capture-title">
           <div class="scene-copy">
-            <h3 id="capture-title">图上的文字，<br>框起来就能翻。</h3>
-            <p>课件或视频里的字选不中？框选这块画面，切换原图和译图看标注。识别出的文字可编辑，译文也能复制。</p>
+            <h3 id="capture-title">图上的文字，<br><span class="emphasis-line">框起来就能翻<span class="brand-stop">。</span></span></h3>
+          <p>课件或视频里的字选不中？框选画面，对照原图和译图。识别结果可编辑，译文可复制。</p>
             <div class="scene-key"><kbd>Ctrl + Alt + S</kbd></div>
             <p class="scene-note">适合清晰、疏朗的排版。密集小字与多栏图片可能错位。</p>
           </div>
@@ -203,15 +295,18 @@
               <span class="glass-label"><span lang="en" data-original>Prism</span><span data-translated>棱镜</span></span>
               <span class="spectrum-label"><span lang="en" data-original>Spectrum</span><span data-translated>光谱</span></span>
             </div>
+            <label class="prism-control enhanced-only">
+              <span>原图</span><input aria-label="拖动对照原图和译图" type="range" min="0" max="100" value="100" aria-controls="prism"><span>译图</span>
+            </label>
           </div>
         </article>
 
         <article class="scene" id="doc" aria-labelledby="doc-title">
           <div class="scene-copy">
-            <h3 id="doc-title">讲义翻完，<br>原件还在。</h3>
+            <h3 id="doc-title">讲义翻完，<br><span class="emphasis-line">原件还在<span class="brand-stop">。</span></span></h3>
             <p>拖入讲义，译文另存为新文件。保留 Word 段落和表格，断网后可用原文件续译。</p>
             <div class="scene-key"><span>DOCX · TXT · MD</span></div>
-            <p class="scene-note">局部加粗与超链接等格式可能合并。暂不支持整份 PDF 翻译。</p>
+          <p class="scene-note">局部加粗与超链接等格式可能合并。<br>暂不支持整份 PDF 翻译。</p>
           </div>
           <div class="lesson-stage handout-lesson" data-compare="translated">
             <div class="lesson-tools">
@@ -243,33 +338,44 @@
     <section class="study" id="words" aria-labelledby="words-title">
       <div class="wrap">
         <div class="lookup">
-          <div class="entry-intro">
-            <span class="section-label" id="lookup-title">离线查词</span>
-            <h2 id="words-title">查过的词，<br>课后再练一遍。</h2>
-            <p>选中一个英文单词，音标、词形和中文释义就在眼前。命中本地词典时，断网也能查，不占翻译额度。</p>
-            <div class="entry-actions">
-              <button type="button" class="study-action enhanced-only" id="save-entry" aria-controls="notebook review">
-                <svg class="icon" aria-hidden="true"><use href="#i-bookmark"/></svg><span>存入示例词本</span>
-              </button>
-              <a class="text-action" data-preview="实际词典卡 · charge" href="https://static.ftranslation.cn/assets/img/word-card.png?v=f37105273f2e" target="_blank" rel="noopener">看实际词典卡<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
-            </div>
-          </div>
-          <div class="dictionary-sheet">
+        <div class="entry-intro">
+          <h2 id="words-title">点一个词，查查它的意思<span class="brand-stop">。</span></h2>
+          <span id="lookup-title">离线查词</span>
+        </div>
+        <div id="lookup-sheet" class="dictionary-sheet">
+          <div class="scatter-field" aria-hidden="true"></div>
             <p class="entry-example" lang="en">Blue light <em>scatters</em> in all directions.</p>
-            <div class="entry-title"><strong lang="en">scatter</strong><span>/ˈskætə/</span></div>
+            <div class="entry-title" aria-live="polite" aria-atomic="true"><strong lang="en">scatter</strong><span>/ˈskætə/</span></div>
             <dl class="entry-definitions">
               <div><dt lang="en">v.</dt><dd>使分散，撒开；散射</dd></div>
               <div><dt lang="en">n.</dt><dd>分散，散射</dd></div>
             </dl>
             <p class="entry-forms" lang="en">scatters · scattered · scattering</p>
           </div>
+        <div class="entry-foot">
+            <div class="entry-actions">
+              <button type="button" class="study-action enhanced-only" id="save-entry" aria-controls="notebook review">
+                <svg class="icon" aria-hidden="true"><use href="#i-bookmark"/></svg><span>存入示例词本</span>
+              </button>
+              <a class="text-action" data-preview="实际词典卡 · charge" href="https://static.ftranslation.cn/assets/img/word-card.png?v=f37105273f2e" target="_blank" rel="noopener">看实际词典卡<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+            </div>
+          <p>命中本地词典时，断网也能查。</p>
         </div>
-        <div class="practice">
+      </div>
+
+        <div class="practice" id="practice">
+          <div class="binding" aria-hidden="true"></div>
           <div class="notebook">
             <h3 id="notebook-title">单词本</h3>
-            <p>单词、短语和语句自动归类。保存词典卡时，音标和释义也会保留。换台电脑登录同一账号，接着学。</p>
+            <p>自动归类单词、短语和语句，保留音标和释义。登录同一账号可跨设备同步。</p>
             <ul id="notebook" aria-label="示例词本">
-              <li id="saved-entry" hidden>
+              <li id="light-entry" hidden>
+                <a><span>单词</span><span><strong lang="en">light</strong><small>光，光线</small></span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+              </li>
+            <li id="direction-entry" hidden>
+                <a><span>单词</span><span><strong lang="en">direction</strong><small>方向，方位</small></span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+              </li>
+            <li id="saved-entry" hidden>
                 <a><span>单词</span><span><strong lang="en">scatter</strong><small>使分散，撒开；散射</small></span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
               </li>
               <li>
@@ -282,13 +388,32 @@
                 <a><span>语句</span><span><strong lang="en">Why is the sky blue?</strong><small>天空为什么是蓝色的？</small></span><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
               </li>
             </ul>
-            <p class="notebook-tip enhanced-only" role="status">选一条开始复习。示例词本会在刷新后重置。</p>
+            <div class="book-index-foot enhanced-only">
+              <p class="notebook-tip" role="status">点选条目即可翻页。刷新后示例会重置。</p>
+              <button type="button" id="index-more" aria-controls="notebook review" hidden></button>
+            </div>
           </div>
           <article id="review" aria-labelledby="review-title">
             <h3 id="review-title">间隔复习</h3>
-            <p>先回想，再翻开。打分后看下次复习时间。</p>
+            <p>先回想意思，再翻开答案。按记忆程度打分，查看下次复习时间。</p>
             <div class="flashcard">
-              <div class="review-meta"><span id="review-type">单词</span><span>首次复习示例</span></div>
+              <div class="review-meta">
+                <span id="review-type">单词</span>
+                <div class="review-pager enhanced-only" role="group" aria-label="复习翻页">
+                  <button type="button" id="review-prev" aria-label="上一页" title="上一页（←）" aria-keyshortcuts="ArrowLeft" aria-controls="review-prompt"><svg class="icon" aria-hidden="true"><use href="#i-prev"/></svg></button>
+                  <span class="review-count"></span>
+                  <button type="button" id="review-next" aria-label="下一页" title="下一页（→）" aria-keyshortcuts="ArrowRight" aria-controls="review-prompt"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
+                </div>
+                <button id="book-playback" type="button" class="enhanced-only" aria-controls="review-prompt" hidden>
+                  <svg class="icon" aria-hidden="true" viewBox="0 0 28 28">
+                    <circle class="playback-track" cx="14" cy="14" r="12"/>
+                    <circle class="playback-progress" cx="14" cy="14" r="12" pathLength="1" transform="rotate(-90 14 14)"/>
+                    <path class="playback-play" d="M11 8.7 19.5 14 11 19.3Z"/>
+                    <path class="playback-pause" d="M10.3 9.5h2.5v9h-2.5zm4.9 0h2.5v9h-2.5z"/>
+                  </svg>
+                  <span>自动翻页</span>
+                </button>
+              </div>
               <div class="flashcard-face" aria-live="polite" aria-atomic="true">
                 <strong id="review-prompt" lang="en">prism</strong>
                 <span id="review-answer">棱镜，棱柱</span>
@@ -301,22 +426,25 @@
                 <button type="button" disabled><span>熟悉</span><small>3 天后</small></button>
                 <button type="button" disabled><span>记住</span><small>7 天后</small></button>
               </div>
-              <button class="study-action enhanced-only" type="button" id="next-entry" hidden>下一张<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+              <button class="study-action enhanced-only" type="button" id="next-entry" hidden>下一页<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
             </div>
-            <p class="key-hint enhanced-only">选词后按 <kbd>空格</kbd> 翻开，按 <kbd>1</kbd> 到 <kbd>4</kbd> 评分</p>
+            <p class="key-hint enhanced-only"><kbd>←</kbd><kbd>→</kbd> 翻页　<kbd>空格</kbd> 翻答案　<kbd>1</kbd>–<kbd>4</kbd> 评分</p>
           </article>
+          <div class="page-turn" aria-hidden="true" inert hidden>
+            <div class="page-under"></div>
+            <div class="page-shadow"></div>
+            <div class="turn-leaf"></div>
+          </div>
         </div>
         <p class="study-note">本地查词免费。保存、同步与复习需 Lite 或以上套餐。<a href="#plans">查看套餐<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a></p>
       </div>
     </section>
 
+    <div class="gallery-stage">
     <section class="section wrap interface-section" id="look" aria-labelledby="look-title">
-      <div class="center-heading">
-        <span class="section-label">Windows 原生应用</span>
-        <h2 id="look-title">需要时，按一下快捷键。</h2>
-        <p>平时收在托盘里。<br>翻译、整理生词、调整设置，都在同一个窗口。</p>
-      </div>
-      <div class="interface-toolbar enhanced-only">
+      <div class="gallery-head">
+        <h2 id="look-title">软件界面</h2>
+        <div class="interface-toolbar enhanced-only">
         <div class="accent-switch" role="group" aria-label="软件强调色">
           <button type="button" data-accent="electro" aria-pressed="true" aria-controls="accent-preview"><span aria-hidden="true"></span>电光蓝</button>
           <button type="button" data-accent="lake" aria-pressed="false" aria-controls="accent-preview"><span aria-hidden="true"></span>湖蓝</button>
@@ -351,39 +479,47 @@
           </button>
         </div>
       </div>
+      </div>
+      <div class="gallery-body">
+      <button type="button" class="neighbor previous-preview enhanced-only" aria-label="查看上一张软件截图" aria-controls="accent-preview" tabindex="-1"><img alt="" src="https://static.ftranslation.cn/assets/img/main-settings-electro.webp?v=adeb339549c2" width="1750" height="1140" decoding="async" loading="lazy"></button>
+      <button type="button" class="neighbor next-preview enhanced-only" aria-label="查看下一张软件截图" aria-controls="accent-preview" tabindex="-1"><img alt="" src="https://static.ftranslation.cn/assets/img/main-speech-electro.webp?v=437f969d1295" width="1750" height="1140" decoding="async" loading="lazy"></button>
       <figure class="app-preview" id="accent-preview" data-page="home" data-accent="electro">
         <a data-preview="首页 · 电光蓝" href="https://static.ftranslation.cn/assets/img/main-electro.webp?v=a4f038668487" target="_blank" rel="noopener">
           <img data-tone="electro" src="https://static.ftranslation.cn/assets/img/main-electro.webp?v=a4f038668487" alt="Fast Translation 首页，电光蓝强调色" width="1750" height="1140" loading="lazy">
         </a>
-        <figcaption><span id="accent-caption" aria-live="off">首页 · 电光蓝</span> · 示例数据 · 点击图片放大</figcaption>
+        <figcaption>
+          <span class="view-index" aria-hidden="true">01 / 11</span>
+          <span class="shot-summary">原文和译文左右对照</span>
+          <span id="accent-caption" aria-live="off">首页 · 电光蓝</span>
+          <span class="sample-hint">示例数据</span>
+          <button class="preview-retry" type="button" hidden>重试</button>
+          <button class="gallery-expand enhanced-only" type="button"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg>放大查看</button>
+        </figcaption>
       </figure>
-      <!-- v170：数字按已测场景展示。内存区分渲染模式，查词计时到返回词条为止，避免被读作弹窗速度。 -->
-      <ul class="product-advantages" id="advantages" aria-label="Fast Translation 的两项优势">
-        <li>
-          <div>
-            <p class="advantage-title"><strong>托盘常驻</strong><span>托盘空闲内存实测</span></p>
-            <dl class="advantage-metrics">
-              <div><dt>低内存模式</dt><dd><strong>约 60</strong> MiB</dd></div>
-              <div><dt>默认模式</dt><dd><strong>约 143</strong> MiB</dd></div>
-            </dl>
-            <p class="advantage-copy">界面简洁，无广告弹窗。开启低内存模式后，托盘空闲内存实测少约 58%。</p>
-          </div>
-        </li>
-        <li>
-          <div>
-            <p class="advantage-title"><strong>离线查词</strong><span>英文单词本地查词实测</span></p>
-            <dl class="advantage-metrics">
-              <div><dt>查询耗时中位数</dt><dd><strong>0.25</strong> 毫秒</dd></div>
-              <div><dt>95% 的查询在</dt><dd><strong>0.60</strong> 毫秒内</dd></div>
-            </dl>
-            <p class="advantage-copy">英文单词译中文时，本地词典命中即可返回音标、词性和释义；无需联网，也不消耗翻译额度。</p>
-          </div>
-        </li>
-      </ul>
+      <div class="gallery-index">
+        <details class="contact-sheet" name="gallery-more">
+          <summary><svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="2" width="6" height="6" rx="1"/><rect x="12" y="2" width="6" height="6" rx="1"/><rect x="2" y="12" width="6" height="6" rx="1"/><rect x="12" y="12" width="6" height="6" rx="1"/></svg>全部截图</summary>
+      <div class="filmstrip enhanced-only" role="group" aria-label="软件页面缩略图">
+        <button type="button" class="strip-previous" aria-label="向前浏览缩略图"><svg class="icon" aria-hidden="true"><use href="#i-prev"/></svg></button>
+        <div id="strip" role="group" aria-label="选择截图"></div>
+        <button type="button" class="strip-next" aria-label="向后浏览缩略图"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button>
+      </div>
+        </details>
+    <details id="advantages" name="gallery-more">
+      <summary>查看性能实测</summary>
+      <div class="advantage-metrics">
+        <p>托盘空闲时，默认模式占用 <strong>约 143</strong> MiB 内存，低内存模式占用 <strong>约 60</strong> MiB，少约 58%。软件无广告弹窗。</p>
+        <p>本地英译中查词的耗时中位数为 <strong>0.25</strong> 毫秒，95% 的查询在 <strong>0.60</strong> 毫秒内返回。只计算查到词条的时间，不含弹窗显示。命中本地词典时无需联网，不消耗翻译额度。</p>
+      </div>
+    </details>
+      </div>
+    </div>
+
     </section>
+    </div>
 
     <section class="plans-section" id="plans" aria-labelledby="plans-title"><div class="wrap">
-      <div class="center-heading"><h2 id="plans-title">从免费开始，按需要选择。</h2><p>注册即有免费额度，也可自带 <span>API Key</span>。<br>月付、季付同享折扣，季付开通 <span>90 天</span>。</p></div>
+      <div class="center-heading"><h2 id="plans-title">套餐与额度</h2><p>注册即有免费额度，也可自带 <span>API Key</span>。<br>月付、季付同享折扣，季付开通 <span>90 天</span>。</p></div>
       <div class="plans" id="plan-cards">
         <article class="plan"><span class="plan-emblem" aria-hidden="true"><svg class="icon"><use href="#i-copy"/></svg></span><h3>免费版</h3><p class="plan-for">先体验，轻量使用</p><p class="price">¥0<span> / 月</span></p><div class="plan-billing"><strong>免费开始</strong><span>注册即可获得免费额度</span></div><p class="quota"><strong>10,000</strong><span>字符 / 月</span></p><a class="button plan-button" href="#download">免费下载</a><ul><li>每日 2,000 字符</li><li>划词、截图、文档、语音翻译</li><li>本地词典离线查词</li><li>支持自带 API Key</li><li>单词本只读</li></ul></article>
         <!-- v169：折扣和参考标价与 PlanPage 一致；季付是三倍月价，不能标为额外折扣。 -->
@@ -394,32 +530,43 @@
       <p class="plans-note">套餐在客户端内扫码付款，运营确认到账后开通。所有会员共用同一套语音规则：标准翻译每秒 50 字符，实时同传每秒 150 字符，均从自己的套餐月额度扣除。配置自有 Key 后，文本翻译额度用尽可自动切换。</p>
     </div></section>
 
-    <section class="section wrap faq-section" id="faq" aria-labelledby="faq-title"><div><span class="section-label">开始之前</span><h2 id="faq-title">你可能还想知道。</h2></div><div class="faq-list">
+    <section class="section wrap faq-section" id="faq" aria-labelledby="faq-title"><div><h2 id="faq-title">常见问题</h2></div><div class="faq-list">
       <details><summary>结束同传后，怎么回看译文？<span aria-hidden="true">+</span></summary><p>在浮窗中点「全文」，可以查看和复制本轮保留的双语字幕。开启自动保存后，结束同传还能到「语音记录」按标题、原文或译文搜索。记录只保存在这台电脑上，不保存音频，也不跨设备同步。</p></details>
       <details><summary>需要自己申请 API Key 吗？<span aria-hidden="true">+</span></summary><p>不需要。注册账号即可使用免费额度。你也可以在设置中填入自己的阿里云百炼 API Key；Key 经 Windows 本机加密保存，使用自己的 Key 时按对应服务商规则计费。</p></details>
-      <details><summary>安装后怎么更新？<span aria-hidden="true">+</span></summary><p>升级时，请从本页下载最新版安装包并运行。运行时已内置，无需另装 .NET。</p></details>
+      <details><summary>安装后怎么更新？<span aria-hidden="true">+</span></summary><p>升级时，请从本页下载最新版安装包并运行。</p></details>
       <details><summary>哪些内容可以离线翻译？<span aria-hidden="true">+</span></summary><p>本地词典支持单个英文单词的英译中查询，不消耗在线额度，也不提供例句。句子、短语、截图、文档和语音翻译需要联网，相关文本、图片或音频会发送至翻译或识别服务处理。</p></details>
       <details><summary>能在所有软件里划词和替换吗？<span aria-hidden="true">+</span></summary><p>支持浏览器、PDF 阅读器、Word 和常见编辑器等场景，实际效果取决于应用是否开放文本选区。替换、插入仅适用于可写位置；校验不通过时会改为复制译文。终端只取词、不写回，密码框不取词。图片中的文字可使用截图翻译。</p></details>
       <details><summary>文档翻译支持 PDF 吗？<span aria-hidden="true">+</span></summary><p>整份文档翻译目前支持 .docx、.txt、.md，不支持 PDF、Excel 或 PowerPoint 文件。原文件保持不变，译文另存为新文件。Word 的段落、表格等结构会保留，段落内的局部加粗、超链接等格式可能合并。</p></details>
       <details><summary>首次运行为什么会提示未知发布者？<span aria-hidden="true">+</span></summary><p>当前安装包尚未进行代码签名，Windows 可能显示未知发布者提示。请只从本页下载，不要安装来源不明的副本。</p></details>
-    </div></section>
-
-    <section class="download-section wrap" id="download" aria-labelledby="download-title"><div class="download-intro"><img src="https://static.ftranslation.cn/assets/img/icon.png?v=6853c69dba9a" alt="" width="56" height="56" loading="lazy"><h2 id="download-title">在 Windows 上，<br>边听边翻。</h2><p>Windows 10 1903+ / Windows 11，64 位。<br>无需管理员权限，无需另装 .NET。</p></div><div class="download-options">
-      <noscript>请在 Windows 电脑上打开 https://ftranslation.cn/ 下载。</noscript>
-      <div class="mobile-transfer">
-        <button class="button primary copy-site" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>复制官网链接</button>
-        <p class="handoff" role="status">把官网链接发到 Windows 电脑上，再下载安装。</p>
-      </div>
-      <a class="download-option" href="https://pkg.ftranslation.cn/dl/FastTranslation-1.5.17-Setup.exe"><div><span class="download-label">Windows 安装版</span><strong>免费下载 Windows 版</strong><span class="download-filename">FastTranslation-1.5.17-Setup.exe</span><span class="download-description">约 53 MB · 内置 .NET 运行时</span></div><span class="download-icon"><svg class="icon"><use href="#i-down"/></svg></span></a>
-      <details class="download-privacy">
-        <summary>下载和使用情况如何统计？</summary>
+      <details id="usage-statistics">
+        <summary>下载和使用情况如何统计？<span aria-hidden="true">+</span></summary>
         <p>官网每天更换匿名标识，统计访问和点击。每次下载单独生成随机编号，用来合并断点续传、估算完整传输量，不与账号关联。开启浏览器的“请勿跟踪”或全局隐私控制后，仍可正常下载。</p>
         <p>安装、更新和启动统计由你选择是否开启，可随时在软件设置中关闭。上报内容不含账号、设备名称或翻译内容。</p>
       </details>
     </div></section>
+
+    <section class="download-section wrap" id="download" aria-labelledby="download-title">
+      <div class="download-lines" aria-hidden="true"></div>
+      <div class="download-intro">
+        <img src="assets/motion/emblem.png?v=3c90c4171195" alt="" width="78" height="78">
+        <h2 id="download-title">下载 Fast Translation</h2>
+        <p>Windows 10 1903+ / Windows 11<span class="no-break">（64 位）</span></p>
+      </div>
+      <div class="download-options">
+      <noscript>请在 Windows 电脑上打开 https://ftranslation.cn/ 下载。</noscript>
+        <div class="mobile-transfer">
+          <button class="button primary copy-site" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>复制官网链接</button>
+          <p class="handoff" role="status">把官网链接发到 Windows 电脑上，再下载安装。</p>
+        </div>
+          <a class="download-option button primary" href="https://pkg.ftranslation.cn/dl/FastTranslation-1.5.17-Setup.exe" title="FastTranslation-1.5.17-Setup.exe" aria-describedby="installer-info">
+          <svg class="icon" aria-hidden="true"><use href="#i-windows"/></svg>免费下载 Windows 版
+        </a>
+        <p id="installer-info"><span hidden class="download-filename">FastTranslation-1.5.17-Setup.exe</span>v1.5.17 · <span class="download-description">约 53 MB</span></p>
+      </div>
+    </section>
   </main>
 
-  <footer class="wrap footer"><div><a class="brand" href="#top"><img src="https://static.ftranslation.cn/assets/img/icon.png?v=6853c69dba9a" alt="" width="28" height="28"><span>Fast Translation</span></a><p>让理解随手发生。</p><span>© 2026 Fast Translation</span></div><div class="footer-links"><a href="https://static.ftranslation.cn/assets/img/contact-wechat.jpg?v=439a8b4c6362" data-contact>联系开发者</a><span>翻译由阿里云百炼提供</span><a href="https://beian.miit.gov.cn/" rel="nofollow">豫ICP备2026058690号</a></div></footer>
+  <footer class="wrap footer"><div><a class="brand" href="#top"><img src="https://static.ftranslation.cn/assets/img/icon.png?v=6853c69dba9a" alt="" width="28" height="28"><span>Fast Translation</span></a><p>让理解随手发生。</p><span>© 2026 Fast Translation（原「译到哪里」）</span></div><div class="footer-links"><a href="https://static.ftranslation.cn/assets/img/contact-wechat.jpg?v=439a8b4c6362" data-contact>联系开发者</a><span>翻译由阿里云百炼提供</span><a href="https://beian.miit.gov.cn/" rel="nofollow">豫ICP备2026058690号</a></div></footer>
   </div>
   <nav class="section-nav enhanced-only" aria-label="分节导航">
     <a href="#top"><span>首页</span></a>
@@ -431,13 +578,16 @@
     <a href="#faq"><span>FAQ</span></a>
     <a href="#download"><span>免费下载</span></a>
   </nav>
-  <dialog class="preview-dialog" id="preview-dialog" aria-labelledby="preview-title">
+  <dialog class="preview-dialog" id="preview-dialog" aria-labelledby="preview-title" aria-describedby="preview-guide">
     <div class="preview-tools">
       <h2 id="preview-title">软件实际界面</h2>
       <a href="https://static.ftranslation.cn/assets/img/word-card.png?v=f37105273f2e" target="_blank" rel="noopener">打开原图</a>
+      <button class="preview-zoom" type="button" aria-label="放大细节" title="放大细节" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-zoom"/></svg></button>
       <form method="dialog"><button type="submit" aria-label="关闭预览" autofocus><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></form>
     </div>
-    <img alt="" width="840" height="482" src="https://static.ftranslation.cn/assets/img/word-card.png?v=f37105273f2e">
+    <div class="preview-image" tabindex="0" aria-label="截图，放大后可滑动查看细节"><img alt="" width="840" height="482" src="https://static.ftranslation.cn/assets/img/word-card.png?v=f37105273f2e"></div>
+    <p class="pan-instruction" id="preview-guide" hidden>滑动图片查看细节</p>
+    <div class="preview-pager" hidden><button type="button" aria-label="上一张"><svg class="icon" aria-hidden="true"><use href="#i-prev"/></svg></button><span aria-live="polite"></span><button type="button" class="preview-retry" hidden>重试</button><button type="button" aria-label="下一张"><svg class="icon" aria-hidden="true"><use href="#i-next"/></svg></button></div>
   </dialog>
   <dialog class="contact-dialog" id="contact-dialog" aria-labelledby="contact-title" aria-describedby="contact-intro">
     <div class="contact-card">
@@ -450,6 +600,7 @@
       <p class="contact-note">添加时可以备注「Fast Translation」</p>
     </div>
   </dialog>
+
   <script src="assets/site-stats.js?v=581cd880ea3a" defer></script>
 </body>
 </html>
