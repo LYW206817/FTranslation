@@ -1,58 +1,241 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="popup.css">
-<title>Fast Translation</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Fast Translation</title>
+  <link rel="stylesheet" href="tool-theme.css">
+  <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="tool-forms.css">
 </head>
-<body>
-<header><span class="brand">FT</span><div><strong>Fast Translation</strong><small>双语阅读与字幕</small></div><span class="tag">实验版</span></header>
-<main>
-<section id="choose">
-  <div class="modes" role="group" aria-label="使用场景">
-    <button id="pageMode" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 9h18M8 9v11M11 13h7m-7 3h5"/></svg>网页双语</button>
-    <button id="videoMode" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 13h4m3 0h5M6 16h12"/></svg>视频字幕</button>
-  </div>
-  <div class="bar heading"><label for="provider">翻译服务</label><span class="badge" id="cost"></span></div>
-  <select id="provider">
-    <option value="microsoft">微软在线翻译</option>
-    <option value="google">谷歌在线翻译</option>
-    <option value="ft">FT 文本翻译 · 本机预览</option>
-  </select>
-  <label class="heading" for="direction">翻译方向</label>
-  <select id="direction"><option value="en">英语　→　简体中文</option><option value="zh">中文　→　英语</option></select>
-  <div id="autoRow" hidden><label class="toggle"><input type="checkbox" id="automatic"><span>同标签页内，本站后续视频自动开启<small>最长 30 分钟，累计最多 24,000 字符</small></span></label></div>
-  <p id="privacy"></p>
-  <form id="auth" hidden autocomplete="off">
-    <label for="email">本机预览账号</label>
-    <input id="email" type="email" autocomplete="off" required placeholder="邮箱">
-    <label class="sr" for="password">密码</label>
-    <input id="password" type="password" autocomplete="off" required placeholder="密码">
-    <button class="go" type="submit">登录本机 FT</button>
-  </form>
-  <div id="start">
-    <button class="go" id="run">翻译这个网页</button>
-    <button id="reload" hidden>刷新当前视频并重新取轨</button>
-  </div>
-  <button id="pairRun" hidden>仅显示 TikTok 平台中英双轨</button>
-  <p id="help"></p>
-</section>
-<section id="progress" hidden>
-  <div class="bar"><b id="site"></b><span id="service" class="badge"></span></div>
-  <div id="live" aria-live="polite"><i></i><b id="status"></b></div>
-  <div id="figures" hidden>
-    <div><span id="rows"></span><small id="rowsLabel">时间项</small></div>
-    <div><span id="pref"></span><small id="prefLabel">未来译文</small></div>
-    <div><span id="billed"></span><small id="billedLabel">请求数</small></div>
-  </div>
-  <p id="hint"></p>
-  <button id="stop" class="end">停止并清空</button>
-</section>
-<p id="alert" role="alert" hidden></p>
-<div class="bar" id="account" hidden><small>FT 本机预览已登录</small><button id="logout">退出账号</button></div>
-</main>
-<footer><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 4 9 8 11 4-2 8-6 8-11V5zM8 12l3 3 5-6"/></svg><span>不采集音频，不保存字幕或网页翻译历史。</span></footer>
-<script src="core.js"></script>
-<script src="popup.js"></script>
-</body></html>
+<body data-surface="popup">
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13.6 2.5 4 14h7.2l-.8 7.5L20 10h-7.2z"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><path d="M9.6 3.4a1 1 0 0 1 1-.9h2.8a1 1 0 0 1 1 .9l.3 1.8 2 1.1 1.8-.6a1 1 0 0 1 1.1.5l1.4 2.4a1 1 0 0 1-.1 1.2l-1.5 1.3v2l1.5 1.2a1 1 0 0 1 .1 1.2l-1.4 2.4a1 1 0 0 1-1.1.5l-1.8-.6-2 1.1-.3 1.8a1 1 0 0 1-1 .9h-2.8a1 1 0 0 1-1-.9l-.3-1.8-2-1.1-1.8.6a1 1 0 0 1-1.1-.5L3 15.5a1 1 0 0 1 .1-1.2l1.5-1.2v-2L3.1 9.8A1 1 0 0 1 3 8.6l1.4-2.4a1 1 0 0 1 1.1-.5l1.8.6 2-1.1z"/><circle cx="12" cy="12" r="3.35"/></symbol>
+    <symbol id="i-swap" viewBox="0 0 24 24"><path d="M3.5 8h16m-4-4 4 4-4 4m5 4h-16m4 4-4-4 4-4"/></symbol>
+    <symbol id="i-language" viewBox="0 0 24 24"><path d="M2.5 5.5H14M8.4 2.6v2.6m3.4.6c-1 5-3.8 8.5-8.3 11M5.1 9.1a19 19 0 0 0 5.8 6m1.2 5.5 4.4-11h1.1l4.3 11m-8.2-3.7h6.5"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M3.5 4.5v6H9M4 10a8.2 8.2 0 1 1 1.2 6.6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m5.5 9 6.5 6.5L18.5 9"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12.5 5 5 11-11"/></symbol>
+    <symbol id="i-cc" viewBox="0 0 24 24"><rect x="2.3" y="4.2" width="19.4" height="15.6" rx="3"/><path d="M6.5 12h2.2m3.3 0h5.5m-11 3.5h6.6m3 0h1.4"/></symbol>
+    <symbol id="i-mouse" viewBox="0 0 24 24"><path d="m4 3.8 16.3 7.1a.75.75 0 0 1-.1 1.4L14 14l-1.7 6.2a.75.75 0 0 1-1.4.1Z"/></symbol>
+    <symbol id="i-write" viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M6 9.2h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M6 12.2h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M8.2 15.3h7.6"/></symbol>
+    <symbol id="i-pdf" viewBox="0 0 24 24"><path d="M6.5 2.7h7l5.7 5.7v11a2 2 0 0 1-2 2H6.5a2 2 0 0 1-2-2V4.7a2 2 0 0 1 2-2Zm7 0v4.7a1 1 0 0 0 1 1h4.7M8 12.5h7.8M8 16h5"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="2.8" y="3.6" width="18.4" height="16.8" rx="3"/><circle cx="8.2" cy="9" r="1.55"/><path d="m3.4 17.7 4.4-4 3.2 2.6 5.4-5.5 4.6 4.6"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 4.2h3.5c1.7 0 2.8.7 3.5 1.7.7-1 1.8-1.7 3.5-1.7H21v14h-5.5c-1.7 0-2.8.6-3.5 1.5-.7-.9-1.8-1.5-3.5-1.5H3v-14h2Zm7 1.7v13.8"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="6.3" height="6.3" rx="1.6"/><rect x="14.2" y="3.5" width="6.3" height="6.3" rx="1.6"/><rect x="3.5" y="14.2" width="6.3" height="6.3" rx="1.6"/><path d="M14.4 17.3h6M17.4 14.3v6"/></symbol>
+    <symbol id="i-loading" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9"/></symbol>
+    <symbol id="i-add" viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></symbol>
+    <symbol id="i-connector" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5m-3-14-4 18"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="M3 21l4.8-1.2L20.5 7.1a2 2 0 0 0 0-2.8l-.9-.9a2 2 0 0 0-2.8 0L4.1 16.1 3 21ZM14 6l4 4"/></symbol>
+    <symbol id="i-remove" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5.5 6l.8 13a2 2 0 0 0 2 2h7.4a2 2 0 0 0 2-2l.8-13M10 10v7m4-7v7"/></symbol>
+    <symbol id="i-google" viewBox="0 0 24 24">
+      <path fill="#4285f4" d="M22.6 12.3c0-.8-.1-1.5-.2-2.2H12v4.2h6a5.3 5.3 0 0 1-2.3 3.5v2.8h3.5c2.2-2 3.4-4.9 3.4-8.3Z"/>
+      <path fill="#34a853" d="M12 23c3 0 5.5-1 7.2-2.4l-3.5-2.8a6.7 6.7 0 0 1-10-3.6H2v2.9A11 11 0 0 0 12 23Z"/>
+      <path fill="#fbbc05" d="M5.7 14.2a6.9 6.9 0 0 1 0-4.4V7H2a11.4 11.4 0 0 0 0 10.1Z"/>
+      <path fill="#ea4335" d="M12 5.4c1.7 0 3.2.6 4.4 1.8l3.2-3.1A10.9 10.9 0 0 0 2 7l3.7 2.8A6.7 6.7 0 0 1 12 5.4Z"/>
+    </symbol>
+  </svg>
+  <header id="popupHeader">
+    <img class="logo" src="icon-64.png" width="27" height="27" alt="">
+    <h1>Fast Translation</h1>
+    <label class="display-picker" id="displayPicker">
+      <select id="pageDisplay" aria-label="网页显示方式">
+        <option value="dual">双语</option>
+        <option value="target">仅译文</option>
+        <option value="source" disabled hidden>仅原文</option>
+      </select>
+      <svg aria-hidden="true"><use href="#i-down"/></svg>
+    </label>
+    <button id="settings" class="icon" aria-label="翻译设置" aria-controls="preferences" aria-expanded="false">
+      <svg aria-hidden="true"><use href="#i-gear"/></svg>
+    </button>
+  </header>
+  <main id="home" hidden>
+    <button id="swap" class="pair" aria-label="交换翻译方向">
+      <span id="from">英语</span>
+      <span class="wave"><img src="language-wave.png" alt="" width="206" height="92" draggable="false"><svg aria-hidden="true"><use href="#i-swap"/></svg></span>
+      <span id="to">简体中文</span>
+    </button>
+    <div class="translate-actions">
+      <button class="primary" id="run" aria-describedby="privacy">
+        <svg aria-hidden="true"><use href="#i-language"/></svg><span>翻译此页</span>
+      </button>
+      <button class="primary instant" id="runFast" aria-label="立即翻译" title="立即翻译，提前翻译下方段落" aria-describedby="privacy">
+        <svg aria-hidden="true"><use href="#i-bolt"/></svg>
+      </button>
+    </div>
+    <button class="primary restore" id="stop" hidden>
+      <svg aria-hidden="true"><use href="#i-back"/></svg>还原网页
+    </button>
+    <p id="help" class="hint" hidden></p>
+    <nav class="quick" aria-label="快捷栏">
+      <button id="videoMode" aria-pressed="false"><svg aria-hidden="true"><use href="#i-cc"/></svg>视频字幕</button>
+      <button id="lookup" aria-pressed="false"><svg aria-hidden="true"><use href="#i-mouse"/></svg>划词翻译</button>
+      <button id="inputMode" aria-pressed="false"><svg aria-hidden="true"><use href="#i-write"/></svg>输入翻译</button>
+      <button id="more" aria-expanded="false" aria-controls="tools"><svg aria-hidden="true"><use href="#i-more"/></svg>更多工具</button>
+    </nav>
+    <section id="tools" class="tools" aria-label="更多工具" hidden>
+      <div class="file-tools" role="group" aria-label="在阅读页打开">
+        <button id="pdfLocal" title="在阅读页选择本地 PDF">
+          <svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#pdf"/></svg>本地 PDF
+        </button>
+        <button id="pdfWeb" title="读取当前网页中的 PDF" hidden>
+          <svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#webpdf"/></svg>网页 PDF
+        </button>
+        <button id="imageOcr" title="在识别页选择或粘贴图片">
+          <svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#image"/></svg>图片识别
+        </button>
+      </div>
+      <div class="setting-tools">
+        <a id="glossarySettings" data-pane="glossary" href="options.html#glossary" aria-controls="toolView">
+          <svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#terms"/></svg>固定译法
+          <span>自动匹配句中术语</span><svg aria-hidden="true"><use href="#i-next"/></svg>
+        </a>
+        <div class="float-item">
+          <a id="floatSettings" data-pane="pageFloat" href="options.html#pageFloat" aria-controls="toolView">
+            <svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#float"/></svg>网页浮标
+            <svg aria-hidden="true"><use href="#i-next"/></svg>
+          </a>
+          <button id="floatToggle" type="button" aria-label="显示网页浮标" title="开启时将请求网站访问权限" aria-pressed="false" disabled></button>
+        </div>
+        <a id="siteSettings" data-pane="siteQuick" href="options.html" aria-controls="toolView">
+          <svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#rules"/></svg>站点规则
+          <span id="siteName"></span><svg aria-hidden="true"><use href="#i-next"/></svg>
+        </a>
+      </div>
+    </section>
+    <p id="privacy" class="hint"></p>
+    <section id="progress" hidden>
+      <details id="pageDetails">
+        <summary><span id="pageStatus"></span><svg aria-hidden="true"><use href="#i-down"/></svg></summary>
+        <p id="pageSending"></p>
+        <p>已显示 <b id="rows">0</b> 段 · 复用 <b id="hits">0</b> 次 · 请求 <b id="billed">0</b> 次</p>
+      </details>
+      <p id="pageHint" class="hint" hidden></p>
+    </section>
+    <section id="inputStatus" class="hint" hidden>
+      <b id="status"></b><span id="inputHint"></span>
+    </section>
+    <details id="videoOptions" hidden>
+      <summary><span id="videoStatus">字幕选项</span><svg aria-hidden="true"><use href="#i-down"/></svg></summary>
+      <p id="videoHint"></p>
+      <div id="videoSetup">
+        <label class="row">字幕方向<select id="videoDirection">
+          <option value="auto">自动识别</option><option value="en">英语 → 简体中文</option><option value="zh">简体中文 → 英语</option>
+        </select></label>
+        <div id="autoRow">
+          <label class="option"><input id="automatic" type="checkbox">本标签自动翻译 30 分钟</label>
+          <label class="option"><input id="always" type="checkbox">以后自动翻译本站视频</label>
+          <p id="autoLimit" hidden>记住本站授权，每 30 分钟最多 24,000 字符。</p>
+        </div>
+        <form id="auth" hidden autocomplete="off">
+          <label>FT 本机预览账号<input type="email" id="email" required autocomplete="off"></label>
+          <label>密码<input type="password" id="password" required autocomplete="off"></label>
+          <button class="primary" type="submit">登录本机 FT</button>
+        </form>
+        <div id="start">
+          <button id="videoRun" class="primary">开启双语字幕</button>
+          <button id="reload" class="link">刷新视频并重新获取字幕</button>
+        </div>
+        <button id="pairRun" class="link" hidden>仅使用 TikTok 平台中英双轨</button>
+      </div>
+      <div id="videoProgress" hidden>
+        <p id="videoFigures"></p><button id="videoStop" class="secondary">停止字幕</button>
+      </div>
+    </details>
+    <aside id="siteRules" hidden>
+      <p>取消自动翻译</p>
+      <button id="forget-y" hidden>YouTube</button><button id="forget-b" hidden>哔哩哔哩</button><button id="forget-t" hidden>TikTok</button>
+    </aside>
+    <div id="account" class="row" hidden>FT 本机预览已登录<button id="logout">退出账号</button></div>
+  </main>
+  <section id="toolView" aria-labelledby="toolTitle" hidden>
+    <div class="tool-heading">
+      <button class="icon" id="toolBack" aria-label="返回更多工具"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#back"/></svg></button>
+      <h2 id="toolTitle" tabindex="-1"></h2>
+      <a id="openFullTool" target="_blank" href="options.html">完整设置<svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#expand"/></svg></a>
+    </div>
+    <div class="tool-content">
+      <section id="glossary" hidden></section>
+      <section id="pageFloat" hidden></section>
+      <section id="siteQuick" hidden>
+        <p id="quickHost"></p>
+        <form id="quickRule">
+          <label class="row">网页与输入框翻译<input type="checkbox" role="switch" id="quickAllow"></label>
+          <label class="row">默认翻译范围<select id="quickScope"><option value="main">正文优先</option><option value="all">整页</option></select></label>
+          <label class="row">输入框译文仅预览<input type="checkbox" role="switch" id="quickPreview"></label>
+          <p id="quickNote"></p>
+          <button class="primary" type="submit" id="quickSave">保存本站规则</button>
+          <button id="quickReset" type="button" hidden>撤销修改</button>
+        </form>
+        <p id="quickStatus" role="status"></p>
+      </section>
+    </div>
+  </section>
+  <section id="preferences" aria-label="翻译设置" hidden>
+    <button id="services" class="row" aria-controls="serviceList" aria-expanded="false">
+      <strong>翻译服务</strong><span id="currentService"></span><svg aria-hidden="true"><use href="#i-next"/></svg>
+    </button>
+    <div id="serviceList" hidden>
+      <label class="row">使用场景<select id="scene"><option value="page">网页与划词</option><option value="input">输入翻译</option><option value="video">视频字幕</option></select></label>
+      <div id="providers" role="group" aria-label="可用服务"></div>
+      <div id="profiles"></div>
+      <button id="addService" class="pick">
+        <svg aria-hidden="true"><use href="#i-add"/></svg><span>添加自定义 API<small>OpenAI 兼容接口、DeepL · 仅预留</small></span>
+        <svg aria-hidden="true"><use href="#i-next"/></svg>
+      </button>
+      <p class="subtle" id="serviceNote"></p>
+    </div>
+    <div id="options">
+      <label class="row">本次网页范围<select id="scope">
+        <option value="site">按站点规则</option><option value="main">正文优先</option><option value="all">翻译整页</option>
+      </select></label>
+      <div id="siteSection">
+        <label class="row">允许本站网页和输入框翻译<input id="allowSite" type="checkbox" role="switch"></label>
+        <label class="row">输入框译文仅预览<input id="previewOnly" type="checkbox" role="switch"></label>
+        <div class="row"><span id="sitePolicy"></span><a id="advancedSite" target="_blank" href="options.html">站点规则</a></div>
+      </div>
+      <label class="row">界面外观<select id="theme"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+      <p id="settingsHint" class="subtle">服务和范围在下次开启时生效。修改站点规则会结束受影响的授权。</p>
+    </div>
+    <div id="saveBar" class="actions">
+      <button id="useOnce" class="secondary" hidden>仅本次</button>
+      <button id="saveSettings" class="primary">完成</button>
+    </div>
+    <form id="editor" hidden autocomplete="off" novalidate>
+      <div class="editor-head">
+        <button id="back" class="icon" type="button" aria-label="返回服务列表"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
+        <h2 id="editorTitle">添加自定义 API</h2>
+        <button id="remove" class="icon" type="button" aria-label="移除配置" hidden><svg aria-hidden="true"><use href="#i-remove"/></svg></button>
+      </div>
+      <div id="confirmRemoval" hidden>
+        <p>从本机移除这项配置？</p>
+        <div class="actions"><button id="keep" type="button" class="secondary">取消</button><button id="confirm" type="button" class="secondary">确认移除</button></div>
+      </div>
+      <div id="fields">
+        <label>接口类型<select id="protocol"></select></label>
+        <label>服务名称<input id="profileName" maxlength="36" placeholder="我的翻译服务" spellcheck="false"></label>
+        <label>接口地址<input id="address" type="url" maxlength="250" placeholder="https://api.example.com/v1" spellcheck="false"></label>
+        <label id="modelField">模型名称<input id="model" maxlength="96" placeholder="模型 ID" spellcheck="false"></label>
+        <p id="profileHint" class="subtle" role="status">仅保存到本机，暂未接入。请勿填写密钥或带凭据的地址。</p>
+        <div class="actions">
+          <button type="button" id="validate" class="secondary">检查格式</button>
+          <button type="submit" id="saveProfile" class="primary">保存配置</button>
+        </div>
+      </div>
+    </form>
+  </section>
+  <p id="alert" role="alert" hidden></p>
+  <script src="core.js"></script>
+  <script src="direct.js"></script>
+  <script src="translation-services.js"></script>
+  <script src="glossary.js"></script>
+  <script src="glossary-options.js"></script>
+  <script src="page-float-options.js"></script>
+  <script src="popup-settings.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
