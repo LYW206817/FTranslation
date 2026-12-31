@@ -97,7 +97,7 @@ def run(pw):
         p=ctx.new_page()
         err=[]
         p.on('pageerror',lambda e:err.append(type(e).__name__))
-        def state():return sw.evaluate("async()=>{const t=(await state()).run;return t?await chrome.tabs.sendMessage(t.tab,{op:'stats'}):null;}")
+        def state():return sw.evaluate("async()=>{const t=Object.entries(await chrome.storage.session.get(null)).find(([key])=>key.startsWith('ftVideo.'))?.[1];return t?await chrome.tabs.sendMessage(t.tab,{op:'stats'}):null;}")
         def go(url,site=False):
             p.goto(url);p.bring_to_front()
             p.wait_for_function("document.querySelector('video')?.readyState>=2",timeout=4500)

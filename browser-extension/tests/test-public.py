@@ -14,8 +14,9 @@ base=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location("direct",base/"test-direct.py")
 d=importlib.util.module_from_spec(spec);spec.loader.exec_module(d)
 @contextlib.contextmanager
-def session(channel='chrome'):
- with d.sync_playwright() as pw,tempfile.TemporaryDirectory(prefix='ft-public-direct-') as td:
+def session(channel='chrome', *, profile=None):
+ directory=tempfile.TemporaryDirectory(prefix='ft-public-direct-') if profile is None else contextlib.nullcontext(profile)
+ with d.sync_playwright() as pw,directory as td:
   args=['--no-first-run','--mute-audio','--disable-breakpad','--enable-unsafe-extension-debugging']
   if channel=='chromium':args+=['--disable-extensions-except='+d.EXT,'--load-extension='+d.EXT]
   ctx=pw.chromium.launch_persistent_context(td,channel=channel,headless=True,locale='en-US',
@@ -61,15 +62,20 @@ def popup(ctx,p,sw):
    p.bring_to_front();p.wait_for_timeout(840)
 def stop(ctx,p,sw,pop=None):
  if d.status(sw)['running'] or d.status(sw)['armed']:
+  info=d.info(sw)
+  selector=('#lookup[aria-pressed=true]' if info.get('scope')=='tools' else '#stop') if info.get('kind')=='page' else '#videoMode[aria-pressed=true]'
   try:
    if not pop:pop=popup(ctx,p,sw)
-   pop.eval('refresh()');assert pop.press('#stop')
+   pop.eval('refresh()')
+   permanent=selector.startswith('#videoMode') and pop.eval('video.always')
+   assert pop.press(selector)
+   if permanent:assert pop.press('#videoStop')
   except Exception:
-   pop=popup(ctx,p,sw);pop.eval('refresh()');assert pop.press('#stop')
+   pop=popup(ctx,p,sw);pop.eval('refresh()');assert pop.press(selector)
   d.empty(p,sw)
  if pop:pop.close()
  st=d.storage(sw)
- return not(st['local'] or st['session'] or st['sync'])
+ return not(st['local'] or [k for k in st['session'] if not k.endswith('.budget')] or st['sync'])
 
 def verify_network(report):
  assert report.get('empty') and not report.get('problem')
@@ -106,11 +112,12 @@ def frame(p):
  return {drawn:!!(src&&t&&el?.offsetHeight>1),pair:!!(src&&t&&src!==t&&(/[a-z]/i.test(src)&&/[\u4e00-\u9fff]/.test(t)||/[a-z]/i.test(t)&&/[\u4e00-\u9fff]/.test(src))),
  nativeOK:!!native&&!!src&&(key(native).includes(key(src))||key(src).includes(key(native))),at:Math.round(1000*(v?.currentTime||0)),ready:v?.readyState,paused:v?.paused,rate:v?.playbackRate}
  }""")
-def run_series(links,engine):
+def run_series(links,engine,controls=False,always=False,rolling=False):
+ streaming=always or rolling
  with session() as (ctx,sw,a):
   a.engine=engine
   p=ctx.new_page()
-  result={'provider':engine,'browser':ctx.browser.version};refs=[]
+  result={'provider':engine,'browser':ctx.browser.version,'rolling':streaming};refs=[]
   def possible_cc(r):
    try:
     u=urlsplit(r.url)
@@ -136,24 +143,40 @@ def run_series(links,engine):
      if len(matches)==n:return [(num(x.decode()),num(y.decode())) for x,y in matches]
     except Exception as e:print('cc body not exposed',type(e).__name__);continue
    return []
+  def check_gate():
+   nonlocal stage
+   if p.locator('[role=dialog]:visible').filter(has_text=re.compile('birth|age verification|verify your age',re.I)).count():
+    stage='ageGate'
+    raise AssertionError('site requires user verification')
+
   def ready():
+   check_gate()
    q=d.info(sw)
    if q.get('error'):return True
+   if streaming:return q.get('rows',0)>=3 and q.get('futureReady',0)>0 and not q.get('busy')
    return q.get('rows',0)>=3 and q.get('cache',0)>=q.get('rows') and not q.get('busy')
   def play():
+   check_gate()
    p.wait_for_function("Array.from(document.querySelectorAll('video')).some(v=>v.readyState>=2&&v.getBoundingClientRect().width>100)",timeout=24500)
+   check_gate()
    p.evaluate("""()=>{const v=[...document.querySelectorAll('video')].find(v=>v.readyState>=2&&v.getBoundingClientRect().width>100);
     if(v){v.muted=true;v.play().catch(()=>{})}}""")
   def verify():
    st=d.info(sw)
    result.setdefault('videos',[]);data={'rows':st.get('rows'),'error':st.get('error'),'kind':st.get('kind'),'futureReady':st.get('futureReady'),'batchCount':st.get('requests'),'automatic':st.get('automatic'),'sourceChecks':len(refs),'checks':[]}
+   data.update(always=st.get('always',False),trackMs=st.get('trackMs'))
    result['videos'].append(data)
    if not st.get('rows'):return
    stamps=timelines(st['rows'])
    data.update(parsedCues=len(stamps),callsBefore=len(a.calls))
    if not stamps:return
    candidates=[i for i,(x,y) in enumerate(stamps) if y-x>950]
+   if streaming:
+    # Long clips have a rolling buffer. Allow for translation after a cold jump.
+    longer=[i for i in candidates if stamps[i][1]-stamps[i][0]>=2200]
+    if len(longer)>=3:candidates=longer
    for label,ord,rate in [('forward',-1,1),('back',0,1.5),('middle',len(candidates)//2,2)]:
+    check_gate()
     i=candidates[ord]
     start,end=stamps[i]
     pos=start+min(350,(end-start)//4)
@@ -186,19 +209,86 @@ def run_series(links,engine):
      elapsed=round(1000*(time.perf_counter()-timer))
     event=p.evaluate('window.__ftCheckFinish()')
     data['checks'].append({'mediaMs':event,'seek':label,'rate':rate,'alignedVttIndex':ok,'mismatchedSamples':misaligned,'untilVisibleMs':round(1000*(time.perf_counter()-timer))})
+   if streaming:
+    # Do not mix cancellation on navigation with a completed-request assertion.
+    p.evaluate("document.querySelector('[data-ft-bilingual]')?.parentElement?.querySelector('video')?.pause()")
+    d.tick(p,lambda:not d.info(sw).get('busy') and not a.pending,'settled requests',11000)
    data['seekExtraCalls']=len(a.calls)-data['callsBefore']
+  def unobstructed():
+   # Only dismiss the feed tutorial and skip optional login. No guest data entry.
+   def hit():
+    return p.evaluate("""()=>{const el=document.querySelector('[data-ft-launcher]');
+     if(!el)return false;
+     const r=el.getBoundingClientRect();
+     return r.width>0 && document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el}""")
+   def check():
+    check_gate()
+    if hit():return True
+    # The optional sign-in sheet offers Skip. Do not select a login provider or
+    # interact with any age, consent or verification challenge.
+    modal=p.locator('[class*=DivModalContainer]').filter(has=p.locator('[data-e2e=policy-confirm-tips]'))
+    if modal.count()==1 and modal.is_visible():
+     skip=modal.get_by_text('Skip',exact=True)
+     if modal.get_by_text('Log in to TikTok',exact=True).is_visible() and skip.count()==1 and skip.is_visible():
+      skip.click(timeout=3000);result['skippedLogin']=True
+     return False
+    coach=p.locator('main').filter(has_text='click the arrows on the right to browse your feed.')
+    if coach.count()==1 and not coach.locator('video').count():
+     got=coach.get_by_role('button',name='Got it',exact=True)
+     if got.count()==1 and got.is_visible():
+      try:got.click(timeout=800);result['tutorial']=True
+      except Exception:return False
+    return False
+   d.tick(p,check,'player overlay',21500)
+   p.wait_for_timeout(280)
+   assert hit()
   stage='first'
   try:
    p.goto(links[0],wait_until='domcontentloaded',timeout=38000)
    p.bring_to_front()
    play()
-   pop,_=d.start(ctx,p,sw,a,'#run','video',True);pop.close()
+   if always or controls:unobstructed()
+   if controls:
+    ui_spec=importlib.util.spec_from_file_location('player_ui',base/'test-controls.py')
+    ui=importlib.util.module_from_spec(ui_spec);ui_spec.loader.exec_module(ui)
+    menu=ui.Controls(ctx,p)
+    def player_open():
+     nonlocal stage
+     d.tick(p,lambda:menu.visible('open'),'player button',8500)
+     pt=menu.point('open')
+     if not p.evaluate('([x,y])=>document.elementFromPoint(x,y)===document.querySelector("[data-ft-launcher]")',pt):
+      stage='playerOverlay'
+      raise AssertionError('site overlay obscures the player')
+     menu.click('open')
+    player_open()
+    assert menu.visible('start') and not a.calls
+    if engine=='google':
+     menu.click('provider');p.keyboard.press('End');p.keyboard.press('ArrowUp');p.keyboard.press('Enter')
+     p.wait_for_timeout(200)
+    menu.click('always' if always else 'automatic');menu.click('start')
+    d.tick(p,lambda:d.info(sw).get('active'),'trusted click',4500)
+    assert d.info(sw)['provider']==engine and d.info(sw)['automatic']
+    result['entry']='player'
+   elif always:
+    pop=popup(ctx,p,sw)
+    pop.service('video',engine)
+    pop.video_consent('#always')
+    assert pop.press('#videoMode')
+    d.tick(p,lambda:d.info(sw).get('always'),'site opt-in')
+    pop.close()
+    result['entry']='popup'
+   else:
+    pop,_=d.start(ctx,p,sw,a,'#videoMode','video',True);pop.close()
    d.tick(p,ready,'initial caption',26000);verify()
    stage='autoNext';refs.clear()
    p.goto(links[1],wait_until='domcontentloaded',timeout=38000);p.bring_to_front()
    play()
+   if always or controls:unobstructed()
    d.tick(p,ready,'next caption',26000);verify()
-   result['empty']=stop(ctx,p,sw)
+   if controls:
+    player_open();menu.click('stop')
+    result['empty']=d.empty(p,sw)
+   else:result['empty']=stop(ctx,p,sw)
   except Exception as e:
    result['problem']=[stage,type(e).__name__]
    result['diagnosis']=d.status(sw)
@@ -213,7 +303,8 @@ def run_series(links,engine):
   assert len(result['videos'])==2
   for v in result['videos']:
    assert v['kind']=='vtt' and v['rows']==v['parsedCues'] and v['rows']>=3 and v['automatic']
-   assert not v['seekExtraCalls'] and v['futureReady']>0 and len(v['checks'])==3
+   assert v['always']==always and v['futureReady']>0 and len(v['checks'])==3
+   if not streaming:assert not v['seekExtraCalls']
    assert all(q['alignedVttIndex'] and not q['mismatchedSamples'] for q in v['checks'])
 
 def main():
@@ -221,6 +312,9 @@ def main():
  parser.add_argument('--online',action='store_true',required=True)
  parser.add_argument('--page',action='store_true')
  parser.add_argument('--tiktok',action='store_true')
+ parser.add_argument('--controls',action='store_true',help='从 TikTok 播放器入口开始与停止')
+ parser.add_argument('--always',action='store_true',help='验证本站自动翻译授权、换片及长视频冷跳转，完成后撤销')
+ parser.add_argument('--rolling',action='store_true',help='仅本标签测长视频冷跳转，允许补译，短视频默认仍检查零额外请求')
  parser.add_argument('--provider',choices=d.HOSTS)
  args=parser.parse_args()
  if not args.page and not args.tiktok:parser.error('请选择 --page 或 --tiktok')
@@ -231,7 +325,7 @@ def main():
  services=[args.provider] if args.provider else list(d.HOSTS)
  if args.page:iana(services)
  if args.tiktok:
-  for engine in services:run_series(links,engine)
+  for engine in services:run_series(links,engine,args.controls,args.always,args.rolling)
 if __name__=='__main__':
  try:main()
  except Exception as error:
