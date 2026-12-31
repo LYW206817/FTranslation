@@ -8,6 +8,9 @@ from itertools import combinations
 from pathlib import Path
 import re
 
+import ft_release_local as local
+from ft_release_site import modern, render
+import check_site_current
 from PIL import Image, ImageChops
 from playwright.sync_api import expect, sync_playwright
 
@@ -21,18 +24,14 @@ IMAGE_URL = re.compile(re.escape(STATIC) + r"assets/img/[\w.-]+\?v=[0-9a-f]{12}"
 
 def check_resources():
     html = (SITE / "index.html").read_text(encoding="utf-8")
-    images = set()
-    for file, base in [(SITE / "index.html", SITE), (SITE / "assets/site.css", SITE / "assets")]:
-        text = file.read_text(encoding="utf-8")
-        urls = IMAGE_URL.findall(text)
-        assert urls and len(urls) == text.count("img/"), file
-        for url in urls:
-            path = local_image(url)
-            assert url.endswith("?v=" + hashlib.sha256(path.read_bytes()).hexdigest()[:12]), url
-            images.add(path)
-        for path, digest in re.findall(r'["\']((?:assets/|favicon\.ico)[^?\s"\']*)\?v=([0-9a-f]+)', text):
-            assert hashlib.sha256((base / path).read_bytes()).hexdigest()[:12] == digest, path
-    assert len(images) == 39
+    _, images = local.website()
+    assert len(images) == (38 if modern(html) else 39)
+    for path, digest in re.findall(r'["\']((?:assets/|favicon\.ico)[^?\s"\']*)\?v=([0-9a-f]+)', html):
+        if path == "assets/centered/first-light.mp3":
+            continue  # 独立交付的音频不进入桌面发布仓，也不联网拉取。
+        asset = SITE / path
+        assert asset.resolve() == asset and asset.is_relative_to(SITE)
+        assert hashlib.sha256(asset.read_bytes()).hexdigest()[:12] == digest, path
     shots = re.findall(r'data-(?:electro|lake|violet)="(assets/img/main-[^?]+)\?v=', html.replace(STATIC, ""))
     assert len(shots) == len(set(shots)) == 33
     for shot in shots:
@@ -40,7 +39,7 @@ def check_resources():
             assert image.size == (1750, 1140), shot
     version = re.search(r"<Version>([^<]+)</Version>", (ROOT / "Directory.Build.props").read_text(encoding="utf-8"))[1]
     assert f'href="https://pkg.ftranslation.cn/dl/FastTranslation-{version}-Setup.exe"' in html
-    assert f'v{version}' in html
+    assert render(html, version, version) == html
 
 
 def local_image(url):
@@ -376,20 +375,39 @@ def check_motion(page):
     print(f"普通动效 {page.viewport_size['width']}px，采样 {frames} 帧，正文最低不透明度 1，位移 < 0.5px")
 
 
+def check_current(page, scripted, motion):
+    errors, remote = [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    use_local_images(page, remote)
+    page.set_default_timeout(5000)
+    page.goto(URL)
+    check_site_current.check(page, scripted, motion)
+    assert not errors and not remote, (errors, remote)
+    if motion:
+        print(f"普通动效 {page.viewport_size['width']}px OK")
+
+
 def check_browser(name, layouts, motions):
     # Playwright 对象不跨线程共享，每组单独启动无界面浏览器。
+    current = modern((SITE / "index.html").read_text("utf-8"))
     with sync_playwright() as tools:
-        browser = tools.chromium.launch(channel="chrome") if name == "chrome" else getattr(tools, name).launch()
+        browser = tools.chromium.launch(channel="chrome", headless=True, args=["--mute-audio"]) if name == "chrome" else getattr(tools, name).launch()
         for w, h, js in layouts:
             page = browser.new_page(viewport={"width": w, "height": h}, reduced_motion="reduce",
                                     offline=True, java_script_enabled=js, has_touch=w <= 390)
-            check_page(page, w, h, js)
+            if current:
+                check_current(page, js, False)
+            else:
+                check_page(page, w, h, js)
             page.close()
             print(f"{name} {w}x{h} JS={js} OK")
         for width, height in motions:
             page = browser.new_page(viewport={"width": width, "height": height}, reduced_motion="no-preference",
                                     offline=True, has_touch=width <= 390)
-            check_motion(page)
+            if current:
+                check_current(page, True, True)
+            else:
+                check_motion(page)
             page.close()
         browser.close()
 
@@ -397,7 +415,7 @@ def check_browser(name, layouts, motions):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", choices=("chromium", "chrome", "firefox"), default="chromium")
-    parser.add_argument("--parallel", action="store_true", help="使用两个独立浏览器并行执行全部场景")
+    parser.add_argument("--parallel", action="store_true", help="使用独立的无界面浏览器并行执行全部场景")
     args = parser.parse_args()
     check_resources()
     layouts = [(1366, 864, True), (1024, 768, True), (390, 844, True), (320, 740, True), (390, 844, False)]
@@ -405,10 +423,15 @@ def main():
     if not args.parallel:
         check_browser(args.browser, layouts, motions)
         return
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        animation = pool.submit(check_browser, args.browser, layouts[3:], motions)
-        check_browser(args.browser, layouts[:3], ())
-        animation.result()
+    # 新版两组动效各有完整片头等待，分开跑。旧版维持原来的两组布局组合。
+    if modern((SITE / "index.html").read_text("utf-8")):
+        groups = ((layouts[:1] + layouts[3:], ()), (layouts[1:2], motions[:1]), (layouts[2:3], motions[1:]))
+    else:
+        groups = ((layouts[:3], ()), (layouts[3:], motions))
+    with ThreadPoolExecutor(max_workers=len(groups)) as pool:
+        jobs = [pool.submit(check_browser, args.browser, *group) for group in groups]
+        for job in jobs:
+            job.result()
 
 
 if __name__ == "__main__":
