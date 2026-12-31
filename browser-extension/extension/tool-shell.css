@@ -1,0 +1,35 @@
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--workspace);font-size:15px;line-height:1.6}
+p,h1,h2,h3,ul {margin:0}
+button,select,input,textarea,a {font:inherit;color:inherit;min-width:0}
+button,select,a,label[for],input[type=checkbox],summary {cursor:pointer;touch-action:manipulation}
+a{text-decoration:none}
+button,a {display:inline-flex;align-items:center;justify-content:center;gap:8px;background:none;border:0;padding:7px 12px;min-height:38px;border-radius:9px;font-weight:530;transition:background-color .16s,color .16s}
+button:disabled,select:disabled,input:disabled{opacity:.55;cursor:default}
+button:hover:not(:disabled),a:hover {background:var(--quiet);color:var(--action)}
+button:active:not(:disabled),a:active {background:var(--soft)}
+:focus-visible {outline:2px solid var(--focus);outline-offset:3px}
+button.commit,a.commit {background:var(--blue);color:var(--on-blue);font-weight:600;padding:9px 19px}
+button.commit:hover:not(:disabled),a.commit:hover {background:var(--hover);color:var(--on-blue)}
+input:not([type=checkbox]),textarea,select {padding:8px 12px;background:var(--paper);border-radius:9px;border:1px solid var(--stroke);min-height:40px}
+input[type=checkbox] {accent-color:var(--blue);width:16px;height:16px;margin:0}
+input[role=switch] {appearance:none;position:relative;width:36px;height:21px;display:block;border-radius:20px;background:var(--off);transition:background .16s}
+input[role=switch]::after {position:absolute;top:3px;left:3px;content:"";width:15px;height:15px;border-radius:50%;background:white;transition:transform .18s}
+input[role=switch]:checked {background:var(--blue)}
+input[role=switch]:checked::after {transform:translateX(15px);background:var(--on-blue)}
+.app-bar {background:var(--paper);border-bottom:1px solid var(--line)}
+.app-bar-inner {display:flex;align-items:center;justify-content:space-between;gap:10px;max-width:1260px;margin:auto;padding:14px clamp(18px,4vw,56px);min-height:68px}
+.ft-wordmark {display:flex;gap:10px;align-items:center;font:660 17px/1.2 "Segoe UI Variable Display","Segoe UI",sans-serif;letter-spacing:-.035em}
+.ft-wordmark img {display:block;object-fit:contain}
+#returnTab{color:var(--muted);font-size:14px}
+#returnTab:hover {color:var(--action)}
+#returnTab svg {width:17px}
+.error {color:var(--danger)}
+@media(max-width:540px){
+  .app-bar-inner {padding:10px 15px;min-height:58px}
+  .ft-wordmark{font-size:15px;gap:7px}
+  .ft-wordmark img{width:25px;height:25px}
+  #returnTab{font-size:13px;gap:4px;padding-inline:6px}
+}
+@media(pointer:coarse){button,a,select,input:not([type=checkbox]){min-height:44px}}
+@media(prefers-reduced-motion:reduce){*,*::after,*::before{transition:none!important;animation:none!important;scroll-behavior:auto!important}}

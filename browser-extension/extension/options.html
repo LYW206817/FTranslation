@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="icon-32.png">
+<link rel="stylesheet" href="tool-theme.css">
+<link rel="stylesheet" href="tool-shell.css">
+<link rel="stylesheet" href="tool-forms.css">
+<link rel="stylesheet" href="options.css">
+<title>网页设置 · Fast Translation</title>
+</head>
+<body data-surface="settings">
+<header class="app-bar">
+  <div class="app-bar-inner">
+    <div class="ft-wordmark"><img src="icon-64.png" width="30" height="30" alt=""><span>Fast Translation</span></div>
+    <button id="returnTab" type="button" hidden><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#back"/></svg>返回原网页</button>
+  </div>
+</header>
+<script src="tool-theme.js"></script>
+<main>
+  <nav aria-label="网页设置">
+    <a href="#sites"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#rules"/></svg>站点规则</a>
+    <a href="#glossary"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#terms"/></svg>固定译法</a>
+    <a href="#pageFloat"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#float"/></svg>网页浮标</a>
+  </nav>
+  <div class="preference-page">
+    <h1 id="panelTitle" tabindex="-1">站点规则</h1>
+    <section id="sites" aria-labelledby="panelTitle" hidden>
+      <p class="description">为不同网站设置翻译范围和输入方式。保存后仍需手动开启翻译。</p>
+      <form id="ruleForm">
+        <div class="host-line">
+          <label for="host">域名或 IP 地址</label>
+          <p id="inheritance" hidden></p>
+          <div>
+            <input id="host" placeholder="example.com" required maxlength="253" autocomplete="off" spellcheck="false">
+            <label class="check"><input id="subdomains" type="checkbox">同时应用于子域名</label>
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="mode">网页与输入翻译</label>
+          <select id="mode"><option value="manual">手动开启</option><option value="off">停用</option></select>
+        </div>
+        <div class="form-row">
+          <label for="scope">默认翻译范围</label>
+          <select id="scope"><option value="main">正文优先</option><option value="all">整页</option></select>
+        </div>
+        <div class="form-row">
+          <label for="input">输入框译文</label>
+          <select id="input"><option value="replace">预览后可确认替换</option><option value="preview">仅预览</option></select>
+        </div>
+        <details id="rangeOptions">
+          <summary>限定路径和网页区域<svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#next"/></svg></summary>
+          <div class="range">
+            <p id="pathHelp">每行一个路径前缀，例如 /docs 匹配 /docs/guide。留空表示允许所有路径。Hash 路由按片段路径判断允许范围，排除规则同时检查两种路径。</p>
+            <div>
+              <label for="allowPaths">仅允许这些路径</label>
+              <textarea id="allowPaths" rows="2" maxlength="2891" placeholder="/docs" aria-describedby="pathHelp" spellcheck="false"></textarea>
+            </div>
+            <div>
+              <label for="denyPaths">排除这些路径</label>
+              <textarea id="denyPaths" rows="2" maxlength="2891" placeholder="/docs/private" aria-describedby="pathHelp" spellcheck="false"></textarea>
+            </div>
+            <p id="selectorHelp">每行一个 CSS 选择器，支持标签、ID、类及父子关系。正文容器留空时沿用默认正文识别。容器和排除区也约束整页翻译与点译。</p>
+            <div>
+              <label for="bodySelectors">指定正文容器</label>
+              <textarea id="bodySelectors" rows="2" maxlength="2891" placeholder="#article-body" aria-describedby="selectorHelp" spellcheck="false"></textarea>
+            </div>
+            <div>
+              <label for="excludeSelectors">排除导航、广告等区域</label>
+              <textarea id="excludeSelectors" rows="2" maxlength="2891" placeholder=".sidebar&#10;.ads" aria-describedby="selectorHelp" spellcheck="false"></textarea>
+            </div>
+          </div>
+        </details>
+        <div class="actions">
+          <button type="submit" class="commit">保存规则</button>
+          <button id="reset" type="button">清空表单</button>
+          <button id="reloadRule" type="button" hidden>载入最新规则</button>
+          <p id="status" role="status"></p>
+        </div>
+      </form>
+      <section class="saved-rules" aria-labelledby="rulesTitle">
+        <h2 id="rulesTitle">已保存的规则</h2>
+        <p id="empty" hidden>还没有保存的规则。</p>
+        <ul id="rules"></ul>
+      </section>
+    </section>
+    <section id="glossary" aria-labelledby="panelTitle" hidden></section>
+    <section id="pageFloat" aria-labelledby="panelTitle" hidden></section>
+  </div>
+</main>
+<script src="site-rules.js"></script>
+<script src="options.js"></script>
+<script src="page-float-options.js"></script>
+<script src="core.js"></script>
+<script src="glossary.js"></script>
+<script src="glossary-options.js"></script>
+</body>
+</html>

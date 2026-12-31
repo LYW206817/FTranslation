@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="script-src 'self'; worker-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'">
+<title>PDF 双语阅读 · Fast Translation</title>
+<link rel="icon" href="icon-32.png">
+<link rel="stylesheet" href="tool-theme.css">
+<link rel="stylesheet" href="tool-shell.css">
+<link rel="stylesheet" href="pdf.css">
+</head>
+<body data-surface="reader">
+<header class="app-bar">
+  <div class="app-bar-inner">
+    <div class="ft-wordmark"><img src="icon-64.png" width="30" height="30" alt=""><span>Fast Translation</span></div>
+    <button id="returnTab" type="button" hidden><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#back"/></svg>返回原网页</button>
+  </div>
+</header>
+<script src="tool-theme.js"></script>
+<main>
+  <input id="file" type="file" aria-label="选择本地文件" accept=".pdf,application/pdf" hidden>
+  <section class="start" aria-labelledby="heading">
+    <nav aria-label="文件类型">
+      <a id="pdfTab" href="pdf.html"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#pdf"/></svg>PDF 阅读</a>
+      <a id="imageTab" href="pdf.html?image=1"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#image"/></svg>图片识别</a>
+    </nav>
+    <div id="dropzone">
+      <div class="file-art" aria-hidden="true">
+        <img src="language-wave.png" width="206" height="92" alt="">
+        <svg class="art" viewBox="0 0 172 126" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <g class="pdf-art">
+            <g transform="rotate(-11 65 61)">
+              <rect x="28" y="13" width="70" height="92" rx="10" fill="var(--sheet)" stroke="var(--edge)"/>
+              <path d="M43 58 55 31l12 27m-19-10h14" stroke="var(--blue)" stroke-width="3"/>
+              <path d="M43 72h34M43 84h21" stroke="var(--edge)" stroke-width="4"/>
+            </g>
+            <g transform="rotate(8 109 72)">
+              <path d="M75 37a10 10 0 0 1 10-10h37l23 23v57a10 10 0 0 1-10 10H85a10 10 0 0 1-10-10z" fill="var(--sheet)" stroke="var(--mint)"/>
+              <path d="M122 27v16a7 7 0 0 0 7 7h16" fill="var(--wash)" stroke="var(--mint)"/>
+              <path d="M94 64h31m-17-8 3 7m7 2c-3 12-12 20-23 24m5-18c6 9 15 15 24 18" stroke="var(--teal)" stroke-width="3"/>
+              <path d="M93 102h33" stroke="var(--mint)" stroke-width="4"/>
+            </g>
+          </g>
+          <g class="image-art">
+            <g transform="rotate(-7 80 60)">
+              <rect x="22" y="18" width="119" height="90" rx="12" fill="var(--sheet)" stroke="var(--edge)"/>
+              <circle cx="104" cy="44" r="9" fill="var(--edge)"/>
+              <path d="M35 86 65 54l19 18 13-11 30 25" stroke="var(--blue)" stroke-width="3" fill="var(--soft)"/>
+            </g>
+            <rect x="91" y="59" width="64" height="58" rx="12" fill="var(--sheet)"/>
+            <path d="M92 76v-9a7 7 0 0 1 7-7h9m30 0h9a7 7 0 0 1 7 7v9M92 100v9a7 7 0 0 0 7 7h9m30 0h9a7 7 0 0 0 7-7v-9" stroke="var(--mint)" stroke-width="2.5"/>
+            <path d="M111 102 123 75l12 27m-19-10h14" stroke="var(--teal)" stroke-width="3"/>
+          </g>
+        </svg>
+      </div>
+      <h1 id="heading">把 PDF 拖到这里</h1>
+      <p class="file-hint" id="formatNote">单个文件不超过 16 MiB，支持扫描件识别</p>
+      <button class="commit" id="chooseFile" type="button" disabled>
+        <svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#file"/></svg><span id="pickLabel">选择 PDF 文件</span>
+      </button>
+      <form id="passwordForm" hidden>
+        <label for="password" id="passwordLabel">输入 PDF 密码</label>
+        <div class="row"><input type="password" id="password" autocomplete="off" required><button class="commit">解锁</button></div>
+        <button type="button" class="quiet" id="cancelUnlock">返回文件选择</button>
+      </form>
+      <div id="startStatus"></div>
+    </div>
+    <p class="local-note"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#lock"/></svg>文件在本机处理。点击翻译后，才会发送待译文字。</p>
+  </section>
+  <section id="controls" hidden aria-label="阅读和翻译">
+    <div class="doc-title row">
+      <h1 id="docName"></h1>
+      <button id="changeFile"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#file"/></svg>更换文件</button>
+      <button id="closeFile" aria-label="关闭文件，返回文件选择" title="关闭文件，返回文件选择"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#close"/></svg></button>
+    </div>
+    <div class="reader-toolbar">
+      <div class="row settings">
+        <label>服务<select id="provider"><option value="microsoft">微软在线翻译</option><option value="google">谷歌在线翻译</option></select></label>
+        <label>方向<select id="source"><option value="en">英语 → 简体中文</option><option value="zh">中文 → 英语</option></select></label>
+        <label>显示<select id="display"><option value="source">仅原文</option><option value="dual">双语</option><option value="target">仅译文</option></select></label>
+        <button id="translate" class="commit">翻译本页</button>
+        <button id="cancel" hidden>取消本页</button>
+      </div>
+      <p class="note" id="translationNote">点击「翻译本页」才会发送本页待译文字。译文只在此标签内缓存，关闭或换文件后清除。</p>
+    </div>
+    <div class="reader-info row">
+      <div class="row" id="navigation">
+        <button id="prev" aria-label="上一页" title="上一页"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#prev"/></svg></button>
+        <form class="row" id="jump">
+          <input type="number" id="page" aria-label="页码" min="1" required>
+          <span id="total"></span>
+          <button>跳转</button>
+        </form>
+        <button id="next" aria-label="下一页" title="下一页"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#next"/></svg></button>
+      </div>
+      <p id="status" role="status" aria-live="polite"></p>
+      <p class="note" id="meter"></p>
+    </div>
+    <div class="reading">
+      <section id="ocr" aria-label="本机文字识别">
+        <div class="row">
+          <button id="previewPage">预览本页图像</button>
+          <button id="recognize" class="commit" hidden>识别整张图像</button>
+          <button id="cancelOcr" hidden>取消识别</button>
+          <button id="whole" hidden>使用整张图像</button>
+          <button id="nativeText" hidden>返回 PDF 文字层</button>
+        </div>
+        <p class="note" id="ocrNote">扫描件可用本机识别，支持英语印刷体。</p>
+        <div id="preview" hidden>
+          <canvas id="raster" role="img" aria-label="图像预览，可拖动选区"></canvas>
+          <span id="region" aria-hidden="true" hidden></span>
+          <span id="lineBox" aria-hidden="true" hidden></span>
+        </div>
+        <p id="regionNote" class="note" hidden>拖动选择识别区域，或直接识别整张图像。</p>
+      </section>
+      <article id="paper" aria-label="原文与译文" hidden></article>
+    </div>
+  </section>
+</main>
+<script src="core.js"></script>
+<script type="module" src="pdf-reader.mjs"></script>
+</body>
+</html>

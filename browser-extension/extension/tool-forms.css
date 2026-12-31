@@ -1,0 +1,83 @@
+/* 两个页面复用同一份设置表单。紧凑布局只改变间距和输入框尺寸。 */
+:where(#pageFloat,#glossary) {--control:40px;--text-size:14px;font-size:var(--text-size)}
+.tool-content :is(#glossary,#pageFloat) {--control:36px;--text-size:13px}
+:where(#pageFloat,#glossary) p {margin:0;color:var(--muted);line-height:1.65}
+:where(#pageFloat,#glossary) .tool-lead {color:var(--text)}
+:where(#pageFloat,#glossary) .tool-footnote {margin:14px 0 0;font-size:.93em}
+:is(#pageFloat,#glossary) :is(input:not([type=checkbox]),select,textarea) {
+  font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--stroke);
+  border-radius:9px;min-height:var(--control);padding:7px 10px;min-width:0;
+}
+:is(#pageFloat,#glossary) select {cursor:pointer;max-width:100%;background:var(--quiet);border-color:var(--line)}
+:is(#pageFloat,#glossary) :is(input,textarea)::placeholder {color:var(--muted);opacity:.92}
+:is(#pageFloat,#glossary) :is(input,textarea,select):focus-visible {outline:2px solid var(--focus);outline-offset:1px}
+:is(#pageFloat,#glossary) :is(.term-settings,.direction-row,.form-actions,.pair-toolbar,.switch-label) {
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+}
+.term-settings,.direction-row {margin:18px 0}
+.tool-content :is(.term-settings,.direction-row) {margin:12px 0}
+:is(#pageFloat,#glossary) .form-actions {justify-content:flex-end;flex-wrap:wrap;margin-top:14px}
+:is(#pageFloat,#glossary) button {min-height:var(--control);padding:7px 14px;font-size:inherit;line-height:1.35;font-weight:550}
+:is(#pageFloat,#glossary) button.commit {background:var(--blue);color:var(--on-blue);border-radius:10px}
+:is(#pageFloat,#glossary) button.commit:hover:not(:disabled) {background:var(--hover)}
+:is(#pageFloat,#glossary) button.plain {color:var(--text)}
+:is(#pageFloat,#glossary) button.plain:hover {color:var(--action);background:var(--quiet)}
+:is(#pageFloat,#glossary) button:active:not(:disabled) {opacity:.8}
+#glossary .text-button {color:var(--action);padding-inline:6px;margin-right:-6px}
+#glossary .pair-fields {display:grid;grid-template-columns:1fr auto 1fr;gap:14px;align-items:end}
+#glossary .pair-fields label {display:grid;gap:6px;min-width:0;font-weight:540}
+#glossary .pair-fields input {width:100%;font-weight:400}
+#glossary .pair-fields svg {color:var(--muted);width:18px;height:var(--control)}
+#glossaryForm textarea {display:block;resize:vertical;margin:8px 0;width:100%;line-height:1.68}
+#glossaryLimit {font-size:.93em}
+#glossaryClear {margin-right:auto}
+#glossary .saved-terms {margin-top:20px;border-top:1px solid var(--line);padding-top:12px}
+#glossary h3 {margin:0;font-size:1em;font-weight:600}
+#termEmpty {font-size:.95em;margin:4px 0}
+#termRows {padding:0;margin:0;list-style:none}
+#termRows li {display:grid;grid-template-columns:1fr 1fr auto auto;align-items:center;gap:6px;padding-block:6px}
+#termRows li+li {border-top:1px solid var(--line)}
+#termRows li span {overflow-wrap:anywhere}
+#termRows li span+span {color:var(--teal)}
+#termRows button.plain {min-width:34px;padding:5px;color:var(--muted)}
+#termRows button svg {width:16px;height:16px}
+#termRows .plain.remove,#glossary button#glossaryClear {color:var(--danger)}
+#glossaryStatus:not(:empty),#floatStatus:not(:empty) {margin-top:12px;line-height:1.5;font-size:.96em}
+#glossaryStatus.error,#floatStatus.error {color:var(--danger)}
+#glossaryStatus.saved,#quickStatus.saved,.is-on #floatStatus {color:var(--teal)}
+.tool-content #glossary .pair-fields {gap:6px}
+.tool-content #glossary :is(.commit,.form-actions .plain) {flex:auto;padding-inline:8px}
+.tool-content #termSave {flex:2}
+.tool-content #glossary .saved-terms {margin-top:14px;padding-top:6px}
+.tool-content #termEmpty {display:none}
+.tool-content #glossaryForm textarea {height:114px}
+.floating-example {
+  position:relative;display:grid;place-items:center;height:152px;overflow:hidden;
+  background:var(--quiet);border:1px solid var(--line);border-radius:14px;margin:0 0 16px;
+}
+.demo-article {
+  position:absolute;top:14%;width:68%;max-width:340px;height:112%;padding:18px 7%;
+  border:1px solid var(--line);border-radius:10px;background:var(--paper);box-shadow:var(--lift)
+}
+.demo-article i {display:block;width:100%;background:var(--stroke);height:6px;border-radius:20px;margin-bottom:10px}
+.demo-article i:first-child {height:9px;width:44%;margin-bottom:16px;background:var(--muted);opacity:.64}
+.demo-article i:last-child {width:72%}
+.floating-example span {
+  position:absolute;right:8%;display:grid;place-items:center;
+  width:40px;height:40px;background:#155e57;color:white;border-radius:50%;font:bold 15px system-ui;
+  border:1px solid #ffffffca;box-shadow:0 3px 12px #0a473935
+}
+#pageFloat.is-on .floating-example {background:var(--wash)}
+#pageFloat .commit {margin-top:18px}
+#pageFloat .commit[aria-pressed=true] {background:var(--soft);color:var(--action)}
+#pageFloat .commit[aria-pressed=true]:hover {background:var(--line)}
+.tool-content .floating-example {height:105px;margin-bottom:12px}
+.tool-content .demo-article {padding:12px 18px}
+.tool-content .demo-article i {height:5px;margin-bottom:8px}
+.tool-content .demo-article i:first-child {height:7px;margin-bottom:13px}
+.tool-content .floating-example span {width:34px;height:34px;font-size:12px}
+.tool-content #floatEnable {width:100%;min-height:40px}
+@media (pointer:coarse){
+  :is(#pageFloat,#glossary) {--control:44px!important}
+  #termRows button.plain {min-width:42px}
+}

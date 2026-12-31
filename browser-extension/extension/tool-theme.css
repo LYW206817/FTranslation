@@ -1,0 +1,34 @@
+:root {
+  color-scheme:light dark;
+  --paper:light-dark(#fff,#1e242e);
+  --ink:light-dark(#192338,#edf3ff);
+  --text:light-dark(#273449,#dce6f6);
+  --muted:light-dark(#53647b,#afbdd2);
+  --line:light-dark(#e7edf4,#394354);
+  --quiet:light-dark(#f4f7fb,#262f3d);
+  --blue:light-dark(#2858ed,#87acff);
+  --hover:light-dark(#1949df,#9cbaff);
+  --on-blue:light-dark(#fff,#101e36);
+  --soft:light-dark(#edf3ff,#273954);
+  --action:light-dark(#1e50d1,#adcaff);
+  --danger:light-dark(#a62723,#ffb8b0);
+  --teal:light-dark(#047266,#73daca);
+  --off:light-dark(#8495aa,#7889a1);
+  --gutter:20px;
+}
+:root[data-theme="light"] {color-scheme:light}
+:root[data-theme="dark"] {color-scheme:dark}
+
+:root {
+  --workspace:light-dark(#f6f8fc,#141923);
+  --wash:light-dark(#e6f7f5,#153d3e);
+  --stroke:light-dark(#ccd7e7,#53627a);
+  --focus:light-dark(#2858ed,#94b8ff);
+  --subtle:light-dark(#64748b,#aabbd1);
+  --lift:0 5px 18px -10px light-dark(#17347522,#04080e50);
+  color:var(--ink);
+  font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+[hidden] {display:none!important}
+svg.ticon {display:block;width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.7}
