@@ -5,11 +5,13 @@
 翻译走阿里云百炼 DashScope 的千问模型：文本 `qwen-mt-flash`（可选 `qwen-mt-lite` / `qwen-mt-plus`），截图翻译 `qwen-mt-image-2.0`，OCR `qwen-vl-ocr`，实时同传 `qwen3.8-livetranslate-flash-realtime`。登录账号后走免费 / 付费额度，请求由本项目的服务端转发并按字符记账；额度用完自动回落到你自己配置的 Key，翻译不会中断。未登录不能翻译。
 
 <p align="center">
-  <img src="assets/screenshots/main-light.png" width="46%" alt="主窗口 · 浅色">
-  <img src="assets/screenshots/main-dark.png" width="46%" alt="主窗口 · 深色">
+  <img src="site/assets/img/main-lake.webp" width="46%" alt="主窗口 · 湖蓝">
+  <img src="site/assets/img/main-violet.webp" width="46%" alt="主窗口 · 雾光紫">
 </p>
 
 > 当前版本 **1.5.17**（源码版本，已发布安装包见下方 Releases） · Windows 10 1903 及以上 / Windows 11（x64）· 安装包自带 .NET 运行时
+
+> 除 Windows 桌面端外，仓库还包含 [Chrome 浏览器扩展](browser-extension/README.md)，可把网页、PDF、图片和视频字幕接进同一套账号与翻译流程，详见下方「浏览器扩展」。
 
 ## 功能
 
@@ -75,7 +77,7 @@
 - **上限**：单文件 ≤10 MB、可译字符 ≤20 万、段落 ≤5,000；`.xlsx` / `.pptx` / `.pdf` 尚未支持。
 
 <p align="center">
-  <img src="assets/screenshots/document-light.png" width="72%" alt="文档翻译页">
+  <img src="site/assets/img/main-document-lake.webp" width="72%" alt="文档翻译页">
 </p>
 
 ### 本地朗读
@@ -100,7 +102,7 @@
 自建网关：标准翻译使用 `/v1/asr/standard`，实时同传使用 `/v1/asr/live`；服务端保留 `/v1/asr` 供旧客户端使用。按[配置示例](deploy/appsettings.Production.json.example)填写北京地域的业务空间和匹配的服务端密钥，确认模型权限，在 `Server:Gateway:Speech:LiveTranslation` 配置当前费率后再启用。实时同传需单独启用。旧版同传网关只支持译为中文，选择其他语言前需更新网关。详见[百炼实时翻译接入说明与支持语种](https://help.aliyun.com/zh/model-studio/qwen3-8-livetranslate-flash-realtime)。
 
 <p align="center">
-  <img src="assets/screenshots/speech-window-light.png" width="72%" alt="语音翻译字幕浮窗">
+  <img src="site/assets/img/speech-window.png" width="72%" alt="语音翻译字幕浮窗">
 </p>
 
 ### 单词本与复习
@@ -114,7 +116,7 @@
 - **键盘优先**：复习页不用鼠标也能走完一轮；评分按钮在答案揭晓前置灰，避免手快误点。
 
 <p align="center">
-  <img src="assets/screenshots/wordbook-dictionary.png" width="72%" alt="单词本详情里的词典信息：音标、词性、义项、词形与考试标签">
+  <img src="site/assets/img/main-word-lake.webp" width="72%" alt="单词本与词典卡：音标、词性、义项和复习入口">
 </p>
 
 ### 账号、设备与额度
@@ -126,7 +128,7 @@
 - **自己的 Key**：登录后作为额度用完后的回落；Key 用 Windows DPAPI 加密后存在 `%LOCALAPPDATA%\FastTranslation\qwenmt-api-key.bin`，回落时直连 `dashscope.aliyuncs.com`。未登录时不会使用它。
 
 <p align="center">
-  <img src="assets/screenshots/account-light.png" width="72%" alt="账号页">
+  <img src="site/assets/img/main-account-lake.webp" width="72%" alt="账号页：当前套餐、额度与登录设备">
 </p>
 
 ### 托盘、热键与自动更新
@@ -154,8 +156,21 @@
 - **只存本机**：主题、热键、Key、服务地址等设置都存在本机 `settings.json`，不随账号同步。
 
 <p align="center">
-  <img src="assets/screenshots/settings-light.png" width="46%" alt="设置页 · 浅色">
-  <img src="assets/screenshots/settings-dark.png" width="46%" alt="设置页 · 深色">
+  <img src="site/assets/img/main-settings-lake.webp" width="72%" alt="设置页：主题、强调色、热键与服务地址">
+</p>
+
+## 浏览器扩展
+
+仓库同时提供 Chrome Manifest V3 扩展（当前 0.7.4），与桌面端共用邮箱账号和套餐额度。支持多标签页网页双语阅读、划词与输入框翻译、PDF 对照阅读、图片 OCR 识别与翻译，以及 YouTube、哔哩哔哩和 TikTok 的已有字幕翻译。扩展源码在 `browser-extension/`，安装、权限与完整功能说明见 [browser-extension/README.md](browser-extension/README.md)。
+
+<p align="center">
+  <img src="assets/screenshots/extension/web-dual.webp" width="48%" alt="网页双语阅读">
+  <img src="assets/screenshots/extension/pdf-dual.webp" width="48%" alt="PDF 对照阅读">
+</p>
+
+<p align="center">
+  <img src="assets/screenshots/extension/image-translation.webp" width="48%" alt="图片识别与翻译结果">
+  <img src="assets/screenshots/extension/video-captions.webp" width="48%" alt="视频字幕翻译">
 </p>
 
 ## 环境要求
