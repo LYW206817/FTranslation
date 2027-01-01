@@ -25,6 +25,7 @@ input[role=switch]:checked::after {transform:translateX(15px);background:var(--o
 #returnTab:hover {color:var(--action)}
 #returnTab svg {width:17px}
 .error {color:var(--danger)}
+.session-gate {display:grid;justify-items:center;gap:20px;margin:20vh auto 0;padding:25px 18px;color:var(--text);text-align:center}
 @media(max-width:540px){
   .app-bar-inner {padding:10px 15px;min-height:58px}
   .ft-wordmark{font-size:15px;gap:7px}
