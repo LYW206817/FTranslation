@@ -78,9 +78,12 @@ def popup(lab, page, mode):
 
 def begin_web(lab, page, scope='site'):
     pop = popup(lab,page,'page')
-    pop.scope(scope)
+    if scope is None:
+        # 无继承规则的新站点直接使用快捷栏默认范围。
+        assert pop.eval("!page.pageSite.rule.host && settings.scope==='main'")
+    else:pop.scope(scope)
     assert pop.press('#run')
-    lab.wait(page,lambda:pop.eval('!lock && !document.querySelector("#progress").hidden'),
+    lab.wait(page,lambda:pop.eval('!lock && page.running && !document.querySelector("#stop").hidden'),
              'page authorization missing')
     pop.close()
     lab.wait(page,lambda:page.locator(MARK).count()>0,'page translation missing')
@@ -135,7 +138,7 @@ def exercise(ctx,worker,audit):
     child_cdp=ctx.new_cdp_session(page)
     pop=popup(lab,page,'page')
     with ctx.expect_page() as result:
-        assert pop.press('#more') and pop.press('#siteSettings') and pop.press('#openFullTool')
+        assert pop.press('#settings') and pop.press('#more') and pop.press('#siteSettings') and pop.press('#openFullTool')
     settings=result.value
     settings.wait_for_url('**/options.html?host='+CHILD)
     public.d.tick(settings,lambda:settings.locator('#host').input_value()==CHILD,'current host did not prefill')
@@ -157,7 +160,7 @@ def exercise(ctx,worker,audit):
     draft=enter_input(lab,page,'Keep the original draft here.')
     input_lab.assert_view(lab,page,child_cdp,'原文已保留')
     preview,buttons=input_lab.status(child_cdp)
-    assert len(buttons)==1 and '关闭' in preview and '替换选区' not in preview
+    assert '关闭' in preview and '替换选区' not in preview and 'replace' not in buttons
     page.keyboard.press(input_lab.CONFIRM)
     assert draft.input_value()=='Keep the original draft here.'
     before=len(lab.calls)
@@ -174,8 +177,8 @@ def exercise(ctx,worker,audit):
     assert page.locator('#nav '+MARK).count()==0
     lab.begin(page)
     draft=enter_input(lab,page,'Confirm the edited draft.')
-    input_lab.assert_view(lab,page,child_cdp,'确认')
-    assert len(input_lab.status(child_cdp)[1])==2
+    input_lab.assert_view(lab,page,child_cdp,'替换选区')
+    assert {'replace','close'}<=input_lab.status(child_cdp)[1].keys()
     page.keyboard.press(input_lab.CONFIRM)
     assert draft.input_value()=='译文样例'
     page.keyboard.press('Control+z')
@@ -192,7 +195,7 @@ def exercise(ctx,worker,audit):
     lab.wait(page,lambda:lab.active()==[[SIBLING,'page']],'disable did not revoke both child grants')
     lab.hold=False
     request_free(lab,page,before+2)
-    assert page.locator(MARK).count()==0 and input_lab.status(child_cdp)==('',[])
+    assert page.locator(MARK).count()==0 and input_lab.status(child_cdp)==('',{})
     assert draft.input_value()=='An old editor reply is pending.'
     assert sibling.locator(MARK).count()>0
     blocked(lab,page,'page')
@@ -226,7 +229,7 @@ def exercise(ctx,worker,audit):
     request_free(lab,page,before)
 
     page.goto('https://'+OUTSIDE+'/page')
-    begin_web(lab,page)
+    begin_web(lab,page,None)
     assert page.locator('#nav '+MARK).count()==0
     before=len(lab.calls)
     page.goto('https://'+CHILD+'/load-again')

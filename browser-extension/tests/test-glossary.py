@@ -74,7 +74,7 @@ class Lab(paths.Lab):
 def options(lab, page):
     pop = site.popup(lab, page, 'page')
     with lab.ctx.expect_page() as result:
-        assert pop.press('#more') and pop.press('#glossarySettings') and pop.press('#openFullTool')
+        assert pop.press('#glossarySettings') and pop.press('#openFullTool')
     settings = result.value
     settings.wait_for_url('**/options.html#glossary')
     pop.close()
@@ -103,7 +103,7 @@ def start(lab, page, provider='microsoft', source='en', scope='all', keep=False)
     pop.direction(source)
     pop.service('page',provider)
     assert pop.press('#lookup' if scope=='tools' else '#run')
-    lab.wait(page,lambda:pop.eval('!lock && !document.querySelector("#progress").hidden'),
+    lab.wait(page,lambda:pop.eval('!lock && page.running && document.querySelector("#lookup").ariaChecked')==str(scope=='tools').lower(),
              'page authorization missing')
     if keep:
         return pop
@@ -112,8 +112,8 @@ def start(lab, page, provider='microsoft', source='en', scope='all', keep=False)
 
 def stop(lab, page):
     pop = site.popup(lab, page, 'page')
-    assert pop.press('#lookup[aria-pressed=true]' if pop.eval('toolsOnly()') else '#stop')
-    lab.wait(page,lambda:pop.eval('!lock && document.querySelector("#progress").hidden'),'stop page')
+    assert pop.press('#lookup[aria-checked=true]' if pop.eval('toolsOnly()') else '#stop')
+    lab.wait(page,lambda:pop.eval('!lock && !page.running && !!document.querySelector("#lookup[aria-checked=false]")'),'stop page')
     pop.close()
 
 
@@ -175,9 +175,9 @@ def glossary(lab):
     check_sentences(lab,page,'Microsoft','指定译法甲',initial)
     paint(lab,page,'#duplicate','Microsoft: '+ONLINE[0])
     pop.eval('refresh()')
-    lab.wait(page,lambda:'固定译法命中 4 次' in pop.eval('document.querySelector("#pageSending").textContent'),
-             'popup terminology counter')
-    assert pop.eval('document.querySelector("#billed").textContent')=='1'
+    lab.wait(page,lambda:pop.eval('page.info?.terms===4 && page.info.sentRequests===1'),
+             'terminology and request counters')
+    assert not pop.eval('document.querySelector("#pageSending,#billed")!==null')
     pop.close()
     initial_totals = totals_at(lab,page,initial)
     stats = paths.run_info(lab,page)
@@ -464,36 +464,24 @@ def cache_and_failures(lab):
 
 
 def account_boundary(lab):
-    # 替换测试环境里的 FT 认证响应，不打开实际登录页面，不请求网关，不使用真实凭据。
-    lab.worker.evaluate("""() => {
-      const fetchOnline=globalThis.fetch;
-      globalThis.fetch=(url,init)=>{
-        if(url===ORIGIN+'/api/v1/auth/login'){
-          const email=JSON.parse(init.body).email;
-          return Promise.resolve(Response.json({accessToken:'local-fixture:'+email}));
-        }
-        if(url===ORIGIN+'/api/v1/auth/logout')return Promise.resolve(new Response(null,{status:204}));
-        return fetchOnline(url,init);
-      };
-    }""")
+    # 使用同一测试认证服务依次切换三个账号，任何一次退出都要销毁旧的缓存与页面授权。
     sample = 'Independent account specimen'
     lab.docs[(site.SIBLING,'/account')] = '<p id="line">'+sample+'</p>'
     page = site.open_site(lab.ctx,site.SIBLING,'/account')
     pos = len(lab.calls)
     start(lab,page)
     paint(lab,page,'#line','Microsoft: '+sample)
-    for user,expected in [('first',1),('second',2)]:
-        pop = site.popup(lab,page,'page')
-        assert pop.eval("send('login',{email:"+json.dumps(user+"@example.invalid")+",password:'fixture'})")=={'ok':True}
-        pop.close()
+    for expected in [1,2,3]:
+        assert lab.worker.evaluate('async () => (await fixtureLogout()).ok')
+        assert paths.run_info(lab,page) is None and page.locator(MARK).count()==0
+        site.request_free(lab,page,pos+expected)
+        if expected==3:
+            break
+        assert lab.worker.evaluate('id=>fixtureLogin(id)',f'00000000-0000-4000-b000-{expected+1:012d}')
         assert paths.run_info(lab,page) is None and page.locator(MARK).count()==0
         site.request_free(lab,page,pos+expected)
         start(lab,page)
         paint(lab,page,'#line','Microsoft: '+sample)
-        pop = site.popup(lab,page,'page')
-        assert pop.eval("send('logout')")=={'ok':True}
-        pop.close()
-        assert paths.run_info(lab,page) is None and page.locator(MARK).count()==0
     assert lab.flat(pos)==[sample,sample,sample]
     page.close()
     return dict(**lab.totals(pos),automaticRequestsOnAccountChange=0,realLogins=0)

@@ -54,7 +54,7 @@ def create(ctx, mock, key, html):
 
 def begin(ctx, page, worker, mock):
     pop, entered = reader.popup_start(ctx,page,worker,'all')
-    mock.wait(page,lambda:pop.eval('!lock && !document.querySelector("#progress").hidden'),'page grant')
+    mock.wait(page,lambda:pop.eval('!lock && page.running && !document.querySelector("#stop").hidden'),'page grant')
     pop.close()
     return entered
 
@@ -124,6 +124,58 @@ def coverage(ctx, worker, mock):
             'protectedSourcePostCount':0,'restoredSourceDom':True}
 
 
+def clamped_descriptions(ctx,worker,mock):
+    allow_config(worker)
+    start = len(mock.batches)
+    descriptions = {
+        'long-card': 'Browse seasonal produce, discover nearby farms and reserve a basket for the weekend.',
+        'short-card': 'Browse local farms',
+    }
+    cards = ''.join(f'<article><h2>Local food directory</h2><div class="card-copy">'
+                    f'<div class="line-clamp" id="{key}">{text}</div></div></article>'
+                    for key, text in descriptions.items())
+    page = create(ctx,mock,'clamped-descriptions', '''<style>
+        .card-copy {width:230px;display:flex;flex-direction:column}
+        .line-clamp {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden}
+        </style><main>'''+cards+
+        '<div class="line-clamp" hidden>privateMarker hidden card description</div></main>')
+    baseline = page.locator('main').inner_html()
+
+    def bounds(key):
+        return page.locator('#'+key).evaluate('''el=>{
+            const host=el.querySelector('[data-ft-translation]');
+            return {clamp:getComputedStyle(el).webkitLineClamp, height:el.clientHeight, scroll:el.scrollHeight,
+              text:host?.shadowRoot.textContent, fits:host?.getBoundingClientRect().height>0&&
+                host.getBoundingClientRect().bottom<=el.getBoundingClientRect().bottom+1};
+        }''')
+
+    clipped = bounds('long-card')
+    assert clipped['clamp']=='1' and clipped['scroll']>clipped['height']
+    pop, _ = reader.popup_start(ctx,page,worker,'all')
+    mock.wait(page,lambda:all(bounds(key).get('text')=='译文 '+text for key,text in descriptions.items()),
+              'complete clamped descriptions reached the extension output')
+    sent = [line for batch in mock.batches[start:] for line in batch]
+    assert all(sent.count(text)==1 for text in descriptions.values()), sent
+    dual = {key:bounds(key) for key in descriptions}
+    assert all(row['fits'] and row['clamp']=='none' for row in dual.values()), dual
+    assert pop.set('#pageDisplay','source')=='source'
+    mock.wait(page,lambda:bounds('long-card')['height']==clipped['height'] and
+              bounds('long-card')['clamp']=='1','source mode restores the original line clamp')
+    assert not bounds('long-card')['fits']
+    assert pop.set('#pageDisplay','target')=='target'
+    mock.wait(page,lambda:all(bounds(key)['fits'] for key in descriptions),'target mode shows full translations')
+    assert pop.set('#pageDisplay','dual')=='dual'
+    mock.wait(page,lambda:all(bounds(key)['fits'] for key in descriptions),'dual mode restores full descriptions')
+    assert [line for batch in mock.batches[start:] for line in batch]==sent
+    pop.close()
+    stop(ctx,page,worker)
+    assert page.locator('main').inner_html()==baseline
+    assert bounds('long-card')==clipped
+    page.close()
+    return {'completeDescriptions':len(descriptions),'fullTranslationFits':True,'restoredLineClamp':True,
+            'displaySwitchPosts':0,'restoredDom':True}
+
+
 def inline_preservation(ctx,worker,mock):
     html = """<main>
       <h1 id="heading"><code id="code">privateMarker code-token</code> Explaining the division element
@@ -154,7 +206,7 @@ def inline_preservation(ctx,worker,mock):
     snapshot=page.locator('main').inner_html()
     start=len(mock.batches)
     pop, _=reader.popup_start(ctx,page,worker,'main')
-    mock.wait(page,lambda:pop.eval('!lock && !document.querySelector("#progress").hidden'),'main scope changed')
+    mock.wait(page,lambda:pop.eval('!lock && page.running && !document.querySelector("#stop").hidden'),'main scope changed')
     selectors=['#heading > '+MARK,'#body > '+MARK,'#mixed-inline > [data-ft-mixed]']
     mock.wait(page,lambda:all(page.locator(sel).count()==1 for sel in selectors),'surrounding text restored')
     texts=[text for batch in mock.batches[start:] for text in batch]
@@ -327,7 +379,7 @@ def journal_navigation(ctx,worker,mock):
     <nav id="journal-nav">
       <button type="button">Articles and issues</button>
       <form role="search"><input type="search" placeholder="Search in this journal" value="privateMarker query">
-        <button>privateMarker search action</button></form>
+        <button>Search this journal</button></form>
       <a id="submit" href="#journal-destination">Submit your article
         <svg id="arrow" aria-hidden="true" width="12" height="12"><title>privateMarker icon label</title>
           <path d="M0 0 L10 10"></path></svg></a>
@@ -377,7 +429,8 @@ def journal_navigation(ctx,worker,mock):
     mock.wait(page,lambda:page.evaluate('journalClicks')==1,'original link still activates via Enter')
     sent=[line for rows in mock.batches[start:] for line in rows]
     assert all(sent.count(label)==1 for label in ('Open access','Submit your article','Guide for authors')),sent
-    protected=('Articles and issues','Search in this journal','privateMarker','Do not send complex icon label')
+    assert sent.count('Articles and issues')==1 and sent.count('Search this journal')==1
+    protected=('Search in this journal','privateMarker','Do not send complex icon label')
     assert not any(label in line for label in protected for line in default_text+sent)
     assert page.locator('input[type=search]').input_value()=='privateMarker query'
     assert page.locator('input[type=search]').get_attribute('placeholder')=='Search in this journal'
@@ -386,6 +439,131 @@ def journal_navigation(ctx,worker,mock):
     page.close()
     return {'bodyNavigationPosts':0,'wholePageMastheadAndLinks':3,
             'protectedPosts':0,'originalIconAndKeyboardLink':True,'restoredDom':True}
+
+
+def visible_interface(ctx,worker,mock):
+    url='https://interface.ft-lab.test/library'
+    mock.docs[url]=reader.sheet("""<header>
+    <nav><a href="#body-text">Library catalog entries</a>
+      <a role="button" id="menu" href="#body-text">Browse article collections</a>
+      <div id="menu-items" hidden><button role="menuitem" id="recent">Browse recent periodicals</button></div></nav>
+    <form id="search-form" role="search">
+      <label for="terms"><span>Find publications </span><span>by keyword</span></label>
+      <input id="terms" placeholder="privateMarker filled placeholder">
+      <label for="journal">Journal title query</label><input id="journal">
+      <label for="author">Author name query</label><input id="author">
+      <button id="search" type="submit" name="action" value="privateMarker submit value">
+        <svg id="search-icon" focusable="false" width="16" height="16">
+          <title>privateMarker icon</title><path d="M1 1L12 12"></path></svg>
+        <span aria-hidden="true">privateMarker decorative span</span><span>Search publications</span></button>
+      <input id="filter" type="search" placeholder="Filter indexed collections">
+      <input hidden value="privateMarker hidden value">
+      <ul role="listbox"><li role="option">privateMarker past query suggestion</li></ul>
+    </form></header>
+    <main>
+      <img id="banner" alt="privateMarker image words">
+      <button role="tab" id="carousel">Current featured collection</button>
+      <button id="interactive-icon">Keep the embedded control
+        <svg focusable="false" width="24" height="16"><foreignObject width="24" height="16">
+          <input value="privateMarker nested entry"></foreignObject></svg></button>
+      <h1 id="discover">Explore the scientific library</h1>
+      <svg width="210" height="30"><title>privateMarker SVG title</title>
+        <text id="chart-label" x="2" y="20">Published journals by topic</text></svg>
+      <div role="tablist"><button role="tab">Research papers</button>
+        <button role="tab">Reference books</button></div>
+      <p id="body-text">Ordinary public research prose continues here.</p>
+      <p translate="no">privateMarker protected passage</p>
+      <form id="account-form"><label for="password">privateMarker credential label</label>
+        <input id="password" type="password" placeholder="privateMarker password hint">
+        <button>privateMarker account action</button></form>
+    </main>""")
+    page=ctx.new_page()
+    page.goto(url)
+    page.locator('#terms').fill('privateMarker query')
+    page.locator('#journal').fill('privateMarker journal')
+    page.locator('#author').fill('privateMarker author')
+    page.evaluate("""() => {
+        window.originalFields=[...document.querySelectorAll('form input')];
+        window.originalSearch=document.getElementById('search');
+        window.originalSearchIcon=document.getElementById('search-icon');
+        window.searchSubmissions=0;
+        document.getElementById('menu').addEventListener('click',event=>{
+            event.preventDefault();
+            const list=document.getElementById('menu-items');
+            list.hidden=!list.hidden;
+        });
+        document.getElementById('search-form').addEventListener('submit',event=>{
+            event.preventDefault();
+            window.searchSubmissions++;
+        });
+    }""")
+    snapshot=page.locator('body').inner_html()
+    start=len(mock.batches)
+    page.wait_for_timeout(160)
+    assert len(mock.batches)==start
+    pop=public.popup(ctx,page,worker)
+    pop.scope('all')
+    assert pop.set('#pageSource','auto')=='auto'
+    assert pop.press('#run')
+    translated={
+        '#menu':'Browse article collections',
+        'label[for=terms]':'Find publications by keyword',
+        'label[for=journal]':'Journal title query',
+        'label[for=author]':'Author name query',
+        '#search span:last-child':'Search publications',
+        '#carousel':'Current featured collection',
+        '#chart-label':'Published journals by topic'
+    }
+    def interface_ready():
+        return all(page.locator(sel).text_content().strip()=='译文 '+value for sel,value in translated.items()) and \
+            page.locator('#filter').get_attribute('placeholder')=='译文 Filter indexed collections'
+    mock.wait(page,lambda:interface_ready() and page.locator('#body-text > '+MARK).count()==1,
+              'generic visible texts including controls, search hint and SVG')
+    assert page.locator('div[role=tablist] button').all_inner_texts()==['译文 Research papers','译文 Reference books']
+    assert page.locator('#discover > '+MARK).count()==1
+    assert page.locator('#banner').get_attribute('alt')=='privateMarker image words'
+    sent=[line for rows in mock.batches[start:] for line in rows]
+    assert all(sent.count(value)==1 for value in translated.values()),sent
+    assert 'Filter indexed collections' in sent and not any('privateMarker' in line for line in sent)
+    assert 'Keep the embedded control' not in sent
+    assert page.locator('#search-icon').evaluate('icon=>icon===window.originalSearchIcon')
+    assert page.locator('#search-icon path').count()==1
+    assert page.locator('#search').get_attribute('value')=='privateMarker submit value'
+    assert pop.set('#pageDisplay','target')=='target'
+    assert interface_ready()
+    assert pop.set('#pageDisplay','source')=='source'
+    mock.wait(page,lambda:page.locator('#search span:last-child').inner_text()=='Search publications' and
+              page.locator('#filter').get_attribute('placeholder')=='Filter indexed collections','restore controls and hints')
+    assert pop.set('#pageDisplay','dual')=='dual'
+    mock.wait(page,interface_ready,'resume interface from memory')
+    pop.close()
+    page.locator('#search').click()
+    page.locator('#terms').press('Enter')
+    assert page.evaluate('searchSubmissions')==2
+    assert page.evaluate("""()=>window.originalFields.every((el,i)=>el===document.querySelectorAll('form input')[i])&&
+        originalSearch===document.getElementById('search')""")
+    assert [page.locator('#'+key).input_value() for key in ('terms','journal','author')]==[
+        'privateMarker query','privateMarker journal','privateMarker author']
+    assert [line for rows in mock.batches[start:] for line in rows]==sent
+    assert 'Browse recent periodicals' not in sent
+    menu=page.locator('#menu')
+    menu.click()
+    mock.wait(page,lambda:page.locator('#recent').text_content()=='译文 Browse recent periodicals','opened menu translates')
+    after_menu=[line for rows in mock.batches[start:] for line in rows]
+    assert after_menu==sent+['Browse recent periodicals']
+    menu.press('Enter')
+    mock.wait(page,lambda:page.locator('#recent').text_content()=='Browse recent periodicals','hidden menu restores')
+    menu.press('Enter')
+    mock.wait(page,lambda:page.locator('#recent').text_content()=='译文 Browse recent periodicals','opened menu reuses cache')
+    assert [line for rows in mock.batches[start:] for line in rows]==after_menu
+    menu.press('Enter')
+    stop(ctx,page,worker)
+    assert page.locator('body').inner_html()==snapshot
+    worker.evaluate("chrome.storage.local.remove('ftPageLanguages')")
+    page.close()
+    return {'wholePageScope':True,'interfaceLabelsAndHint':10,'privateOrInputValuePosts':0,
+            'nativeMouseAndKeyboardSubmit':True,'sameFieldsButtonAndIcon':True,'restoredDom':True,
+            'displaySwitchPosts':0,'menuReopenPosts':0}
 
 
 def invalid_path(ctx,worker,mock):
@@ -404,9 +582,11 @@ if __name__=='__main__':
     with public.session() as (ctx,worker,audit):
         audit.engine='microsoft'
         mock=Lab(ctx)
-        result={'chrome':ctx.browser.version,'coverage':coverage(ctx,worker,mock),
+        result={'chrome':ctx.browser.version,'clampedDescriptions':clamped_descriptions(ctx,worker,mock),
+                'coverage':coverage(ctx,worker,mock),
                 'inlinePreservation':inline_preservation(ctx,worker,mock),'targetDisplay':target_display(ctx,worker,mock),
                 'journalNavigation':journal_navigation(ctx,worker,mock),
+                'visibleInterface':visible_interface(ctx,worker,mock),
                 'targetSourceMutation':target_source_mutation(ctx,worker,mock),'scheduling':scroll_lane(ctx,worker,mock)}
         invalid_path(ctx,worker,mock)
         assert audit.ft==audit.violation==mock.blocked==0
