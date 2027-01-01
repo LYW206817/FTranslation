@@ -103,6 +103,8 @@ public static partial class GatewayEndpoints
                 ledger.Reject(reservation.QuotaId);
                 finished = true;
                 diagnostics.RecordGatewayFailure($"upstream_{response.StatusCode}");
+                // 保留兼容接口的状态与正文，用来源标记区分供应商拒绝和 FT 账号失效。
+                context.Response.Headers["X-FT-Error-Origin"] = "upstream";
             }
             return Results.Content(response.Body, "application/json", statusCode: response.StatusCode);
         }

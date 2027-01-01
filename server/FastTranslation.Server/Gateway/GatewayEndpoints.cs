@@ -86,6 +86,8 @@ public static partial class GatewayEndpoints
         var admission = await pool.EnterAsync(userId, context.RequestAborted).ConfigureAwait(false);
         if (admission != PoolAdmission.Entered)
         {
+            // 尚未预留、写入账本或调用上游，客户端可以用同一请求号重试。
+            context.Response.Headers[RequestOutcomeHeaderName] = "not_started";
             return Fail(diagnostics, StatusCodes.Status429TooManyRequests, "rate_limited");
         }
 

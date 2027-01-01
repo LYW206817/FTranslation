@@ -78,6 +78,7 @@ public class GatewayConcurrencyTests : IClassFixture<GatewayFactory>
             // 第一条还卡在上游，占着该账号唯一的并发名额。
             var second = await ChatAsync(client, 10);
             Assert.Equal(HttpStatusCode.TooManyRequests, second.StatusCode);
+            Assert.Equal("not_started", Assert.Single(second.Headers.GetValues("X-FT-Request-Outcome")));
 
             gate.Set();
             (await first).EnsureSuccessStatusCode();

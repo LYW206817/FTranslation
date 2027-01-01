@@ -417,6 +417,7 @@ public class GatewayEndpointTests : IClassFixture<GatewayFactory>
             var response = await ChatAsync(client, 50);
 
             Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.Equal("upstream", Assert.Single(response.Headers.GetValues("X-FT-Error-Origin")));
             var after = await ReadUsageAsync(client);
             Assert.Equal(before.UsedMonthlyChars, after.UsedMonthlyChars);
         }
