@@ -1,0 +1,121 @@
+body {min-height:100dvh}
+body[data-surface=account] .app-bar-inner {max-width:1180px}
+body[data-surface=account] .app-bar {background:transparent;border:0}
+#entry {width:min(100% - 64px,1040px);margin-inline:auto}
+#entry {
+  min-height:calc(100dvh - 118px);padding:35px 0 76px;display:grid;grid-template-columns:1fr minmax(340px,426px);
+  align-items:center;gap:clamp(24px,6vw,90px);
+}
+#entry .auth-form {padding:34px 38px 38px;background:var(--paper);border:1px solid var(--line);border-radius:23px;
+  box-shadow:0 22px 55px -30px light-dark(#20376e30,#0008)}
+.welcome{text-align:center}
+.welcome h1 {font-size:clamp(28px,3vw,39px);letter-spacing:-.045em;line-height:1.4;font-weight:700}
+.welcome p {margin-top:12px;color:var(--muted);font-size:16px}
+.welcome-art {isolation:isolate;position:relative;width:310px;margin:0 auto 34px;height:227px}
+.welcome-art::before {content:"";position:absolute;inset:-48px -20%;z-index:-1;
+  background:radial-gradient(ellipse 38% 48% at 38% 50%,#467dff20,transparent),
+    radial-gradient(ellipse 34% 44% at 66% 56%,#00af9925,transparent)}
+.english-sheet,.chinese-sheet {
+  border-radius:23px;position:absolute;width:146px;height:183px;display:flex;flex-direction:column;align-items:flex-start;
+  color:#fff;box-shadow:inset 1px 2px 1px #ffffff47,0 14px 26px -5px var(--shade);padding:23px 24px 18px;
+}
+.english-sheet {top:12px;left:20px;rotate:-13deg;background:linear-gradient(153deg,#5c8bff,#285ae9 76%);--shade:#1b48b641}
+.chinese-sheet {bottom:11px;right:21px;rotate:10deg;background:linear-gradient(153deg,#1bc5ad,#00968e 76%);--shade:#006d6650}
+.english-sheet span,.chinese-sheet span {font-size:64px;letter-spacing:-.045em;line-height:1.15;font-weight:660;margin-bottom:12px}
+.chinese-sheet span {font-size:54px;line-height:1.37}
+.welcome-art i {display:block;width:100%;height:5px;border-radius:6px;background:#ffffff96;margin-top:9px}
+.welcome-art i:last-child {width:53%}
+.bridge {position:absolute;left:117px;top:88px;border:4px solid #ffffffcf;display:grid;place-items:center;
+  width:72px;height:72px;border-radius:21px;background:white;box-shadow:0 9px 21px #10357432}
+#signOut {font-size:14px;color:var(--muted);border:1px solid var(--line);flex:none}
+#signOut:hover {color:var(--danger)}
+#signOut svg {width:16px}
+#display strong {font-size:18px;overflow-wrap:anywhere}
+#rename {font-size:13px}
+#nameForm {flex-wrap:wrap}
+#nameForm input {flex:1 1 128px}
+#nameForm button {font-size:14px}
+.title-line,.plan-top,.setting,#legacy,.device,.device-id,#display,#nameForm {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.title-line {margin-bottom:22px}
+h1 {font-size:28px;letter-spacing:-.03em;line-height:1.35}
+h1:focus {outline:none}
+h2 {font-size:17px;font-weight:650}
+#updateAccount {color:var(--muted);font-size:14px}
+#updateAccount svg {width:16px}
+#updateAccount[aria-busy=true] svg {animation:sync .9s linear infinite}
+@keyframes sync{to{transform:rotate(1turn)}}
+#feedback {color:var(--teal);margin:-4px 0 16px;font-size:14px}
+#feedback.error {color:var(--danger)}
+.membership,.privacy-settings,#deviceList {background:var(--paper);border:1px solid var(--line);border-radius:16px}
+.membership {overflow:hidden}
+.plan-top {padding:22px 30px;background:linear-gradient(100deg,var(--soft) 8%,var(--wash))}
+.plan-top h2 {color:var(--action);font-size:21px}
+.plan-top p {color:var(--muted);font-size:13px;margin-top:2px}
+.plan-top a {font-size:14px;color:var(--action);background:var(--paper);white-space:nowrap}
+.plan-top svg {width:15px;height:15px}
+.usage-group {display:flex;gap:35px;padding:26px 30px 24px}
+.usage-item {flex:1;min-width:0}
+.usage-item h3 {font-size:14px;font-weight:550}
+.amount {display:flex;align-items:baseline;gap:7px;margin:4px 0 12px}
+.amount strong {font-size:clamp(31px,3.2vw,42px);font-variant-numeric:tabular-nums;letter-spacing:-.04em;line-height:1.25}
+.amount span,.usage-item p,.quota-info,.note,.privacy-settings p,.device p,#deviceSummary {color:var(--muted);font-size:13px}
+.usage-item p {margin-top:9px;font-variant-numeric:tabular-nums}
+progress {appearance:none;width:100%;display:block;overflow:hidden;height:7px;border:none;border-radius:9px;background:var(--quiet)}
+progress::-webkit-progress-bar {background:var(--quiet)}
+progress::-webkit-progress-value {background:var(--blue);border-radius:8px}
+#dayBar::-webkit-progress-value {background:var(--teal)}
+.usage-item.empty strong {color:var(--danger)}
+.quota-info {margin:0 30px;border-top:1px solid var(--line);padding:18px 0 23px;line-height:1.8}
+.privacy-settings,#deviceList {padding:20px 28px}
+.setting {min-height:50px;font-size:14px;flex-wrap:wrap}
+.setting+.setting,.device+.device {border-top:1px solid var(--line)}
+.setting>span {color:var(--muted)}
+.setting strong {font-weight:560;overflow-wrap:anywhere}
+#nameForm,#display {min-width:0;gap:6px}
+#display {justify-content:flex-start}
+#nameForm input {min-width:0;max-width:210px}
+#nameForm button,#rename,#importSaved {flex-shrink:0;padding-inline:10px}
+#rename,#importSaved {color:var(--action)}
+.note {margin-top:17px;line-height:1.7}
+#lastSync {text-align:right}
+.device {min-height:90px}
+.device-id {justify-content:flex-start;min-width:0;gap:15px}
+.device-id>svg {width:30px;height:30px;color:var(--muted)}
+.device strong {font-size:15px;overflow-wrap:anywhere;font-weight:600}
+.device p {margin-top:4px}
+.device>span {flex:none;color:var(--teal);font-size:13px;font-weight:600}
+.device button {flex:none;color:var(--danger);font-size:14px}
+#deviceList {padding-block:6px}
+.privacy-settings p {font-size:14px;line-height:1.85}
+#privacyChoice {font-size:16px;font-weight:600;min-height:38px}
+.privacy-settings h2 {margin:20px 0 5px;padding-top:19px;border-top:1px solid var(--line);font-size:16px}
+#legacy {flex-wrap:wrap;font-size:14px;margin-top:8px}
+#center.guest {max-width:720px;margin:auto;padding:32px 20px}
+#center.guest :is(aside,#updateAccount,#privacyChoice) {display:none}
+#confirmAccount {border:1px solid var(--line);box-shadow:0 16px 60px #112e5224;background:var(--paper);color:var(--ink);padding:26px;border-radius:18px;width:min(400px,90vw)}
+#confirmAccount::backdrop {background:#0e20475c}
+#confirmAccount p {margin:12px 0 22px;color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+#confirmAccount form div {display:flex;justify-content:flex-end;gap:10px}
+@media(max-width:840px){
+  #entry {display:block;max-width:435px;margin:6vh auto;padding:0;min-height:auto}
+  .welcome {display:none}
+}
+@media(max-width:590px){
+  #entry {width:calc(100% - 30px)}
+  #entry .auth-form {padding:22px 19px 26px}
+  .auth-heading h2 {font-size:22px}
+  .usage-group {flex-direction:column;gap:20px;padding:22px 18px}
+  .plan-top,.privacy-settings {padding:16px}
+  .quota-info {margin-inline:18px}
+  .amount {margin-bottom:8px}
+  h1 {font-size:23px}
+  .device-id>svg {display:none}
+  #deviceList {padding-inline:16px}
+  .setting {padding-block:9px;gap:6px}
+  .device {gap:6px}
+  #signOut {font-size:13px;padding:6px 8px}
+  .title-line {margin-bottom:16px}
+  #nameForm {width:100%}
+  #nameForm input {flex:1}
+}
+@media(prefers-reduced-motion:reduce){#updateAccount[aria-busy=true] svg{animation:none}}

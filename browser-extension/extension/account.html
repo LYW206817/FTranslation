@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>账号中心 · Fast Translation</title>
+  <link rel="icon" href="icon-32.png">
+  <link rel="stylesheet" href="tool-theme.css">
+  <link rel="stylesheet" href="tool-shell.css">
+  <link rel="stylesheet" href="account-form.css">
+  <link rel="stylesheet" href="account.css">
+  <link rel="stylesheet" href="tool-forms.css">
+  <link rel="stylesheet" href="options.css">
+  <link rel="stylesheet" href="settings-nav.css">
+  <link rel="stylesheet" href="settings.css">
+  <link rel="stylesheet" href="tool-picker.css">
+</head>
+<body data-surface="account">
+  <header class="app-bar">
+    <div class="app-bar-inner">
+      <div class="ft-wordmark"><img src="icon-64.png" width="32" height="32" alt="">Fast Translation</div>
+      <button id="returnTab" type="button" hidden><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#back"/></svg>返回原网页</button>
+    </div>
+  </header>
+  <script src="tool-theme.js"></script>
+  <section id="accountLoading" class="session-gate">
+    <p role="status">正在读取账号…</p>
+    <button class="commit" id="retryAccount" hidden>重试</button>
+    <button id="forgetAccount" hidden>退出本机登录</button>
+  </section>
+  <main id="entry" hidden>
+    <div class="welcome">
+      <div class="welcome-art" aria-hidden="true">
+        <div class="english-sheet"><span>Aa</span><i></i><i></i><i></i></div>
+        <div class="chinese-sheet"><span>译</span><i></i><i></i><i></i></div>
+        <div class="bridge"><img src="icon-64.png" width="42" height="42" alt=""></div>
+      </div>
+      <h1>在浏览器里继续阅读</h1>
+      <p>网页、文档和视频字幕，随时切换双语对照。</p>
+    </div>
+    <section class="auth-form" id="accountForm" aria-label="账号验证"></section>
+  </main>
+  <main id="center" hidden>
+    <aside class="settings-rail"></aside>
+    <div class="details settings-main">
+      <div class="title-line">
+        <h1 id="accountTitle" tabindex="-1">我的账号</h1>
+        <button id="updateAccount" type="button"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#refresh"/></svg>刷新</button>
+      </div>
+      <p id="feedback" role="status" hidden></p>
+      <section id="usage" aria-labelledby="accountTitle" hidden>
+        <div class="account-summary">
+          <span class="account-avatar" id="avatar" aria-hidden="true"></span>
+          <div class="account-id">
+            <div id="display"><strong id="profileName"></strong><button id="rename">编辑昵称</button></div>
+            <form id="nameForm" hidden>
+              <input id="nickname" maxlength="24" aria-label="昵称" placeholder="输入昵称">
+              <button type="submit" class="commit">保存</button><button type="button" id="cancelRename">取消</button>
+            </form>
+            <p id="address"></p>
+          </div>
+          <button id="signOut"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#exit"/></svg>退出登录</button>
+        </div>
+        <h2 class="section-caption">套餐与额度</h2>
+        <div class="membership">
+          <div class="plan-top">
+            <div><h2 id="tier"></h2><p id="expiry"></p></div>
+            <a href="https://ftranslation.cn/#plans" target="_blank" rel="noreferrer">查看套餐<svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#expand"/></svg></a>
+          </div>
+          <div class="usage-group">
+            <div class="usage-item">
+              <h3>本期共享剩余</h3>
+              <div class="amount"><strong id="monthLeft"></strong><span>字符</span></div>
+              <progress id="monthBar" aria-label="本期共享剩余额度"></progress>
+              <p id="monthTotal"></p>
+            </div>
+            <div id="dayGroup" class="usage-item">
+              <h3>本设备今日剩余</h3>
+              <div class="amount"><strong id="dayLeft"></strong><span>字符</span></div>
+              <progress id="dayBar" aria-label="本设备今日剩余额度"></progress>
+              <p id="dayTotal"></p>
+            </div>
+          </div>
+          <div class="quota-info">
+            <p id="period"></p>
+            <p>FT 官方翻译按等价字符计量，浏览器和客户端共用本期额度。微软、谷歌直连和本机识别不消耗 FT 额度。</p>
+          </div>
+        </div>
+        <p id="lastSync" class="note"></p>
+      </section>
+      <section id="devices" aria-labelledby="accountTitle" hidden>
+        <p id="deviceSummary"></p>
+        <div id="deviceList" hidden></div>
+        <p class="note">每个浏览器配置档占用一个设备名额。移除设备会结束它的登录，重新登录时会再次占用名额。</p>
+      </section>
+      <section id="privacy" aria-labelledby="accountTitle" hidden>
+        <div class="privacy-settings">
+          <div class="setting" id="privacyChoice">
+            <label for="statistics">分享功能使用统计</label>
+            <input id="statistics" type="checkbox" role="switch">
+          </div>
+          <p>开启后，扩展会向 Fast Translation 发送功能名称、翻译服务、扩展版本、结果和耗时。服务端按账号统计使用人数。可在这里随时关闭。</p>
+          <h2>账号和用量</h2>
+          <p>登录时会登记本浏览器的随机设备标识。账号服务核验会话和设备，统计登录、在线状态、FT 官方翻译的扣量和额度不足次数。</p>
+          <h2>翻译内容</h2>
+          <p>你选择的服务会收到需要翻译的文字。图片识别在本机进行。统计只包含使用指标，排除原文、译文、字幕、网址、文件名和截图。</p>
+          <h2>本机收藏</h2>
+          <p>收藏和自动开启字幕的授权按账号保存在本浏览器。重新登录同一账号后可以继续使用。主题、翻译服务和网页设置由这个浏览器共用。</p>
+          <div id="legacy" hidden><span id="legacyCount"></span><button id="importSaved">导入当前账号</button></div>
+        </div>
+      </section>
+    </div>
+  </main>
+  <dialog id="confirmAccount" aria-labelledby="dialogTitle">
+    <form method="dialog">
+      <h2 id="dialogTitle"></h2><p id="dialogHint"></p>
+      <div><button value="cancel" autofocus>取消</button><button class="commit" id="approve" value="confirm"></button></div>
+    </form>
+  </dialog>
+  <script src="account-form.js"></script>
+  <script src="settings-nav.js"></script>
+  <script src="account.js"></script>
+  <script src="settings-shell.js"></script>
+</body>
+</html>
