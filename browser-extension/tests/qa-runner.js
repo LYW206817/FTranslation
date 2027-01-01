@@ -21,14 +21,13 @@ async function waitFor(tab,fn,limit=19200){
 async function account(){
   const email='ft-cc-'+crypto.randomUUID().slice(0,12)+'@example.com';
   const password=crypto.randomUUID()+'9Az!';
-  const res=await api('/api/v1/auth/register','',{email,password,deviceFingerprint:await fingerprint(),deviceName:'FT Chrome QA'});
-  check(res.ok && res.data?.accessToken,'register');
-  const data=res.data;
-  await store.set({token:data.accessToken});
+  check(chrome.runtime.getManifest().host_permissions.includes('http://127.0.0.1/*'),'loopback');
+  const data=await FTAccount.accountMessage({op:'register',email,password},true);
+  check(data.ok && data.signedIn,'register');
   check(data.account.plan==='free' && data.usage.usedMonthlyChars===0,'free-account');
   await report('registered',{owner:data.account.id,available:data.usage.remainingDailyChars});
-  check((await logout()).ok,'register-out');
-  const r=await login(email,password);
+  check((await FTAccount.accountMessage({op:'logout',generation:data.generation},true)).ok,'register-out');
+  const r=await FTAccount.accountMessage({op:'login',email,password},true);
   check(r.ok,'login-'+(r.error||'error'));
   await report('login',{ok:true});
 }
@@ -104,7 +103,7 @@ async function runTest() {
     }
   } catch(e) {await quiet('abort',{error:cleanErr(e)});}
   finally {
-    const result=await serial(logout).catch(()=>({ok:false}));
+    const result=await FTAccount.accountMessage({op:'logout',generation:FTAccount.generation()},true).catch(()=>({ok:false}));
     let local=Object.keys(await chrome.storage.local.get(null)),sess=Object.keys(await chrome.storage.session.get(null));
     await quiet('finished',{logout:result.ok,localOnlyInstall:local.every(k=>k==='installation'),sessionOnlyTimer:sess.every(k=>k==='nextAt'),token:sess.includes('token')});
     clearInterval(keep);

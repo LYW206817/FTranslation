@@ -438,16 +438,22 @@
     return parts.reduce((s,p) => s*60 + Number(p),0);
   }
   function numbered(lines) {
-    return lines.length===1 ? lines[0] : lines.map((t,i) => '[0'+(i+1)+'] '+t).join('\n\n');
+    const prefix = hasNumericCitation(lines) ? '000000' : '0';
+    return lines.length===1 ? lines[0] : lines.map((t,i) => '['+prefix+(i+1)+'] '+t).join('\n\n');
   }
-  function split(raw, n) {
+  function hasNumericCitation(lines) {
+    return lines.some(t => /[\[［]\d{1,4}[\]］]/u.test(t));
+  }
+  function split(raw, n, input = []) {
     if (typeof raw!=='string' || raw.length>12000 || !n || n>8) return null;
     if (n===1) return clean(raw) ? [clean(raw)] : null;
     // FT's MT service may fold line breaks. Require exactly one ordered numeric tag per input.
-    const tags=Array.from(raw.matchAll(/[\[［]([0-9]{2})[\]］]/gu));
+    const citations = hasNumericCitation(input);
+    const marker = citations ? /[\[［](000000[0-9])[\]］]/gu : /[\[［]([0-9]{2})[\]］]/gu;
+    const tags=Array.from(raw.matchAll(marker));
     if (tags.length!==n || clean(raw.slice(0,tags[0].index)) || tags.some((m,i)=>+m[1]!==i+1)) return null;
     const parts=tags.map((m,i)=>clean(raw.slice(m.index+m[0].length,tags[i+1]?.index??raw.length)));
-    return parts.every(p=>p && !/[\[［]\d{1,4}[\]］]/u.test(p)) ? parts : null;
+    return parts.every(p=>p && (citations || !/[\[［]\d{1,4}[\]］]/u.test(p))) ? parts : null;
   }
   // At most one request is built at a time. Keep repeated positions separate.
   function batch(rows,index,at,rate,source,seen,width=4) {

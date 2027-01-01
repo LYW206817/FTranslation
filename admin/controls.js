@@ -70,6 +70,7 @@ const actions = (label, disabled = false, red = false) =>
 const pages = {
   overview: '运营概览',
   site: '官网统计',
+  extension: '浏览器扩展',
   conversion: '用户转化',
   retention: '用户留存',
   orders: '订单处理',

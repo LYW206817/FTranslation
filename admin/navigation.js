@@ -5,6 +5,7 @@ let pageController = null,
 const unavailable = (msg) => `<div class="dataMissing">${sanitize(msg)}${smallAction('refresh', '重新读取')}</div>`;
 
 function stopPage() {
+  extensionStats.stop();
   clearTimeout(hostTimer);
   clearTimeout(queryTimer);
   healthRequest++;
@@ -22,6 +23,7 @@ function resetConsole() {
   pageType = '';
   resetFilters();
   resetGrowth();
+  extensionStats.reset();
   latestPresence = report = usageReport = webReport = siteReport = sitePeriod = null;
   hostReport = diagnosticReport = pageData = profileAccount = null;
   bills = [];
@@ -116,6 +118,7 @@ function paint() {
   }
   const renderer = {
     overview: renderOverview,
+    extension: extensionStats.render,
     conversion: renderConversion,
     retention: renderRetention,
     orders: renderOrders,
@@ -135,6 +138,7 @@ function describeError(error) {
     ${smallAction('refresh', '重新读取', '', 'primary')}</div>`;
 }
 async function fetchPage(type, signal, snapshot, force) {
+  if (type === 'extension') return extensionStats.load(signal);
   if (type === 'overview') return loadOverview(signal, snapshot, force);
   if (type === 'gateway') return loadHealth(signal, force);
   if (type === 'conversion' || type === 'retention') return loadGrowth(signal);
@@ -210,6 +214,7 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (pageType === 'overview') overviewAction(action, value);
+  if (pageType === 'extension') extensionStats.action(action, value);
   if (pageType === 'conversion' || pageType === 'retention') growthAction(action, value);
   if (pageType === 'codes') codeAction(action, value);
   if (pageType === 'gateway') healthAction(action, value);

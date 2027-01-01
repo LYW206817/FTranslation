@@ -170,6 +170,13 @@ test('translation fencing rejects swaps, missing, extra or empty translations',(
   for(const t of ['[02] a\n[01] b','[01] a','[01] a\n[02]   ','[01] a\n[02] b\n[03] c','[01] a [02] c\n[02] b','[01] a\n[01] b']) assert.equal(c.split(t,2),null);
   assert.deepEqual(c.split('单行',1),['单行']);
 });
+test('official batches preserve citations which resemble ordinary sequence markers',()=>{
+  const input=['Alpha [01] and [12]','Beta [1]'];
+  assert.equal(c.numbered(input),'[0000001] Alpha [01] and [12]\n\n[0000002] Beta [1]');
+  assert.deepEqual(c.split('［0000001］甲 [01] 和 [12] [0000002] 乙 [1]',2,input),['甲 [01] 和 [12]','乙 [1]']);
+  assert.equal(c.split('[0000002] 乙 [1] [0000001] 甲 [01]',2,input),null);
+  assert.equal(c.split('[0000001] 甲 [01] [0000002] 乙 [1] [0000003] 丙',2,input),null);
+});
 test('group of four, bounded time, exclude cached/duplicate or wrong direction',()=>{
   const q=Array.from({length:12},(_,i)=>({start:i*3,end:i*3+2,text:'Group '+i}));
   q[1].text=q[2].text;q[3].text='中文示例';

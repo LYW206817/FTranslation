@@ -179,16 +179,6 @@
   controls();
 
 
-  // 部分浏览器刷新页面时会将内层滚动区归零。只恢复字幕与场景的直达链接。
-  if (performance.getEntriesByType('navigation')[0]?.type === 'reload') {
-    window.addEventListener('pageshow', () => requestAnimationFrame(() => {
-      if (!['#how', '#features'].includes(location.hash)) return;
-      if (document.querySelector('.page-scroll')?.scrollTop === 0) {
-        document.getElementById(location.hash.slice(1))?.scrollIntoView({behavior: 'instant', block: 'start'});
-      }
-    }), {once: true});
-  }
-
   // 转发规范地址，避免把预览域名、分享参数或当前锚点带到电脑上。
   const siteUrl = document.querySelector('link[rel="canonical"]').href;
   document.querySelectorAll('.copy-site').forEach((button) => {

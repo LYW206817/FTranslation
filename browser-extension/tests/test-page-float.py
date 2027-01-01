@@ -868,10 +868,9 @@ def verify_tiktok_page_float(ctx, worker, audit):
     ctx.route(explore, lambda route: route.fulfill(content_type='text/html; charset=UTF-8',
                   body='<main><p id="exploreText">Public explore article 605.</p></main>'))
     page.goto(explore)
-    d.tick(page,lambda:float_state(page)=='ready' and not page.locator(FLOAT+'[data-combined]').count(),
-           'a TikTok page without a current player keeps the webpage float')
-    trusted_click(page)
-    d.tick(page,lambda:page.locator('#exploreText '+MAIN).count(),'a TikTok page without media still translates')
+    d.tick(page,lambda:float_state(page)=='translated' and not page.locator(FLOAT+'[data-combined]').count()
+           and page.locator('#exploreText '+MAIN).count(),
+           'same-site navigation keeps translating the webpage without a current player')
     assert not video_grant()
     assert not (network.ft or network.breach or network.blocked or audit.violation)
     page.close()

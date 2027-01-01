@@ -1,15 +1,19 @@
 # Fast Translation 浏览器扩展
 
-Chrome Manifest V3 原型 0.7.3，支持多标签页双语阅读、输入框选区、PDF、图片识别结果，以及 YouTube、哔哩哔哩和 TikTok 的已有字幕翻译。TikTok 支持推荐流和视频详情页。扩展直接加载源码。
+Fast Translation 浏览器扩展 0.7.4，采用 Manifest V3，免费使用，默认微软直连。支持多标签页双语阅读、输入框选区、PDF、图片识别结果，以及 YouTube、哔哩哔哩和 TikTok 的已有字幕翻译。TikTok 支持推荐流和视频详情页。
 
-## 在 Chrome 中试用
+[官网下载与安装说明](https://ftranslation.cn/extension/#install) · [隐私政策](https://ftranslation.cn/extension/privacy.html)
 
-1. 打开 `chrome://extensions/`，开启开发者模式，点击“加载已解压的扩展程序”。
-2. 选择本目录下的 [extension](extension/) 文件夹，其中包含 [manifest.json](extension/manifest.json)。测试脚本和临时联调副本不属于正常扩展。
+## 手动安装或更新
+
+1. 下载官网 ZIP 并解压。Chrome 打开 `chrome://extensions/`，Edge 打开 `edge://extensions/`，开启开发者模式，点击“加载已解压的扩展程序”。
+2. 选择含 `manifest.json` 的解压目录。从源码安装时选择本目录下的 [extension](extension/) 文件夹。更新时把新包解压到原目录，点扩展的重新加载，再刷新正在翻译的标签页。
 3. 点击 FT 图标或按 Alt+Shift+F 打开快捷栏，登录客户端已有账号或点击「注册新账号」。登录后，分别选择原文与译文语言，或点蓝绿声波交换手选的方向。点「翻译此页」开始阅读，点「还原网页」停止。只想查词时可直接开启「划词翻译」。多个标签页可独立使用。
 4. 视频页点播放器里的蓝绿 FT 标识即可开启字幕翻译。YouTube 位于原生 CC 附近，哔哩哔哩位于清晰度前，TikTok 位于当前视频右上角。原生控制栏暂不可用时，FT 会在播放器内显示浮动入口。
 
 如果已加载旧版，请在 `chrome://extensions/` 找到 Fast Translation，点击重新加载，再刷新需要翻译的网页或视频标签页。
+
+从已提交的扩展源码生成分发包时，在仓库根目录运行 `python -B browser-extension/package_release.py <输出目录>`。命令输出 ZIP 的版本、文件数、SHA-256 和源码提交。验收后将同一 ZIP 放到官网 `/dl/` 对应的下载目录。
 
 ## 账号与共享额度
 

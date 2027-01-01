@@ -53,6 +53,11 @@ def create(stage,plan):
         if src.is_file():shutil.copy2(src,stage/src.name)
     for name in ['qa-runner.js','qa-sampler.js']:shutil.copy2(BASE/name,stage/name)
     m=json.loads((stage/'manifest.json').read_text(encoding='utf-8'))
+    m['host_permissions']=['http://127.0.0.1/*' if x=='https://ftranslation.cn/*' else x for x in m['host_permissions']]
+    source=stage/'account-session.js'
+    code=source.read_text(encoding='utf-8')
+    assert "const origin = 'https://ftranslation.cn';" in code
+    source.write_text(code.replace('https://ftranslation.cn','http://127.0.0.1:5214'),encoding='utf-8')
     m['name']='FT Caption Lab QA';m['background']['service_worker']='qa-runner.js'
     for entry in m['content_scripts']:
         if entry.get('world')=='ISOLATED':

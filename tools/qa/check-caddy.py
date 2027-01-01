@@ -45,6 +45,7 @@ def check(binary, temp, backend_port):
         port = sock.getsockname()[1]
     for folder, name in [
         ("fasttranslation", "index.html"), ("fasttranslation", "sitemap.xml"), ("fasttranslation", "assets/site.js"),
+        ("fasttranslation", "extension/index.html"), ("fasttranslation", "extension/privacy.html"),
         ("fasttranslation", "assets/hidden.bak"), ("fasttranslation", "unlisted.txt"),
         ("fasttranslation-admin", "index.html"), ("fasttranslation-updates", "version.json"),
         ("fasttranslation-updates", "v2/version.json"), ("fasttranslation-download", "test.exe"),
@@ -102,6 +103,14 @@ def check(binary, temp, backend_port):
             assert "unsafe-inline" not in policy
             request("/assets/site.js", 200)
             assert request("/sitemap.xml", 200)[0]["Cache-Control"] == "no-cache"
+            for path in ("/extension/", "/extension/privacy.html"):
+                headers, _ = request(path, 200)
+                assert headers["Cache-Control"] == "no-cache"
+                assert "unsafe-inline" not in headers["Content-Security-Policy"]
+                request(path, 200, "HEAD")
+                redirect, _ = request(path, 301, headers={"Host": "www.ftranslation.cn"})
+                assert redirect["Location"] == "https://ftranslation.cn" + path
+            request("/extension/private.txt", 404)
             h, _ = request("/", 301, headers={"Host": "www.ftranslation.cn"})
             assert h["Location"] == "https://ftranslation.cn/", h["Location"]
             h, _ = request("/index.html?from=www", 301, headers={"Host": "www.ftranslation.cn"})

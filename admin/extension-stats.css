@@ -1,0 +1,35 @@
+/* 浏览器扩展沿用运营控制台的筛选、指标和趋势图。 */
+.extFilters{color:var(--sub);font-size:13px}
+.extFilters small{display:flex;align-items:center;gap:6px;margin-left:auto}
+.extFilters .ic{width:15px;height:15px}
+.extView .extTiles{grid-template-columns:repeat(4,minmax(0,1fr))}
+.extView .amount b{overflow-wrap:anywhere;font-size:clamp(22px,2.1vw,30px)}
+.extView .amount{flex-wrap:wrap}
+.extView .growthTrend{min-width:0}
+.extView .growthTrend .dataPlot{height:202px}
+.extSummary{display:flex;flex-direction:column}
+.extFigures{flex:1;display:grid;grid-template-rows:repeat(3,1fr);padding-top:10px}
+.extDetail{display:flex;align-items:center;gap:13px;padding-block:14px}
+.extDetail+.extDetail{border-top:1px solid var(--line)}
+.extDetail .ic{padding:10px;width:38px;height:38px;border-radius:12px;color:var(--blue);background:var(--soft)}
+.extDetail:nth-child(2) .ic{color:#048371;background:#e3f7f3}
+.extDetail:nth-child(3) .ic{color:#b26317;background:#fff3df}
+.extDetail strong{font-size:14px}
+.extDetail small{display:block;margin-top:4px;color:var(--sub)}
+.extDetail b{font-size:22px;margin-left:auto;overflow-wrap:anywhere}
+.extEmpty{color:var(--sub);text-align:center;padding:38px var(--pad) 56px}
+.extView .extTable{min-width:630px}
+.extDimension{display:inline-flex;align-items:center;gap:14px}
+.extDimension .rail{width:92px}
+@media(max-width:1050px){
+  .extView .extTiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:680px){
+  .extFilters{gap:10px}
+  .extFilters small{display:none}
+  .extView .statBox{padding:14px}
+  .extView .growthTrend .dataPlot{height:174px}
+  .extView .extTiles{gap:10px}
+  .extView .fixedNote{font-size:11px}
+  .extDimension .rail{display:none}
+}

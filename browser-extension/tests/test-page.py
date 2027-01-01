@@ -501,7 +501,11 @@ def regress_failed_navigation_heartbeat(ctx,worker,mock):
     first, failed, recovered, other = [LOCAL+'/heartbeat/'+name for name in ('first','failed','recovered','other')]
     mock.docs[failed]=sheet('<main>'+paragraph(472)+'</main>')
     mock.docs[recovered]=sheet('<main>'+paragraph(473)+'</main>')
-    worker.evaluate('''url=>{
+    # This scenario can follow an active reader in the full suite. Give its first
+    # real heartbeat a fresh throttle window, as it has when run on its own.
+    worker.evaluate('''async url=>{
+        await heartbeat?.promise;
+        lastBeat=0;
         globalThis.testHeartbeatCalls=0;
         globalThis.testHeartbeatAlarms=0;
         globalThis.testFailedConnections=0;

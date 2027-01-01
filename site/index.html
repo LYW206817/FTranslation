@@ -29,6 +29,7 @@
   <link rel="preload" as="image" href="https://static.ftranslation.cn/assets/img/main-speech-electro.webp?v=437f969d1295" fetchpriority="high">
   <!-- 在样式表之前同步恢复配色与开场初始状态，沿用同源脚本策略。 -->
   <script src="assets/site-palette.js?v=0a4c86a773f5"></script>
+  <script src="assets/centered/home-reload-355c70cab179.js?v=355c70cab179"></script>
   <script src="assets/opening-init.js?v=125a83ee0350"></script>
   <!-- 样式与脚本均带内容摘要，避免新版页面配到旧缓存资源。 -->
   <link rel="stylesheet" href="assets/site.css?v=9e3901d9a8d0">
@@ -38,23 +39,25 @@
   <link rel="stylesheet" href="assets/site-tones.css?v=e82a273c6be2">
   <link rel="stylesheet" href="assets/centered/studio.css?v=2dc5e53a8937">
   <link rel="stylesheet" href="assets/motion/stage.css?v=2c60c226c10e">
-  <link rel="stylesheet" href="assets/motion/day.css?v=93ee2817d6b7">
+  <link rel="stylesheet" href="assets/motion/day.css?v=16074063e478">
   <link rel="stylesheet" href="assets/centered/layout.css?v=1a2899c1d8ba">
   <link rel="stylesheet" href="assets/centered/experience.css?v=9e0fbde511c5">
   <link rel="stylesheet" href="assets/centered/plans.css?v=5a0dff9732be">
   <link rel="stylesheet" href="assets/centered/story-1151a261b127.css?v=1151a261b127">
   <link rel="stylesheet" href="assets/centered/listen.css?v=2e35bdfd1995">
   <script src="assets/centered/scenes-585ffcb088f1.js?v=585ffcb088f1" defer></script>
-  <script src="assets/centered/site.js?v=9aacd2d01741" defer></script>
+  <script src="assets/centered/site.js?v=b6f594bd39fc" defer></script>
   <script src="assets/studio-2eaed107a345.js?v=2eaed107a345" defer></script>
   <script src="assets/centered/signal.js?v=17395911e525" defer></script>
   <script src="assets/centered/flow.js?v=c85b9038bd13" defer></script>
   <script src="assets/centered/experience.js?v=181aa16217d6" defer></script>
   <script src="assets/centered/story.js?v=55a2d63bac47" defer></script>
+  <link rel="stylesheet" href="assets/centered/home-products-f4021a12a06e.css?v=f4021a12a06e">
 </head>
 <body>
   <a class="skip-link" href="#hero-title">跳到主要内容</a>
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-extension" viewBox="0 0 24 24"><path d="M9 4H4v6a3 3 0 1 1 0 6v4h6a3 3 0 1 1 6 0h4v-6a3 3 0 1 0 0-6V4h-5a3 3 0 1 1-6 0Z"/></symbol>
     <symbol id="i-windows" viewBox="0 0 24 24"><path d="M2 4.5 11 3.3v8H2zm11-1.4L22 2v9.3h-9zM2 13h9v8l-9-1.2zm11 0h9v9.3L13 21z" fill="currentColor" stroke="none"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></symbol>
@@ -93,7 +96,7 @@
       <button class="skip-show" type="button" aria-label="跳过开场动画">跳过开场<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4.5 5.5 15 12 4.5 18.5z" fill="currentColor" stroke="none"/><path d="M18.5 5v14"/></svg></button>
       <header class="nav"><div class="wrap nav-inner">
         <a class="brand" href="#top" aria-label="Fast Translation 首页"><img src="https://static.ftranslation.cn/assets/img/icon.png?v=6853c69dba9a" alt="" width="32" height="32"><span>Fast Translation</span></a>
-        <nav id="primary-nav" aria-label="页面导航"><a href="#how"><span class="nav-long">字幕演示</span><span class="nav-short">演示</span></a><a href="#features"><span class="nav-long">翻译场景</span><span class="nav-short">场景</span></a><a href="#words"><span class="nav-long">单词与复习</span><span class="nav-short">复习</span></a><a href="#look"><span class="nav-long">软件界面</span><span class="nav-short">界面</span></a><a href="#plans">套餐</a><a href="#faq">FAQ</a><a href="https://static.ftranslation.cn/assets/img/contact-wechat.jpg?v=439a8b4c6362" data-contact>联系<span class="nav-long">我们</span></a></nav>
+        <nav id="primary-nav" aria-label="页面导航"><a href="#how"><span class="nav-long">字幕演示</span><span class="nav-short">演示</span></a><a href="/extension/">浏览器扩展</a><a href="#features"><span class="nav-long">翻译场景</span><span class="nav-short">场景</span></a><a href="#words"><span class="nav-long">单词与复习</span><span class="nav-short">复习</span></a><a href="#look"><span class="nav-long">软件界面</span><span class="nav-short">界面</span></a><a href="#plans">套餐</a><a href="#faq">FAQ</a><a href="https://static.ftranslation.cn/assets/img/contact-wechat.jpg?v=439a8b4c6362" data-contact>联系<span class="nav-long">我们</span></a></nav>
         <div class="nav-actions">
           <details class="site-palette enhanced-only">
             <summary aria-label="切换官网配色"><span class="palette-dot" aria-hidden="true"></span><span class="palette-name">配色</span><svg class="icon" aria-hidden="true"><use href="#i-caret"/></svg></summary>
@@ -109,12 +112,18 @@
       </div></header>
       <div class="showcase wrap">
         <div class="hero-copy">
-          <h1 id="hero-title" tabindex="-1">边听边翻<span class="hero-comma">，</span><br><span class="hero-line">随时回看<span class="brand-stop">。</span></span></h1>
-          <p class="hero-lede">网课、会议、视频，实时显示双语字幕。<br>遇到生词，划一下就能查。</p>
+          <h1 id="hero-title" tabindex="-1">世界的声音<span class="hero-comma">，</span><br><span class="hero-line">落在字里行间<span class="brand-stop">。</span></span></h1>
+          <p class="hero-lede">Windows 版翻译电脑声音，浏览器扩展翻译网页和已有字幕。</p>
           <div class="hero-actions">
-            <a class="button primary download-option" href="https://pkg.ftranslation.cn/dl/FastTranslation-1.5.17-Setup.exe"><svg class="icon" aria-hidden="true"><use href="#i-windows"/></svg>免费下载 Windows 版</a>
-            <button class="button primary copy-site" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>复制官网链接</button>
-            <a class="text-action" href="#selection">试试划词翻译<svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+            <div class="hero-product">
+              <a class="button primary download-option" href="https://pkg.ftranslation.cn/dl/FastTranslation-1.5.17-Setup.exe"><svg class="icon" aria-hidden="true"><use href="#i-windows"/></svg>免费下载 Windows 版</a>
+              <button class="button primary copy-site" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>复制官网链接</button>
+              <span>没字幕的视频、直播和会议</span>
+            </div>
+            <div class="hero-product">
+              <a class="button extension-option" href="/extension/"><svg class="icon" aria-hidden="true"><use href="#i-extension"/></svg>了解浏览器扩展</a>
+              <span>有字幕的视频、外文网页</span>
+            </div>
           </div>
           <a class="hero-meta" href="#download">v1.5.17 · 约 53 MB<span>Windows 10 / 11</span></a>
           <p class="handoff" role="status">仅支持 Windows，复制链接到电脑上下载。</p>
@@ -552,6 +561,7 @@
         <h2 id="download-title">下载 Fast Translation</h2>
         <p>Windows 10 1903+ / Windows 11<span class="no-break">（64 位）</span></p>
       </div>
+      <p class="extension-handoff">浏览器端可使用 <a href="/extension/#install">Fast Translation 浏览器扩展</a>。</p>
       <div class="download-options">
       <noscript>请在 Windows 电脑上打开 https://ftranslation.cn/ 下载。</noscript>
         <div class="mobile-transfer">
@@ -566,7 +576,7 @@
     </section>
   </main>
 
-  <footer class="wrap footer"><div><a class="brand" href="#top"><img src="https://static.ftranslation.cn/assets/img/icon.png?v=6853c69dba9a" alt="" width="28" height="28"><span>Fast Translation</span></a><p>让理解随手发生。</p><span>© 2026 Fast Translation（原「译到哪里」）</span></div><div class="footer-links"><a href="https://static.ftranslation.cn/assets/img/contact-wechat.jpg?v=439a8b4c6362" data-contact>联系开发者</a><span>翻译由阿里云百炼提供</span><a href="https://beian.miit.gov.cn/" rel="nofollow">豫ICP备2026058690号</a></div></footer>
+  <footer class="wrap footer"><div><a class="brand" href="#top"><img src="https://static.ftranslation.cn/assets/img/icon.png?v=6853c69dba9a" alt="" width="28" height="28"><span>Fast Translation</span></a><p>让理解随手发生。</p><span>© 2026 Fast Translation（原「译到哪里」）</span></div><div class="footer-links"><a href="/extension/">浏览器扩展</a><a href="/extension/privacy.html">扩展隐私政策</a><a href="https://static.ftranslation.cn/assets/img/contact-wechat.jpg?v=439a8b4c6362" data-contact>联系开发者</a><span>翻译由阿里云百炼提供</span><a href="https://beian.miit.gov.cn/" rel="nofollow">豫ICP备2026058690号</a></div></footer>
   </div>
   <nav class="section-nav enhanced-only" aria-label="分节导航">
     <a href="#top"><span>首页</span></a>

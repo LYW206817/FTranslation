@@ -87,13 +87,13 @@ __DOMAIN__ www.__DOMAIN__ {
 		@wwwPage {
 			host www.__DOMAIN__
 			method GET HEAD
-			path / /index.html /robots.txt /sitemap.xml /favicon.ico /assets/*
+			path / /index.html /extension /extension/ /extension/index.html /extension/privacy.html /robots.txt /sitemap.xml /favicon.ico /assets/*
 		}
 		redir @wwwPage https://__DOMAIN__{uri} 301
 	}
 
 	# 两个摘要分别覆盖现有首页与新版配色初始化脚本。变更脚本时运行 check-caddy.py。
-	@homepage path / /index.html
+	@homepage path / /index.html /extension /extension/ /extension/index.html /extension/privacy.html
 	header @homepage {
 		X-Frame-Options "DENY"
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
@@ -103,12 +103,13 @@ __DOMAIN__ www.__DOMAIN__ {
 	# 静态资源的文件名永远不变，所以让浏览器缓存一年。
 	@immutable {
 		path /assets/*
-		not path /assets/img/*
+		not path /assets/img/* /assets/extension/screens/*
 	}
 	header @immutable Cache-Control "public, max-age=31536000, immutable"
+	header /assets/extension/screens/* Cache-Control "public, max-age=86400"
 
 	# HTML 外壳必须重新校验，否则部署完用户看不到。
-	@document path / /index.html /robots.txt /sitemap.xml
+	@document path / /index.html /extension /extension/ /extension/index.html /extension/privacy.html /robots.txt /sitemap.xml
 	header @document Cache-Control "no-cache"
 
 	header {
@@ -176,7 +177,7 @@ __DOMAIN__ www.__DOMAIN__ {
 		reverse_proxy 127.0.0.1:5080
 	}
 
-	@publicFiles path / /index.html /robots.txt /sitemap.xml /favicon.ico /assets/*
+	@publicFiles path / /index.html /extension /extension/ /extension/index.html /extension/privacy.html /robots.txt /sitemap.xml /favicon.ico /assets/*
 	handle @publicFiles {
 		root * /var/www/fasttranslation
 		file_server

@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN" data-light="day" data-site-tone="classic">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fast Translation 浏览器扩展 · 双语字幕与网页翻译</title>
+  <meta name="description" content="在浏览器里翻译 YouTube、哔哩哔哩和 TikTok 的已有字幕，逐段对照阅读外文网页。查看真实面板、图片识别与 PDF 翻译的操作截图，了解没有字幕时如何使用 Windows 客户端。">
+  <meta name="theme-color" content="#f6faff">
+  <link rel="canonical" href="https://ftranslation.cn/extension/">
+  <link rel="icon" href="/assets/img/icon.png">
+  <script src="/assets/extension/reload-d24726d562ad.js?v=d24726d562ad"></script>
+  <link rel="stylesheet" href="/assets/extension/extension-95f82534bf1f.css?v=95f82534bf1f">
+</head>
+<body>
+<a href="#main" class="skip">跳到主要内容</a>
+<div class="hero" id="top">
+  <div class="signal-field" aria-hidden="true"><div class="print"></div><canvas id="signal"></canvas></div>
+  <header class="site-head wrap">
+    <a class="wordmark" href="/"><img src="/assets/img/icon.png" alt="" width="33" height="33">Fast Translation</a>
+    <nav id="nav" aria-label="官网导航">
+      <a href="/">桌面版</a><a href="#top" aria-current="page">浏览器扩展</a><a href="#demo">视频字幕</a><a href="#reading">网页与文件</a><a href="#start-here">面板与设置</a><a href="#install">安装</a><a href="#faq">FAQ</a>
+    </nav>
+    <div class="right">
+      <details id="palette" class="palette">
+        <summary aria-label="切换官网配色"><span class="tone"></span><span class="color-label">配色</span><svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+        <div class="palette-list">
+          <button data-tone="classic" type="button" aria-pressed="true"><span class="tone"></span>闪电蓝与雾光紫</button>
+          <button data-tone="bolt-lake" type="button" aria-pressed="false"><span class="tone"></span>闪电蓝与湖青</button>
+          <button data-tone="blue" type="button" aria-pressed="false"><span class="tone"></span>闪电蓝与淡紫</button>
+        </div>
+      </details>
+      <a href="/#download" class="win" aria-label="获取 Windows 版"><svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 4.5 11 3.3v8H2zm11-1.4L22 2v9.3h-9zM2 13h9v8l-9-1.2zm11 0h9v9.3L13 21z" fill="currentColor" stroke="none"/></svg> Windows 版</a>
+      <button class="hamburger" id="menu" type="button" aria-expanded="false" aria-controls="nav" aria-label="展开导航"><svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18M3 17h18"/></svg></button>
+    </div>
+  </header>
+
+<div id="main" class="intro" tabindex="-1">
+    <h1>双语看视频<span class="comma">，</span><span class="emphasis">对照读网页<span class="dot">。</span></span></h1>
+    <div class="actions"><a href="#install" class="btn"><svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.2 5.5a2.7 2.7 0 1 1 5.1 0H18a1 1 0 0 1 1 1v3.6a2.7 2.7 0 1 1 0 5.1V19a1 1 0 0 1-1 1h-4.1a2.7 2.7 0 1 0-4.6 0H5a1 1 0 0 1-1-1v-4.1a2.7 2.7 0 1 0 0-4.6V6.5a1 1 0 0 1 1-1z"/></svg><span>扩展安装指南</span></a><button type="button" class="quiet" data-photo="youtube" data-guide-open="1" id="video-help" aria-haspopup="dialog">字幕怎么开 <svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></button></div>
+  </div>
+<section class="stage video" id="demo" aria-label="视频字幕" data-deck="video">
+
+<div class="choices"><div class="scene-tabs" role="tablist" aria-label="视频字幕"><button type="button" data-choice="0" id="video-tab-0" role="tab" aria-selected="true" tabindex="0" aria-controls="video-view-0" aria-label="YouTube">YouTube</button><button type="button" data-choice="1" id="video-tab-1" role="tab" aria-selected="false" tabindex="-1" aria-controls="video-view-1" aria-label="哔哩哔哩">哔哩哔哩</button><button type="button" data-choice="2" id="video-tab-2" role="tab" aria-selected="false" tabindex="-1" aria-controls="video-view-2" aria-label="TikTok">TikTok</button></div><button class="dial" type="button" aria-controls="video-items" aria-label="播放视频字幕轮播">
+<svg viewBox="0 0 28 28" aria-hidden="true"><circle class="base" cx="14" cy="14" r="12"/><circle class="progress" cx="14" cy="14" r="12" pathLength="1" transform="rotate(-90 14 14)"/><path class="play" d="M11 8.7 19.5 14 11 19.3Z"/><path class="pause" d="M10.3 9.5h2.5v9h-2.5zm4.9 0h2.5v9h-2.5z"/></svg></button></div>
+<div class="frames" id="video-items"><div id="video-view-0" class="frame chosen" aria-labelledby="video-tab-0" role="tabpanel" aria-hidden="false"><div class="video-frame"><button type="button" class="photo" data-photo="youtube" data-index="0" aria-label="放大YouTube实拍"><img data-still="youtube-life" alt="底栏的蓝绿色图标是 FT。点它旁边的小箭头，打开字幕翻译面板。" decoding="async" fetchpriority="high"></button></div></div>
+<div id="video-view-1" class="frame" aria-labelledby="video-tab-1" role="tabpanel" aria-hidden="true" inert><div class="video-frame"><button type="button" class="photo" data-photo="walk" data-index="0" aria-label="放大哔哩哔哩实拍"><img data-still="bilibili-dual" alt="在底栏「自动」左侧找到 FT，点图标旁的小箭头打开面板。" decoding="async"></button></div></div>
+<div id="video-view-2" class="frame" aria-labelledby="video-tab-2" role="tabpanel" aria-hidden="true" inert><div class="video-frame"><button type="button" class="photo" data-photo="tiktok" data-index="0" aria-label="放大TikTok实拍"><img data-still="tiktok-dual" alt="点右上角 FT 旁的小箭头展开面板。FT 双语字幕在面板下方，底部单行英文由 TikTok 提供。" decoding="async"></button></div></div></div></section>
+</div>
+<nav class="rail" aria-label="页面目录"><a href="#top" aria-label="视频字幕" title="视频字幕"></a><a href="#reading" aria-label="网页与文件" title="网页与文件"></a><a href="#start-here" aria-label="面板与设置" title="面板与设置"></a><a href="#install" aria-label="安装指南" title="安装指南"></a><a href="#faq" aria-label="常见问题" title="常见问题"></a></nav>
+<main class="body-wrap">
+<section class="stage read" id="reading" aria-label="网页与文件" data-deck="read">
+<span id="more" aria-hidden="true" class="anchor"></span><h2>网页与文件</h2>
+<div class="choices"><div class="scene-tabs" role="tablist" aria-label="网页与文件"><button type="button" data-choice="0" id="read-tab-0" role="tab" aria-selected="true" tabindex="0" aria-controls="read-view-0" aria-label="网页翻译"><span class="wide-label">网页翻译</span><span class="tiny-label">网页</span></button><button type="button" data-choice="1" id="read-tab-1" role="tab" aria-selected="false" tabindex="-1" aria-controls="read-view-1" aria-label="划词翻译"><span class="wide-label">划词翻译</span><span class="tiny-label">划词</span></button><button type="button" data-choice="2" id="read-tab-2" role="tab" aria-selected="false" tabindex="-1" aria-controls="read-view-2" aria-label="输入框翻译"><span class="wide-label">输入框翻译</span><span class="tiny-label">输入</span></button><button type="button" data-choice="3" id="read-tab-3" role="tab" aria-selected="false" tabindex="-1" aria-controls="read-view-3" aria-label="图片翻译"><span class="wide-label">图片翻译</span><span class="tiny-label">图片</span></button><button type="button" data-choice="4" id="read-tab-4" role="tab" aria-selected="false" tabindex="-1" aria-controls="read-view-4" aria-label="PDF 翻译"><span class="wide-label">PDF 翻译</span><span class="tiny-label">PDF</span></button></div><button class="dial" type="button" aria-controls="read-items" aria-label="播放网页与文件轮播">
+<svg viewBox="0 0 28 28" aria-hidden="true"><circle class="base" cx="14" cy="14" r="12"/><circle class="progress" cx="14" cy="14" r="12" pathLength="1" transform="rotate(-90 14 14)"/><path class="play" d="M11 8.7 19.5 14 11 19.3Z"/><path class="pause" d="M10.3 9.5h2.5v9h-2.5zm4.9 0h2.5v9h-2.5z"/></svg></button></div>
+<div class="frames" id="read-items"><div id="read-view-0" class="frame chosen" aria-labelledby="read-tab-0" role="tabpanel" aria-hidden="false"><div class="scene-image"><button type="button" class="photo" data-photo="pages" data-index="1" aria-label="放大网页翻译实拍"><img data-still="web-earth-dual" alt="FT 在 NASA 的英文标题和短句下方显示中文" decoding="async"></button></div><div class="scene-copy"><h3>原文还在，译文就在下一行<span class="dot">。</span></h3><p>在 FT 面板点「翻译此页」，逐段对照阅读，随时切回原文。</p><button class="text-link see-guide" type="button" data-photo="pages" data-index="1" data-guide-open="1">查看操作步骤 <svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></button></div></div>
+<div id="read-view-1" class="frame" aria-labelledby="read-tab-1" role="tabpanel" aria-hidden="true" inert><div class="scene-image"><button type="button" class="photo" data-photo="pick" data-index="1" aria-label="放大划词翻译实拍"><img data-still="word-result" alt="FT 在原网页上弹出翻译卡片，所选短语用黄色标出。" decoding="async"></button></div><div class="scene-copy"><h3>选中一句，就地看懂<span class="dot">。</span></h3><p>遇到生词或长句，选中文字再点「翻译」，不用离开正在读的页面。</p><button class="text-link see-guide" type="button" data-photo="pick" data-index="1" data-guide-open="1">查看操作步骤 <svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></button></div></div>
+<div id="read-view-2" class="frame" aria-labelledby="read-tab-2" role="tabpanel" aria-hidden="true" inert><div class="scene-image"><button type="button" class="photo" data-photo="input" data-index="0" aria-label="放大输入框翻译实拍"><img data-still="input-preview" alt="英文仍在输入框，卡片里可以复制译文或确认替换。" decoding="async"></button></div><div class="scene-copy"><h3>先看译文，再决定替换<span class="dot">。</span></h3><p>在输入框里选中原文，确认译文合适后再替换。</p><button class="text-link see-guide" type="button" data-photo="input" data-index="0" data-guide-open="1">查看操作步骤 <svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></button></div></div>
+<div id="read-view-3" class="frame" aria-labelledby="read-tab-3" role="tabpanel" aria-hidden="true" inert><div class="scene-image"><button type="button" class="photo" data-photo="image" data-index="2" aria-label="放大图片翻译实拍"><img data-still="image-translated" alt="选中第一段后，左侧原图框出标题，右侧按顺序显示 7 段双语。" decoding="async"></button></div><div class="scene-copy"><h3>看图，也能读懂图里的字<span class="dot">。</span></h3><p>选择一张英文图片，先识别文字，再逐段翻译。点一下译文，就能找到原图中的位置。</p><button class="text-link see-guide" type="button" data-photo="image" data-index="2" data-guide-open="1">查看操作步骤 <svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></button></div></div>
+<div id="read-view-4" class="frame" aria-labelledby="read-tab-4" role="tabpanel" aria-hidden="true" inert><div class="scene-image"><button type="button" class="photo" data-photo="pdf" data-index="2" aria-label="放大PDF 翻译实拍"><img data-still="pdf-translated" alt="点「翻译本页」后，左边保留图文版式，右边按段对照。" decoding="async"></button></div><div class="scene-copy"><h3>左边看原页，右边读译文<span class="dot">。</span></h3><p>在浏览器里打开本地 PDF，翻译当前页。点右侧段落，就能定位到原文。</p><button class="text-link see-guide" type="button" data-photo="pdf" data-index="2" data-guide-open="1">查看操作步骤 <svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></button></div></div></div></section>
+<section class="stage guide" id="start-here" aria-label="面板与设置" data-deck="guide" data-manual>
+<h2>面板与设置</h2>
+<div class="choices"><div class="scene-tabs" role="tablist" aria-label="面板与设置"><button type="button" data-choice="0" id="guide-tab-0" role="tab" aria-selected="true" tabindex="0" aria-controls="guide-view-0" aria-label="主面板">主面板</button><button type="button" data-choice="1" id="guide-tab-1" role="tab" aria-selected="false" tabindex="-1" aria-controls="guide-view-1" aria-label="快捷设置">快捷设置</button><button type="button" data-choice="2" id="guide-tab-2" role="tab" aria-selected="false" tabindex="-1" aria-controls="guide-view-2" aria-label="设置中心">设置中心</button></div></div>
+<div class="frames" id="guide-items"><div id="guide-view-0" class="frame chosen" aria-labelledby="guide-tab-0" role="tabpanel" aria-hidden="false"><div class="scene-image"><button type="button" class="photo" data-photo="panel" data-index="0" aria-label="放大主面板实拍"><img data-still="panel" alt="工具栏面板里可以选语言、翻译此页、开启字幕和打开文件" decoding="async"></button></div><div class="scene-copy"><h3>从工具栏上的 FT 开始<span class="dot">。</span></h3><p>登录后选好语言。读文章点「翻译此页」，看视频打开「视频字幕」。</p><button class="text-link see-guide" type="button" data-photo="panel" data-index="0" data-guide-open="1">查看使用方法 <svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></button></div></div>
+<div id="guide-view-1" class="frame" aria-labelledby="guide-tab-1" role="tabpanel" aria-hidden="true" inert><div class="scene-image"><button type="button" class="photo" data-photo="panel" data-index="1" aria-label="放大快捷设置实拍"><img data-still="panel-settings" alt="点齿轮后，可分别选择翻译服务并进入全部设置" decoding="async"></button></div><div class="scene-copy"><h3>常用选项，点齿轮就能改<span class="dot">。</span></h3><p>为网页、划词、输入框和视频字幕选择翻译服务，也可以切换界面外观。</p><button class="text-link see-guide" type="button" data-photo="panel" data-index="1" data-guide-open="1">查看使用方法 <svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></button></div></div>
+<div id="guide-view-2" class="frame" aria-labelledby="guide-tab-2" role="tabpanel" aria-hidden="true" inert><div class="scene-image"><button type="button" class="photo" data-photo="settings" data-index="0" aria-label="放大设置中心实拍"><img data-still="center-general" alt="调整网页语言、界面外观、阅读方式和默认翻译范围。" decoding="async"></button></div><div class="scene-copy"><h3>按自己的习惯翻译<span class="dot">。</span></h3><p>从齿轮菜单进入「全部设置」，调整阅读方式、字幕语言和快捷键。</p><button class="text-link see-guide" type="button" data-photo="settings" data-index="0" data-guide-open="1">浏览设置中心 <svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></button></div></div></div></section>
+<section class="compact install" id="install" aria-labelledby="install-title">
+    <div class="setup-copy">
+     <h2 id="install-title">安装浏览器扩展<span class="dot">。</span></h2>
+     <p>扩展免费使用，默认使用微软翻译直连。登录 Fast Translation 账号后即可开始翻译。手动选用 FT 官方翻译时，与桌面版共用额度。</p>
+     <a href="/extension/privacy.html" class="inline-link">浏览器扩展隐私政策</a>
+     <a class="text-link" href="/#plans">查看套餐与额度 <svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></a>
+    </div>
+    <div class="howto">
+      <div class="switch" role="group" aria-label="选择进度">
+        <button type="button" data-guide="get" aria-pressed="true" aria-controls="get">还没安装</button>
+        <button type="button" data-guide="start" aria-pressed="false" aria-controls="start">已经安装</button>
+      </div>
+      <div id="get">
+        <div class="install-download">
+        <a class="btn" href="/dl/FastTranslation-Extension-0.7.4.zip" download>下载浏览器扩展 ZIP</a>
+        <p class="download-label">v0.7.4 · 免费扩展，适用于电脑上的 Chrome 和 Edge。下载后需解压并手动加载。</p>
+        <details class="load-guide" open><summary>手动安装步骤 <svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><ol>
+          <li>将 ZIP 解压到一个固定文件夹。</li>
+          <li>Chrome 打开 <span class="address">chrome://extensions/</span>，Edge 打开 <span class="address">edge://extensions/</span>。</li>
+          <li>开启「开发者模式」，点「加载已解压的扩展程序」。</li>
+          <li>选择解压后包含 <code>manifest.json</code> 的文件夹。在浏览器工具栏固定 FT 图标。</li>
+        </ol></details>
+        </div>
+        <button class="text-link" id="after-install" type="button">安装后怎么用 <svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></button>
+      </div>
+      <div id="start" hidden>
+        <h3>第一次用，从这里开始</h3>
+        <ol>
+          <li>点浏览器工具栏里的 FT 图标。选择<button class="inline-link" type="button" data-photo="panel" data-index="4">登录或注册</button>，可用已有客户端账号。</li>
+          <li>打开有可用字幕的视频，在播放器中点 FT 旁边的箭头，选「双语」，点「开启字幕翻译」。</li>
+          <li>读外文网页时，按 <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>F</kbd> 打开快捷栏，点「翻译此页」。</li>
+        </ol>
+        <a href="#start-here" class="text-link">看面板和设置 <svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></a>
+      </div>
+    </div>
+  </section>
+
+<section class="compact faq" id="faq" aria-labelledby="faq-title">
+ <h2 id="faq-title">常见问题</h2>
+ <div>
+  <details id="voice"><summary>视频没有字幕怎么办？</summary><p>用 Windows 客户端翻译电脑声音。在「语音」中选择「系统声音」和「实时同传」，再点「开始翻译」。<a href="/#how">查看同传演示</a> · <a href="/#download">获取 Windows 版</a></p></details>
+  <details><summary>在哪里打开视频字幕翻译？</summary><p>YouTube 和哔哩哔哩的 FT 图标在播放器底栏，TikTok 在右上角。点小箭头选好语言和双语模式，点「开启字幕翻译」。请停留在当前标签页，确保能看到平台原字幕。</p></details>
+  <details><summary>怎样还原翻译过的网页？</summary><p>打开浏览器工具栏上的 FT 面板，点「还原网页」。<button class="inline-link" data-photo="panel" data-index="2" type="button">看按钮位置</button></p></details>
+  <details><summary>翻译时会发送哪些内容？</summary><p>在线翻译会把待译内容交给你选择的服务。图片识别在本机完成。扩展不会把视频字幕写入浏览历史。详情请见<a href="/extension/privacy.html">隐私政策</a>。</p></details>
+  <details><summary>这些图片是实际使用效果吗？</summary><p>视频取自 Chrome 中运行的 FT。主面板、设置中心使用测试账号，头像和额度是示例。网页来自 NASA 和 IANA，图片与 PDF 来自练习文件。页面轮播的是实拍图。</p></details>
+  <details><summary>扩展和客户端怎样共用额度？</summary><p>用同一账号登录，套餐和本期余额共享。使用 FT 官方翻译按实际用量扣除额度，微软、谷歌直连、平台双轨及本机识别不扣 FT 额度。免费档有每台设备的日额度，浏览器配置档也会占用设备名额。</p></details>
+ </div>
+</section>
+<div class="finish" id="desktop">
+  <h2>没有字幕？试试实时同传<span class="dot">。</span></h2>
+  <a class="text-link" href="/#how">用 Windows 版翻译电脑声音 <svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M13 5l7 7-7 7"/></svg></a>
+</div></main>
+<footer class="wrap"><a class="wordmark" href="/"><img src="/assets/img/icon.png" alt="" width="28" height="28">Fast Translation</a><div><a href="/">返回官网</a><a href="/extension/privacy.html">隐私政策</a><a href="#top">回到顶部</a></div></footer>
+<dialog id="lightbox" aria-labelledby="light-title" aria-describedby="light-description">
+  <div class="light-bar">
+    <div><h3 id="light-title"></h3><span id="light-count"></span></div>
+    <button type="button" id="steps-toggle" aria-expanded="false" aria-controls="steps-panel">步骤</button>
+    <button type="button" id="scale" aria-pressed="false"><svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M9 20H4v-5M20 15v5h-5"/></svg><span>放大查看</span></button>
+    <button type="button" id="close" aria-label="关闭大图" autofocus><svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
+  </div>
+  <div id="steps-panel" hidden><ol></ol></div><div id="pan" tabindex="0" aria-label="图片浏览区"><img id="big" alt=""></div>
+  <div id="jump-row" aria-label="切换操作实拍" role="group"></div><div class="light-foot">
+    <button type="button" id="prev" aria-label="上一张"><svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
+    <p id="light-description" aria-live="polite" aria-atomic="true"></p>
+    <button type="button" id="next" aria-label="下一张"><svg class="ii" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
+  </div>
+</dialog>
+<script src="/assets/centered/signal.js?v=17395911e525" defer></script>
+
+
+<script src="/assets/extension/extension-a8ab19381e9f.js?v=a8ab19381e9f" defer></script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Fast Translation · 网页与双语字幕",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "description": "翻译网页、选中文字、输入框、PDF 和图片识别结果，并为 YouTube、B 站和 TikTok 预译已有字幕。支持多语种，字幕不写历史。",
   "permissions": [
     "storage",

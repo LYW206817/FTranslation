@@ -32,7 +32,7 @@ async function officialTranslation(run, feature, lines, sequence, target, signal
   if (!result.ok) return fail(gatewayErrors[result.error] || result.error);
   const reply = result.data?.choices?.[0];
   const raw = reply?.message?.content;
-  const out = reply?.finish_reason === 'stop' && core.split(raw,lines.length);
+  const out = reply?.finish_reason === 'stop' && core.split(raw,lines.length,lines);
   // 网关已返回成功，即使译文无法对齐，本批也可能已扣量。所有入口都须终止自动拆批和重试。
   if (!out || out.some(t => t.length > 6000)) return fail('charged-format');
   return {ok:true, out, chars:text.length, ms:Math.round(performance.now() - start),

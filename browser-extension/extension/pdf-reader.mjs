@@ -672,6 +672,10 @@ if(query.has('import')){
     const result=await send('pdf-read-web');
     history.replaceState(null,'',location.pathname);
     if(!result.ok)throw Error(result.error);
-    return Uint8Array.fromBase64(result.data);
+    if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(result.data);
+    const binary = atob(result.data);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
   },'网页 PDF');
 }
