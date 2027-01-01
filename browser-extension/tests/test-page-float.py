@@ -7,6 +7,8 @@ import tempfile
 from time import monotonic
 from urllib.parse import urlsplit
 
+import account_fixture
+
 BASE = Path(__file__).resolve().parent
 EXTENSION = BASE.parent / 'extension'
 spec = importlib.util.spec_from_file_location('page_checks', BASE / 'test-page.py')
@@ -116,7 +118,7 @@ def quiet(lab, page, before, ms=440):
 def open_float_toggle(ctx, worker, page, enabled):
     page.bring_to_front()
     pop=public.popup(ctx,page,worker)
-    assert pop.press('#more')
+    assert pop.press('#settings') and pop.press('#more')
     assert pop.eval(f"document.querySelector('button#floatToggle').getAttribute('aria-pressed')==='{str(enabled).lower()}'")
     return pop
 
@@ -131,7 +133,7 @@ def default_without_permission(ctx, worker, lab):
     assert not page.locator(FLOAT).count() and active_pages(worker)==[]
     # 原包仍能沿工具栏 activeTab 授权进入当前页的立即翻译。
     pop=public.popup(ctx,page,worker)
-    assert pop.press('#runFast')
+    assert pop.press('#shortcuts') and pop.press('#runFast')
     lab.wait(page,lambda:page.locator(MAIN).count()==1,'ungranted package popup fast translation')
     assert not host_permission(worker)
     fast=lab.summary()
@@ -272,6 +274,65 @@ def verify_navigation(ctx,worker,lab):
 
 
 
+def drag(page,start,dx,dy,cancel=False):
+    x,y=start
+    page.mouse.move(x,y)
+    page.mouse.down()
+    page.mouse.move(x+dx,y+dy,steps=8)
+    if cancel:
+        page.keyboard.press('Escape')
+    page.mouse.up()
+    page.wait_for_timeout(160)
+
+
+def verify_float_position(ctx,worker,lab):
+    before=len(lab.batches)
+    page=open_doc(ctx,lab,'https://'+HOST+'/position','<main><p>This example must stay untranslated.</p></main>')
+    lab.wait(page,lambda:float_state(page)=='ready','float ready for drag')
+    box=lambda:page.locator(FLOAT).bounding_box()
+    center=lambda b:(b['x']+b['width']/2,b['y']+b['height']/2)
+    def at_right(b):
+        return abs(b['x']+b['width']-page.evaluate("document.documentElement.clientWidth"))<1
+
+    start=box()
+    assert at_right(start)
+    drag(page,center(start),-233,103)
+    moved=box()
+    assert at_right(moved) and abs(moved['y']-start['y']-103)<2
+    # 取消跨边拖动时留在原侧，放手后才保存新一侧。
+    across=80-moved['x']
+    drag(page,center(moved),across,-140,cancel=True)
+    assert box()==moved and float_state(page)=='ready'
+    drag(page,center(moved),across,-140)
+    left=box()
+    assert left['x']==0 and abs(left['y']-moved['y']+140)<2
+    saved=worker.evaluate("async()=>(await chrome.storage.local.get('ftPageFloatPosition')).ftPageFloatPosition")
+    assert set(saved)=={'x','y'} and saved['x']==0 and 0<=saved['y']<=1
+    page.reload()
+    lab.wait(page,lambda:float_state(page)=='ready' and box()==left,'float dock survives reload')
+    page.set_viewport_size({'width':360,'height':300})
+    small=box()
+    assert small['x']==0 and abs(small['y']-(8+saved['y']*(300-16-small['height'])))<1
+    drag(page,center(small),32,15)
+    assert box()['x']==0 and abs(box()['y']-small['y']-15)<2
+    page.keyboard.press('ArrowRight')
+    assert at_right(box())
+    y=box()['y']
+    page.keyboard.press('ArrowUp')
+    assert at_right(box()) and abs(box()['y']-y+10)<2
+    page.keyboard.press('ArrowLeft')
+    assert box()['x']==0
+    # 先前版本的自由坐标按最近一侧恢复，避免旧浮标停在正文里。
+    worker.evaluate("()=>chrome.storage.local.set({ftPageFloatPosition:{x:0.71,y:0.5}})")
+    lab.wait(page,lambda:at_right(box()) and abs(box()['y']+box()['height']/2-150)<1,'previous coordinates docked')
+    page.keyboard.press('Home')
+    assert at_right(box()) and abs(box()['y']-135)<1
+    quiet(lab,page,before)
+    assert float_state(page)=='ready' and not active_pages(worker)
+    page.close()
+    return {'noToggleOnDrag':True,'dockBothEdges':True,'restoreLegacy':True,'restored':True,'keyboardMove':True,'escapeCancelled':True}
+
+
 def verify_short_page_keyboard(ctx,worker,lab):
     beginning=len(lab.batches)
     body=('<main><p id="short-first">Public short page starts with this visible line.</p>'
@@ -331,6 +392,154 @@ def verify_concurrency(ctx,worker,lab):
     return pages, {'peak':lab.peak,'perTabPeak':dict(lab.page_peaks),**lab.summary(count_before)}
 
 
+def recovery_tabs(ctx, worker, lab):
+    first, second = [open_doc(ctx, lab, f'https://{HOST}/recovery-{tag}',
+                              f'<main><p id="sample">Public recovery sample {tag} about a garden.</p></main>')
+                     for tag in ('first', 'second')]
+    enable_fixture(settings_page(ctx, worker), worker, first)
+    return first, second
+
+
+def verify_switch_recovery(ctx, worker, lab):
+    first, second = recovery_tabs(ctx, worker, lab)
+    for page in (first, second):
+        trusted_click(page)
+        lab.wait(page, lambda: float_state(page) == 'translated' and page.locator(MAIN).is_visible(),
+                 'translate each tab through the float')
+        page.evaluate("globalThis.ftTestSwitchNode=document.querySelector('#sample')")
+    sent = len(lab.batches)
+    first.bring_to_front()
+    popup=public.popup(ctx,first,worker)
+    assert popup.set('#pageDisplay','target')=='target'
+    font=lambda: first.locator('#sample').evaluate('node=>getComputedStyle(node).fontSize')
+    lab.wait(first, lambda: font()=='0px', 'toolbar starts with target-only display')
+    worker.evaluate('''() => {
+        const send=chrome.tabs.sendMessage.bind(chrome.tabs);
+        globalThis.ftTestFloatToggles=0;
+        chrome.runtime.onMessage.addListener(message=>{
+            if(message.op==='float-toggle')globalThis.ftTestFloatToggles++;
+        });
+        chrome.tabs.sendMessage=(tab,message,...args)=>{
+            if(message.op!=='page-display')return send(tab,message,...args);
+            chrome.tabs.sendMessage=send;
+            globalThis.ftTestHeldDisplayDeadline=message.deadline;
+            globalThis.ftTestProbeHeldDisplay=()=>send(tab,message,...args);
+            return new Promise((resolve,reject)=>{
+                globalThis.ftTestDeliverFloat=()=>send(tab,message,...args).then(value=>{
+                    resolve(value);return value;
+                },reject);
+            });
+        };
+    }''')
+    assert popup.set('#pageDisplay','dual')=='dual'
+    lab.wait(first, lambda: worker.evaluate("typeof globalThis.ftTestDeliverFloat==='function'"),
+             'toolbar display command holds the shared queue')
+    popup.close()
+    for state in ('paused','translated'):
+        for page in (second,first):
+            trusted_click(page)
+            lab.wait(page, lambda: float_state(page)==state and page.locator(MAIN).is_visible()==(state=='translated'),
+                     'each float switches while the shared queue is still waiting', 1400)
+            if page is first:
+                assert (font()=='0px')==(state=='translated')
+    assert worker.evaluate('Date.now()<ftTestHeldDisplayDeadline')
+    assert worker.evaluate('ftTestFloatToggles')==0, 'cached display changes go directly to the reader'
+    assert worker.evaluate('globalThis.ftTestProbeHeldDisplay()')=={'ok': False}, 'a newer local click wins before timeout'
+    assert worker.evaluate('Date.now()<ftTestHeldDisplayDeadline')
+    lab.wait(first, lambda: worker.evaluate('Date.now()>=ftTestHeldDisplayDeadline'), 'toolbar fallback expires')
+    assert worker.evaluate('globalThis.ftTestDeliverFloat()')=={'ok': False}
+    assert font()=='0px', 'late toolbar command cannot replace the restored target-only mode'
+    for page in (first,second):
+        assert page.evaluate("ftTestSwitchNode===document.querySelector('#sample')")
+    first.bring_to_front()
+    popup=public.popup(ctx,first,worker)
+    assert popup.eval("$('pageDisplay').value")=='target'
+    popup.close()
+    quiet(lab, first, sent)
+    return {'tabs': 2, 'localSwitchesWhileQueueHeld': 4, 'floatToggleMessages': 0,
+            'restoredTargetOnly': True, 'lateDisplayIgnored': True, 'pageReloads': 0, 'additionalPosts': 0}
+
+
+def verify_extension_reload(ctx, worker, lab):
+    first, second = recovery_tabs(ctx, worker, lab)
+    for page in (first, second):
+        lab.wait(page, lambda: float_state(page) == 'ready', 'float attached before reload')
+        page.evaluate("globalThis.ftTestOldFloat=document.querySelector('[data-ft-page-float]')")
+    manager=ctx.new_page()
+    manager.goto('chrome://extensions/')
+    developer=manager.locator('#devMode')
+    # CDP 可在开发者模式关闭时加载副本，管理页重新加载则仍检查该开关。
+    if not developer.evaluate('toggle=>toggle.checked'):
+        developer.click()
+    assert developer.evaluate('toggle=>toggle.checked')
+    extension_id = worker.url.split('/')[2]
+    with ctx.expect_event('serviceworker',timeout=9500) as restarted:
+        manager.locator('extensions-item #dev-reload-button').click()
+    worker = restarted.value
+    assert not worker.evaluate('async()=>{await FTAccount.restore();return !!FTAccount.generation()}')
+    for page in (first, second):
+        lab.wait(page, lambda: page.evaluate('!ftTestOldFloat.isConnected') and page.locator(FLOAT).count() == 0,
+                 'reload removes the signed-out float from the existing document', 9500)
+    assert not lab.batches
+    account_fixture.sign_in(ctx,worker)
+    for page in (first, second):
+        lab.wait(page, lambda: page.locator(FLOAT).count() == 1 and float_state(page)=='ready',
+                 'signing back in attaches one float to the existing document', 9500)
+    for page in (first, second, first):
+        lab.wait(page, lambda: page.locator(FLOAT).count() == 1 and float_state(page) != 'pending',
+                 'one float on the existing document after extension reload')
+        page.bring_to_front()
+        assert page.evaluate('!!globalThis.ftTestOldFloat')
+        was_translated = float_state(page) == 'translated'
+        trusted_click(page)
+        lab.wait(page, lambda: float_state(page) == ('paused' if was_translated else 'translated') and
+                 page.locator(MAIN).is_visible() != was_translated, 'reloaded extension handles float click')
+    assert len(lab.batches) == 2, lab.summary(0)
+    float_errors = manager.evaluate("""async id=>{
+      const info=await new Promise(resolve=>chrome.developerPrivate.getExtensionInfo(id,resolve));
+      if(info?.id!==id)throw Error('Extension error list unavailable');
+      return (info.runtimeErrors||[]).filter(error=>[error.source,...(error.stackTrace||[]).map(frame=>frame.source)]
+        .some(source=>/(?:page-float|float-position)\\.js$/.test(source))).map(error=>error.message);
+    }""", extension_id)
+    assert not float_errors, float_errors
+    return {'tabs': 2, 'extensionReloads': 1, 'pageReloads': 0, 'signedOutFloatsRemoved': 2,
+            'translationPosts': 2, 'floatErrors': 0}
+
+
+def verify_invalidated_context(ctx, worker, lab):
+    url = f'https://{HOST}/invalidated'
+    page = open_doc(ctx, lab, url, '<main><p>A public sample about a garden.</p></main>')
+    enable_fixture(settings_page(ctx, worker), worker, page)
+    page.bring_to_front()
+    lab.wait(page, lambda: float_state(page) == 'ready', 'float attached before invalidation')
+    tab = worker.evaluate('async url=>(await chrome.tabs.query({url}))[0].id', url)
+    assert worker.evaluate("""async tab=>{
+      const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab},func:()=>{
+        const send=chrome.runtime.sendMessage.bind(chrome.runtime);
+        globalThis.ftTestFloatLostCalls=0;
+        chrome.runtime.sendMessage=(message,...args)=>{
+          if(message?.op==='float-status'){
+            ftTestFloatLostCalls++;
+            throw Error('Extension context invalidated.');
+          }
+          return send(message,...args);
+        };
+        return !!chrome.runtime.id;
+      }});
+      return result;
+    }""", tab)
+    page.evaluate("window.dispatchEvent(new Event('pageshow'))")
+    lab.wait(page, lambda: page.locator(FLOAT).count() == 0, 'invalidated float is removed')
+    page.evaluate("""()=>{for(const type of ['pageshow','popstate','hashchange'])window.dispatchEvent(new Event(type));}""")
+    quiet(lab, page, 0)
+    calls = worker.evaluate("""async tab=>{
+      const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab},func:()=>ftTestFloatLostCalls});
+      return result;
+    }""", tab)
+    assert calls == 1, calls
+    return {'floatRemoved': True, 'statusCallsAfterContextLoss': calls, 'translationPosts': 0}
+
+
 def authorized(ctx,worker,lab,options,revoke=False):
     set_rule(options,HOST,deny='/docs/private')
     set_rule(options,OFF,disabled=True)
@@ -357,6 +566,7 @@ def authorized(ctx,worker,lab,options,revoke=False):
         assert not active_pages(worker) and not lab.batches
     script=enable_fixture(options,worker,probe)
     navigation=verify_navigation(ctx,worker,lab)
+    placement=verify_float_position(ctx,worker,lab)
     keyboard=verify_short_page_keyboard(ctx,worker,lab)
     pages,concurrency=verify_concurrency(ctx,worker,lab)
     sent=len(lab.batches)
@@ -379,7 +589,7 @@ def authorized(ctx,worker,lab,options,revoke=False):
     quiet(lab,fresh,sent)
     assert not fresh.locator(FLOAT).count()
     return {'registration':script,'navigation':navigation,'shortPageKeyboard':keyboard,
-            'concurrency':concurrency,
+            'concurrency':concurrency,'placement':placement,
             'closure':'actual Chrome permission removal' if revoke else 'toolbar switch off',
             'requestsAfterClosure':0,'realProviderRequests':0,'ftGatewayRequests':lab.blocked}
 
@@ -428,10 +638,246 @@ def fixture_copy(directory):
     return path
 
 
-def run():
+def verify_video_shortcuts(ctx, worker, audit):
+    spec = importlib.util.spec_from_file_location('controls', BASE / 'test-controls.py')
+    controls = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(controls)
+    network = d.Audit(ctx, False)
+    ctx.route('chrome-extension://**', lambda route: route.continue_())
+    page = ctx.new_page()
+    page.add_init_script("""window.fixtureCaptionReads=0;
+        document.addEventListener('ft-cc-read-v1',()=>window.fixtureCaptionReads++);""")
+    page.goto(d.fx.B)
+    options = settings_page(ctx, worker)
+    enable_fixture(options, worker, page)
+    page.bring_to_front()
+    page.wait_for_function('v.readyState>=2')
+    controls.decorate(page, 'b')
+    ui = controls.Controls(ctx, page)
+
+    def grant_id():
+        return worker.evaluate("""async()=>Object.entries(await chrome.storage.session.get(null))
+            .find(([key])=>key.startsWith('ftVideo.'))?.[1]?.id""")
+
+    def choose(provider):
+        popup = public.popup(ctx, page, worker)
+        assert popup.press('#settings') and popup.press('#advanced') and popup.press('#services')
+        assert popup.set('#scene', 'video') == 'video'
+        assert popup.press(f'[data-provider="{provider}"]') and popup.press('#saveSettings')
+        d.tick(page, lambda: worker.evaluate("""async id=>
+            (await chrome.storage.local.get('ftPopupPreferences')).ftPopupPreferences?.providers.video===id""",
+            provider), 'saved subtitle provider from the toolbar')
+        popup.close()
+        page.bring_to_front()
+
+    def set_display(mode):
+        options.bring_to_front()
+        options.locator('nav a[href="#video"]').click()
+        button = options.locator(f'[data-choice=videoDisplay] [data-pick="{mode}"]')
+        button.click()
+        d.tick(options,lambda: button.get_attribute('aria-pressed')=='true','saved subtitle mode')
+        page.bring_to_front()
+
+    def verify(first, second, provider, display):
+        audit.engine = network.engine = provider
+        d.tick(page, lambda: float_state(page) == 'ready', 'video float ready')
+        assert page.locator(FLOAT+'[data-video]').count() == 1
+        assert page.locator(FLOAT).is_visible()
+        assert not grant_id() and not ui.visible('close')
+        start = len(network.calls)
+        page.evaluate('v.pause();v.currentTime=0.2')
+        page.wait_for_function('!v.seeking')
+        reads = page.evaluate('window.fixtureCaptionReads')
+        first()
+        page.wait_for_function('count=>window.fixtureCaptionReads>count', arg=reads)
+        page.evaluate('track()')
+        d.tick(page, lambda:d.info(worker).get('rows')==12, 'test subtitle track parsed before starting the clip')
+        page.evaluate('v.play()')
+        d.tick(page, lambda: d.view(page)['translated'], 'one trusted click shows a translated subtitle')
+        assert not ui.visible('close') and d.info(worker)['provider'] == provider
+        assert d.info(worker)['display'] == display
+        active = grant_id()
+        assert active and not active_pages(worker)
+        d.tick(page, lambda: float_state(page) == 'translated', 'both shortcuts indicate the same video session')
+        # 设置仅通过箭头开启，面板展开时浮标避让，关闭面板不停止当前翻译。
+        ui.click('open')
+        assert ui.visible('close') and grant_id() == active
+        assert not page.locator(FLOAT).is_visible(), 'the page shortcut must not cover the caption panel'
+        ui.click('styleTab')
+        assert ui.visible('targetSize') and not page.locator(FLOAT).is_visible()
+        page.keyboard.press('Escape')
+        assert not ui.visible('close') and page.locator(FLOAT).is_visible()
+        ui.click('open')
+        assert ui.visible('stop') and not page.locator(FLOAT).is_visible() and grant_id() == active
+        assert page.locator('[data-ft-bilingual]').count() == 1 and not page.locator(MAIN).count()
+        d.tick(page, lambda: d.info(worker).get('cache') == 12, 'all subtitle batches resolved')
+        assert len(network.calls) - start == 2
+        page.evaluate('v.pause()')
+        ui.click('close')
+        if display=='target':
+            set_display('dual')
+            assert d.info(worker)['display']=='target', 'changing a default must not change an active subtitle'
+        assert page.locator(FLOAT).is_visible() and grant_id() == active
+        second()
+        d.tick(page, lambda: not grant_id() and not page.locator('[data-ft-bilingual]').count(), 'shared session stops once')
+        d.tick(page, lambda: float_state(page)=='ready', 'float reports stopped')
+        assert page.locator(FLOAT).is_visible() and not ui.visible('close')
+        assert len(network.calls) - start == 2
+
+    choose('google')
+    set_display('target')
+    verify(lambda: ui.click('quick'), lambda: trusted_click(page), 'google','target')
+    choose('microsoft')
+    verify(lambda: trusted_click(page), lambda: ui.click('quick'), 'microsoft','dual')
+    for toggle in [lambda:trusted_click(page), lambda:ui.click('quick')]:
+        toggle()
+        d.tick(page, lambda: float_state(page)=='translated' and bool(grant_id()), 'one click enables')
+        toggle()
+        d.tick(page, lambda: float_state(page)=='ready' and not grant_id(), 'second click stops without settings')
+        assert not ui.visible('close')
+    ui.click('open');ui.click('always');ui.click('start')
+    d.tick(page, lambda: d.info(worker).get('always') and float_state(page)=='translated','site automatic active')
+    trusted_click(page)
+    d.tick(page, lambda: not grant_id() and float_state(page)=='ready','quick stop of automatic session')
+    assert worker.evaluate("async()=>(await chrome.storage.local.get(siteKey('b')))[siteKey('b')]?.provider")=='microsoft'
+    page.evaluate('v.play()')
+    page.wait_for_timeout(900)
+    assert not grant_id() and not ui.visible('close')
+    page.evaluate('v.pause()')
+    ui.click('quick')
+    d.tick(page, lambda: bool(grant_id()), 'explicit restart after a quick stop')
+    ui.click('quick')
+    d.tick(page, lambda: not grant_id(), 'explicit stop after restarting')
+    assert not (network.ft or network.breach or network.blocked or audit.violation)
+    page.close()
+    return {'firstClickProviders': ['google', 'microsoft'], 'displayDefaults':['target','dual'], 'oneSubtitleLayer': True, 'pageGrants': 0,
+            'directStop':True, 'keptSitePreference':True}
+
+
+def verify_tiktok_page_float(ctx, worker, audit):
+    spec = importlib.util.spec_from_file_location('controls', BASE / 'test-controls.py')
+    controls = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(controls)
+    network = d.Audit(ctx, False)
+    audit.engine = network.engine = 'microsoft'
+    ctx.route('chrome-extension://**', lambda route: route.continue_())
+    feed = 'https://www.tiktok.com/en/'
+    scene = d.fx.tik().replace('</section>', '''<div style="position:absolute;left:8px;bottom:46px">
+        <p id="description" style="color:white">Video description 602.</p>
+        <button type="button" id="follow">Follow creator 603.</button></div></section>''')
+    scene += '''<div style="position:fixed;right:80px;top:25px">
+        <a id="exploreLink" data-e2e="nav-explore" href="/explore"><button id="explore" role="listitem" type="button">
+            <div><svg width="20" height="20" viewBox="0 0 20 20"><path d="M1 2L19 2L10 18Z"/></svg></div>
+            <div style="overflow:hidden"><span id="exploreLabel">Explore feed 604.</span></div>
+        </button></a>
+        <input id="privateSearch" type="search" value="Private search 996">
+        <span class="notranslate">Excluded sidebar 997</span>
+        <div inert><button>Inactive sidebar 998.</button></div></div>
+        <script>
+          const item=JSON.parse(document.querySelector('script[type="application/json"]').textContent)
+            .__DEFAULT_SCOPE__['webapp.video-detail'].itemInfo.itemStruct;
+          v.parentElement.__reactFiber$fixture={memoizedProps:{item}};
+          window.exploreClicks=0;
+          document.getElementById('exploreLink').onclick=e=>{e.preventDefault();exploreClicks++;};
+        </script>'''
+    ctx.route(feed, lambda route: route.fulfill(content_type='text/html; charset=UTF-8', body=scene))
+    page = ctx.new_page()
+    page.goto(feed)
+    options = settings_page(ctx, worker)
+    enable_fixture(options, worker, page)
+    page.bring_to_front()
+    page.wait_for_function('v.readyState>=2')
+    ui = controls.Controls(ctx, page)
+    sent = []
+    def track_requests(request):
+        if request.service_worker and request.method=='POST' and urlsplit(request.url).hostname==d.HOSTS['microsoft']:
+            sent.extend(network.read(request))
+    ctx.on('request',track_requests)
+    def video_grant():
+        return worker.evaluate("async()=>Object.entries(await chrome.storage.session.get(null)).find(([key])=>key.startsWith('ftVideo.'))?.[1].id")
+    d.tick(page, lambda: page.locator(FLOAT+'[data-combined]').count(), 'TikTok float recognizes the current player')
+    corner = page.locator('[data-ft-launcher]')
+    origin = corner.bounding_box()
+    drag(page, ui.point('quick'), -130, 250)
+    moved = corner.bounding_box()
+    assert abs(moved['x']-origin['x']+130)<2 and abs(moved['y']-origin['y']-250)<2
+    drag(page, ui.point('quick'), 90, -90, cancel=True)
+    assert corner.bounding_box()==moved and not d.status(worker)['running'] and not ui.visible('close')
+
+    assert not sent and not active_pages(worker)
+    trusted_click(page)
+    page.evaluate('v.play()')
+    d.tick(page, lambda:float_state(page)=='translated' and page.locator('#follow').inner_text()=='测试译文 603' and
+           page.locator('#description '+MAIN).count() and page.locator('#exploreLabel').inner_text()=='测试译文 604' and
+           d.view(page)['translated'], 'one float click translates the web page, sidebar and video subtitles')
+    assert len(active_pages(worker))==1 and active_pages(worker)[0]['scope']=='all'
+    assert video_grant() and page.locator('[data-ft-bilingual]').count()==1
+    assert page.locator('#explore svg path').count()==1
+    assert page.locator('#privateSearch').input_value()=='Private search 996'
+    assert not any(any(marker in line for marker in ('996','997','998')) for line in sent)
+    page.locator('#exploreLink').focus();page.keyboard.press('Enter')
+    assert page.evaluate('exploreClicks')==1 and page.locator('#exploreLink').get_attribute('href')=='/explore'
+
+    ui.click('quick')
+    d.tick(page, lambda:not page.locator('[data-ft-bilingual]').count(), 'player icon stops subtitles only')
+    assert float_state(page)=='translated' and page.locator('#exploreLabel').inner_text()=='测试译文 604'
+    ui.click('quick')
+    d.tick(page, video_grant, 'player icon restarts subtitles only')
+
+    ui.click('open')
+    assert not page.locator(FLOAT).is_visible()
+    ui.click('stop')
+    d.tick(page, lambda:not video_grant(), 'player panel stops subtitles only')
+    assert float_state(page)=='translated' and page.locator('#follow').inner_text()=='测试译文 603'
+
+    trusted_click(page)
+    d.tick(page, lambda:float_state(page)=='paused' and page.locator('#exploreLabel').inner_text()=='Explore feed 604.',
+           'float restores sidebar text after subtitles were independently stopped')
+    trusted_click(page)
+    d.tick(page, lambda:float_state(page)=='translated' and page.locator('#exploreLabel').inner_text()=='测试译文 604' and
+           video_grant(), 'one float click restores both kinds of translation')
+    trusted_click(page)
+    d.tick(page, lambda:float_state(page)=='paused' and not video_grant() and
+           page.locator('#exploreLabel').inner_text()=='Explore feed 604.', 'float pauses both kinds of translation')
+    ui.click('quick');d.tick(page,video_grant,'start subtitles separately while the page is paused')
+    grant=video_grant()
+    trusted_click(page)
+    d.tick(page,lambda:float_state(page)=='translated' and page.locator('#exploreLabel').inner_text()=='测试译文 604',
+           'float resumes the page when subtitles are already running')
+    assert grant and video_grant()==grant
+    assert sum('604' in line for line in sent)==1
+
+    explore='https://www.tiktok.com/explore'
+    ctx.route(explore, lambda route: route.fulfill(content_type='text/html; charset=UTF-8',
+                  body='<main><p id="exploreText">Public explore article 605.</p></main>'))
+    page.goto(explore)
+    d.tick(page,lambda:float_state(page)=='ready' and not page.locator(FLOAT+'[data-combined]').count(),
+           'a TikTok page without a current player keeps the webpage float')
+    trusted_click(page)
+    d.tick(page,lambda:page.locator('#exploreText '+MAIN).count(),'a TikTok page without media still translates')
+    assert not video_grant()
+    assert not (network.ft or network.breach or network.blocked or audit.violation)
+    page.close()
+    return {'localizedFeed': True, 'combinedFloat': True, 'independentCaptionStop': True, 'movableCorner': True}
+
+
+def run(recovery=None):
     original=d.EXT
     reports={}
     try:
+        if recovery:
+            with tempfile.TemporaryDirectory(prefix='ft-float-recovery-') as temporary:
+                d.EXT=str(fixture_copy(temporary))
+                cases={'switch':verify_switch_recovery,'reload':verify_extension_reload,
+                       'invalidated':verify_invalidated_context}
+                for name in cases if recovery=='all' else (recovery,):
+                    with public.session() as (ctx,worker,audit):
+                        audit.engine='microsoft'
+                        lab=Lab(ctx)
+                        reports[name]=cases[name](ctx,worker,lab)
+                        assert not audit.ft and not audit.violation and not lab.blocked
+            print(json.dumps(reports,ensure_ascii=False,indent=2),flush=True)
+            return
         with public.session() as (ctx,worker,audit):
             audit.engine='microsoft'
             lab=Lab(ctx)
@@ -455,10 +901,17 @@ def run():
                 reports['isolatedGrantedFixture']['enabledAfterPopupClosed']=True
                 reports['isolatedGrantedFixture']['browserRevocation']=verify_webui_revocation(ctx,worker,lab,options)
                 assert not audit.ft and not audit.violation and not lab.blocked
+            with public.session() as (ctx,worker,audit):
+                reports['videoShortcuts']=verify_video_shortcuts(ctx,worker,audit)
+            with public.session() as (ctx,worker,audit):
+                reports['tiktokPageFloat']=verify_tiktok_page_float(ctx,worker,audit)
         print(json.dumps(reports,ensure_ascii=False,indent=2),flush=True)
     finally:
         d.EXT=original
 
 
 if __name__=='__main__':
-    run()
+    from argparse import ArgumentParser
+    parser=ArgumentParser()
+    parser.add_argument('--recovery',choices=('switch','reload','invalidated','all'))
+    run(parser.parse_args().recovery)

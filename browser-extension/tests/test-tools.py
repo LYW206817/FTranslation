@@ -25,6 +25,7 @@ def menu(ctx, source, sw):
     source.bring_to_front()
     pop = public.popup(ctx, source, sw)
     checks.settled(pop)
+    click(pop, '#settings')
     click(pop, '#more')
     wait(pop, "!$('tools').hidden", 'tools')
     return pop
@@ -62,6 +63,7 @@ def return_to(page, sw, origin):
 
 
 def terms(ctx, pop, shots):
+    checks.escape(pop,'home')
     click(pop, '#glossarySettings')
     wait(pop, "!$('termEditor').hidden", 'inline terms')
     assert pop.eval("$('glossaryHelp').textContent.includes('句中') && $('termText').placeholder==='cold start'")
@@ -71,9 +73,12 @@ def terms(ctx, pop, shots):
     pop.set('#glossarySource', 'zh')
     assert pop.eval("!$('termText').value")
     checks.escape(pop, 'home')
-    assert pop.eval("document.activeElement.id==='glossarySettings' && !$('tools').hidden")
+    assert pop.eval("document.activeElement.id==='glossarySettings' && $('tools').hidden")
     before = len(ctx.pages)
     for button in ['#pdfLocal', '#imageOcr', '#pdfWeb', '#floatToggle']:
+        if button in ('#pdfWeb','#floatToggle'):
+            click(pop, '#settings')
+            click(pop, '#more')
         click(pop, button)
         assert pop.eval("$('alert').textContent.includes('英译中')")
     click(pop, '#floatSettings')
@@ -81,6 +86,7 @@ def terms(ctx, pop, shots):
     assert pop.eval("$('alert').textContent.includes('固定译法')")
     assert len(ctx.pages) == before
     click(pop, '#toolBack')
+    checks.escape(pop,'home')
     click(pop, '#glossarySettings')
     pop.set('#glossarySource', 'en')
     assert pop.eval("[$('termText').value,$('termTarget').value]") == ['cold start', '冷启动']
@@ -99,6 +105,8 @@ def terms(ctx, pop, shots):
     click(pop, '#termRows button.remove')
     wait(pop, "!$('termRows').children.length", 'confirm removal')
     click(pop, '#toolBack')
+    click(pop, '#settings')
+    click(pop, '#more')
     click(pop, '#floatSettings')
     wait(pop, "!$('floatEnable').disabled", 'load float')
     capture(pop, shots, 'panel-float')
@@ -149,6 +157,7 @@ def files(ctx, sw, source, shots):
     return_to(reader, sw, origin)
     reader.close()
     pop = menu(ctx, source, sw)
+    checks.escape(pop,'home')
     reader = opens(ctx, pop, '#imageOcr')
     expect(reader.locator('#chooseFile')).to_be_enabled()
     expect(reader.locator('#imageTab')).to_have_attribute('aria-current', 'page')
@@ -178,25 +187,39 @@ def sites(ctx, pop, sw, page, shots):
     click(pop, '#siteSettings')
     assert pop.eval("$('quickHost').textContent") == checks.HOST
     capture(pop, shots, 'panel-sites')
-    assert pop.set('#quickScope', 'all') == 'all'
+    # 从站点实际规则切换到另一项，确认重置与保存都能改变选中行。
+    original_scope = pop.eval("page.pageSite.rule.scope")
+    changed_scope = {'all': 'main', 'main': 'all'}[original_scope]
+    assert pop.eval("$('quickScope').value") == original_scope
+    click(pop, '#quickScope')
+    wait(pop, "$('quickScope').matches(':open')", 'open site scope picker')
+    click(pop, f'#quickScope option[value="{changed_scope}"]')
+    assert pop.eval("$('quickScope').value") == changed_scope
     click(pop, '#quickPreview')
     click(pop, '#openFullTool')
     assert len(ctx.pages) == before and pop.eval("!$('quickReset').hidden && !$('siteQuick').hidden")
     click(pop, '#quickReset')
-    assert pop.eval("$('quickScope').value==='main' && !$('quickPreview').checked")
-    assert pop.set('#quickScope', 'all') == 'all'
+    assert pop.eval("$('quickScope').value") == original_scope and not pop.eval("$('quickPreview').checked")
+    assert pop.set('#quickScope', changed_scope) == changed_scope
     click(pop, '#quickPreview')
     click(pop, '#quickSave')
     wait(pop, "$('quickStatus').className==='saved' && $('quickReset').hidden", 'quick site save')
     rules = checks.read(sw)[checks.RULES]
-    assert len(rules) == 1 and rules[0]['scope'] == 'all' and rules[0]['input'] == 'preview'
+    assert len(rules) == 1 and rules[0]['scope'] == changed_scope and rules[0]['input'] == 'preview'
     options = opens(ctx, pop, '#openFullTool')
     expect(options.locator('#host')).to_have_value(checks.HOST)
-    expect(options.locator('#scope')).to_have_value('all')
+    expect(options.locator('#scope')).to_have_value(changed_scope)
     expect(options.locator('#input')).to_have_value('preview')
     expect(options.locator('#glossary')).not_to_be_visible()
     shot(options, shots, 'full-sites')
     shot(options, shots, 'narrow-sites', 375)
+    options.locator('#input').click()
+    expect(options.locator('#input:open')).to_be_visible()
+    assert options.locator('#input option:checked').evaluate("""e=>e.querySelector('svg')!==null &&
+        getComputedStyle(e).borderRadius==='8px' && e.getBoundingClientRect().right<=innerWidth""")
+    options.keyboard.press('Escape')
+    expect(options.locator('#input:open')).to_have_count(0)
+    expect(options.locator('#input')).to_have_value('preview')
     options.locator('nav a[href="#glossary"]').click()
     expect(options.locator('#termText')).to_be_visible()
     shot(options, shots, 'full-glossary')
@@ -221,7 +244,7 @@ def sites(ctx, pop, sw, page, shots):
     wait(pop, "$('quickStatus').className==='saved' && $('quickScope').disabled", 'disable from popup')
     pop.close()
     options.bring_to_front()
-    options.select_option('#scope', 'main')
+    options.select_option('#scope', original_scope)
     options.locator('#ruleForm button[type="submit"]').click()
     expect(options.locator('#status')).to_contain_text('未覆盖')
     assert checks.read(sw)[checks.RULES][0]['mode'] == 'off'
@@ -273,6 +296,7 @@ def direct_links(ctx, sw, page, shots):
             {'name': 'prefers-reduced-motion', 'value': 'reduce'}]})
         wait(pop, "document.documentElement.dataset.tone==='dark'", 'dark popup theme')
         if target == 'glossary':
+            checks.escape(pop,'home')
             capture(pop, shots, 'menu-dark')
         click(pop, entry)
         wait(pop, "!$('termEditor').hidden" if target == 'glossary' else "!$('floatEnable').disabled",
