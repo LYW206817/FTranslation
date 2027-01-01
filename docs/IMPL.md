@@ -24,7 +24,7 @@
 | [impl/IMPL-v281-300.md](impl/IMPL-v281-300.md) | v281–v300 | 138 |
 | [impl/IMPL-v301-320.md](impl/IMPL-v301-320.md) | v301–v320 | 139 |
 | [impl/IMPL-v321-340.md](impl/IMPL-v321-340.md) | v321–v340 | 133 |
-| [impl/IMPL-v341-360.md](impl/IMPL-v341-360.md) | v341–v357 | 119 |
+| [impl/IMPL-v341-360.md](impl/IMPL-v341-360.md) | v341–v357 及本地扩展记录 | 240 |
 
 ## 怎么找东西
 
