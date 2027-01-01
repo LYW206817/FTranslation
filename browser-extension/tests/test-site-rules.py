@@ -215,18 +215,23 @@ def exercise(ctx,worker,audit):
     page.wait_for_timeout(260)
     assert sorted(lab.active())==sorted([[CHILD,'input'],[CHILD,'page'],[SIBLING,'page']])
     request_free(lab,page,before)
-    page.evaluate("history.pushState({},'', '/next')")
-    lab.wait(page,lambda:lab.active()==[[SIBLING,'page']],'SPA path did not clear sessions')
+    reading = [[CHILD,'page'],[SIBLING,'page']]
+    page.evaluate("""history.pushState({},'', '/next');
+        document.querySelector('#first').textContent='This public chapter continues on a new route.';""")
+    lab.wait(page,lambda:lab.active()==reading and len(lab.calls)>before and
+             page.locator('#first '+MARK).is_visible(),'SPA keeps page reading and clears input authorization')
+    assert page.locator('#nav '+MARK).count()==0
+    before=len(lab.calls)
+    enter_input(lab,page,'Input translation needs a new authorization.')
     request_free(lab,page,before)
 
-    # 浏览器保留文档，原地改路由后可重新从实际弹窗开启。
-    begin_web(lab,page)
-    lab.wait(page,lambda:page.locator('#nav '+MARK).count()==1,'inherited range after SPA reopen')
     lab.begin(page)
     before=len(lab.calls)
-    page.evaluate("location.hash='/client-route'")
-    lab.wait(page,lambda:lab.active()==[[SIBLING,'page']],'SPA hash did not clear sessions')
-    request_free(lab,page,before)
+    page.evaluate("""location.hash='/client-route';
+        document.querySelector('#first').textContent='Reading continues on the fragment route.';""")
+    lab.wait(page,lambda:lab.active()==reading and len(lab.calls)>before and
+             page.locator('#first '+MARK).is_visible(),'hash route keeps page reading and clears input authorization')
+    assert page.locator('#nav '+MARK).count()==0
 
     page.goto('https://'+OUTSIDE+'/page')
     begin_web(lab,page,None)
@@ -236,7 +241,7 @@ def exercise(ctx,worker,audit):
     request_free(lab,page,before)
     save(settings,CHILD,'off')
     settings.reload()
-    assert settings.get_by_role('button',name='编辑 '+CHILD).is_visible()
+    settings.get_by_role('button',name='编辑 '+CHILD).wait_for()
     blocked(lab,page,'page')
     request_free(lab,page,before)
     snapshot=lab.worker.evaluate("""()=>chrome.storage.local.get(['ftPageSiteRules','ftVideoAuto.y'])""")
@@ -248,7 +253,7 @@ def exercise(ctx,worker,audit):
             'savedRuleCount':len(snapshot['ftPageSiteRules']),
             'checked':['popup settings','domain precedence','whole page and temporary body scope',
                        'preview, replacement and undo','password exclusion','stale page and input replies',
-                       'multi-tab revocation','path and fragment routes','same-document restart',
+                       'multi-tab revocation','page continuity and input revocation on path and fragment routes',
                        'site change','document and options page reload','legacy video storage']}
 
 

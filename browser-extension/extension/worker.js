@@ -732,12 +732,13 @@ chrome.tabs.onRemoved.addListener(tab=>serial(async()=>{
 }).catch(()=>{}));
 chrome.tabs.onUpdated.addListener((tab,changes)=>{
   if(!changes.url && !changes.status)return;
+  void followPageNavigation(tab,changes).catch(()=>{});
   serial(async()=>{
     if(changes.status==='loading' || changes.url && changes.url.split('?')[0]!==pdfUrl)
       await closePdf(tab);
     for(const kind of ['page','input']){
       const run=await pageRun(tab,kind);
-      if(run && (changes.url && await pageHash(changes.url,kind)!==run.digest ||
+      if(run && !run.origin && (changes.url && await pageHash(changes.url,kind)!==run.digest ||
          changes.status==='loading' && !changes.url && (!run.doc ||
          !(await withDeadline(chrome.tabs.sendMessage(tab,{op:kind+'-stats'},{documentId:run.doc}),750).catch(()=>null))?.active)))
         await stopPage(tab,run.id,kind);

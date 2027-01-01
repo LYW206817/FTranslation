@@ -211,6 +211,11 @@ def regress_scope(ctx, worker, mock):
     page.evaluate("history.pushState({}, '', '#p203')")
     page.wait_for_timeout(900)
     assert grant(worker,page) and target(page,203).is_visible()
+    before_top=grant(worker,page)['id']
+    page.evaluate("location.hash='Top'")
+    page.wait_for_timeout(450)
+    mock.flush()
+    assert grant(worker,page)['id']==before_top and target(page,203).is_visible() and len(mock.batches)==n
     page.locator('#p207').scroll_into_view_if_needed()
     mock.wait(page,lambda:target(page,207).count()==1,'3,551st+ paragraph')
     assert not target(page,208).count()
@@ -224,7 +229,7 @@ def regress_scope(ctx, worker, mock):
     mock.wait(page,lambda:target(page,208).count()==1,'all-page footer')
     assert public.stop(ctx,page,worker,pop)
     page.close()
-    return dict(main=True,all=True,target=True,original=True,warmRequests=0,longRows=3550,anchor=True)
+    return dict(main=True,all=True,target=True,original=True,warmRequests=0,longRows=3550,anchor=True,builtinTop=True)
 
 
 def regress_mutations(ctx, worker, mock):
@@ -262,20 +267,313 @@ def regress_mutations(ctx, worker, mock):
     mock.release = False
     page.locator('main').evaluate("(el,html)=>el.insertAdjacentHTML('beforeend',html)",paragraph(414))
     mock.wait(page,lambda:any('414' in v for rows in mock.batches[n:] for v in rows),'route-change request in flight')
-    page.evaluate("history.pushState({}, '', '/next-route'); document.querySelector('main').innerHTML='<p id=new>New route text.</p>';")
-    d.tick(page,lambda:not d.status(worker)['running'],'revoke on SPA route')
-    assert not page.locator(MARK).count()
-    for route,_,_ in mock.queue:
-        try:
-            route.abort()
-        except Exception as error:
-            if 'Invalid' not in str(error) and 'closed' not in str(error):
-                raise
-    mock.queue.clear()
+    old_grant = grant(worker,page)
+    page.locator('main').evaluate("(el,html)=>{history.pushState({}, '', '/next-route');el.innerHTML=html}",paragraph(415))
+    # 故意在地址切换后才回复旧请求，且保留页面节点编号断言来检查回填错位。
+    held = next(item for item in mock.queue if any('414' in text for text in item[1]))
+    mock.queue.remove(held)
+    route, _, _ = held
+    route.fulfill(json=[translated('414')])
     mock.release = True
+    mock.wait(page,lambda:mapping(page)==[['p415','译文编号 415']],'SPA route auto translates, stale response ignored')
+    assert grant(worker,page)['id']!=old_grant['id']
+    assert grant(worker,page)['doc']==old_grant['doc']
+    page.locator('main').evaluate("(el,html)=>{history.replaceState({}, '', '#/chapter');el.innerHTML=html}",paragraph(416))
+    mock.wait(page,lambda:mapping(page)==[['p416','译文编号 416']],'SPA hash route auto translates')
     pop.close()
     page.close()
-    return dict(stalePaints=0,cacheHits=1,localFailures=2,httpAndMissingItem=dict(mock.failures),routeRevoked=True)
+    return dict(stalePaints=0,cacheHits=1,localFailures=2,httpAndMissingItem=dict(mock.failures),
+                spaRetained=True,hashRouteRetained=True)
+
+
+def regress_navigation(ctx, worker, mock):
+    first, second, third = [LOCAL+'/navigation/'+name for name in ('first','second','third')]
+    external = 'https://elsewhere.ft-lab.test/navigation'
+    for url, number in ((first,421),(second,422),(third,423),(external,424)):
+        mock.docs[url] = sheet('<main>'+paragraph(number)+f'<a translate="no" href="{second}">Next page</a></main>')
+    page = ctx.new_page()
+    page.goto(first)
+    pop, _ = popup_start(ctx,page,worker)
+    mock.wait(page,lambda:target(page,421).is_visible(),'initial browser-action translation')
+    assert pop.set('#pageDisplay','target')=='target'
+    mock.wait(page,lambda:grant(worker,page)['display']=='target','target preset saved')
+    pop.close()
+    first_doc = grant(worker,page)['doc']
+    assert not worker.evaluate("chrome.permissions.contains({origins:['https://*/*']})")
+
+    page.get_by_role('link',name='Next page').click()
+    mock.wait(page,lambda:target(page,422).is_visible(),'same-origin link auto translates')
+    assert grant(worker,page)['doc']!=first_doc
+    assert page.eval_on_selector('#p422','el=>getComputedStyle(el).fontSize')=='0px'
+    assert len(page.locator(MARK).all())==1
+
+    before_reload = grant(worker,page)['doc']
+    page.reload()
+    mock.wait(page,lambda:target(page,422).is_visible(),'refresh auto translates')
+    assert grant(worker,page)['doc']!=before_reload
+    page.go_back()
+    mock.wait(page,lambda:target(page,421).is_visible(),'back auto translates')
+    page.go_forward()
+    mock.wait(page,lambda:target(page,422).is_visible(),'forward auto translates')
+
+    pop = public.popup(ctx,page,worker)
+    assert pop.set('#pageDisplay','source')=='source'
+    mock.wait(page,lambda:grant(worker,page)['display']=='source','source preset saved')
+    paused_doc=grant(worker,page)['doc']
+    pop.close()
+    before = len(mock.batches)
+    other = ctx.new_page()
+    other.goto(second)
+    page.goto(third)
+    mock.wait(page, lambda: (state:=grant(worker,page)) and state.get('doc') not in (None,paused_doc) and
+              state['display']=='source',
+              'paused translation state follows the same tab')
+    page.wait_for_timeout(500)
+    assert len(mock.batches)==before and not page.locator(MARK).count() and not other.locator(MARK).count()
+    page.bring_to_front()
+    pop = public.popup(ctx,page,worker)
+    assert pop.set('#pageDisplay','target')=='target'
+    mock.wait(page,lambda:target(page,423).is_visible(),'resume paused tab after navigation')
+    pop.close()
+
+    page.goto(external)
+    d.tick(page,lambda:not d.status(worker)['running'],'cross-origin navigation revokes continuation')
+    page.go_back()
+    page.wait_for_timeout(500)
+    assert len(mock.batches)==before+1 and not page.locator(MARK).count()
+
+    pop, _ = popup_start(ctx,page,worker)
+    mock.wait(page,lambda:target(page,423).is_visible(),'manual restart after leaving the origin')
+    assert public.stop(ctx,page,worker,pop)
+    page.goto(first)
+    page.wait_for_timeout(500)
+    assert not page.locator(MARK).count() and len(mock.batches)==before+2
+    other.close()
+    page.close()
+    return dict(link=True,reload=True,back=True,forward=True,target=True,pause=True,tabIsolation=True,
+                stopsOnCrossOrigin=True,explicitStop=True)
+
+
+def translated_page(ctx, worker, mock, url, number):
+    mock.docs[url] = sheet('<main>'+paragraph(number)+'</main>')
+    page = ctx.new_page()
+    page.goto(url)
+    pop, _ = popup_start(ctx,page,worker)
+    mock.wait(page,lambda:target(page,number).is_visible(),'initial translation for navigation regression')
+    pop.close()
+    return page
+
+
+def regress_reload_before_load(ctx, worker, mock):
+    url = LOCAL+'/reload-before-load'
+    image = LOCAL+'/reload-image.svg'
+    held = []
+    ctx.route(image,lambda route:held.append(route))
+    page = translated_page(ctx,worker,mock,url,431)
+    before = len(mock.batches)
+    mock.docs[url] = sheet('<main>'+paragraph(432)+f'</main><img alt="" src="{image}">')
+    page.reload(wait_until='domcontentloaded')
+    mock.wait(page,lambda:bool(held),'reload image request held')
+    try:
+        mock.wait(page,lambda:target(page,432).is_visible(),'same URL resumed while an image is still loading')
+        assert page.evaluate('document.readyState')=='interactive'
+        assert len(mock.batches)==before+1
+    finally:
+        held[0].fulfill(content_type='image/svg+xml',body='<svg xmlns="http://www.w3.org/2000/svg"/>')
+    page.wait_for_load_state('load')
+    assert target(page,432).is_visible() and len(mock.batches)==before+1
+    page.close()
+    return dict(translatedBeforeLoad=True,requests=1)
+
+
+def regress_reload_probe_order(ctx, worker, mock):
+    url = LOCAL+'/reload-probe-order'
+    page = translated_page(ctx,worker,mock,url,441)
+    old_doc = grant(worker,page)['doc']
+    worker.evaluate('''oldDoc => {
+        const execute=chrome.scripting.executeScript.bind(chrome.scripting);
+        let hold=true;
+        chrome.scripting.executeScript=async spec=>{
+            const result=await execute(spec);
+            const doc=result[0]?.documentId;
+            if(hold&&spec.func&&spec.args?.length===1&&doc&&doc!==oldDoc){
+                hold=false;
+                const heldAt=performance.now();
+                await new Promise(resolve=>globalThis.releaseOlderReloadProbe=resolve);
+                globalThis.olderReloadProbeDelay=performance.now()-heldAt;
+            }
+            return result;
+        };
+        globalThis.restoreReloadProbe=()=>{chrome.scripting.executeScript=execute;};
+    }''',old_doc)
+    try:
+        mock.docs[url] = sheet('<main>'+paragraph(442)+'</main>')
+        page.reload(wait_until='domcontentloaded')
+        mock.wait(page,lambda:worker.evaluate("typeof globalThis.releaseOlderReloadProbe==='function'"),
+                  'first reload document result held')
+        first_reload_doc = (grant(worker,page) or {}).get('doc')
+        mock.docs[url] = sheet('<main>'+paragraph(443)+'</main>')
+        page.reload(wait_until='domcontentloaded')
+        mock.wait(page,lambda: (state:=grant(worker,page)) and
+                  state.get('doc') not in (None,old_doc,first_reload_doc) and
+                  page.locator('#p443').is_visible() and target(page,443).is_visible(),
+                  'second reload resumes before the first probe reply')
+        latest = grant(worker,page)
+        worker.evaluate('globalThis.releaseOlderReloadProbe()')
+        page.wait_for_timeout(550)
+        assert worker.evaluate('olderReloadProbeDelay<1200'), 'old result must arrive before its timeout'
+        assert (current:=grant(worker,page)) and current['doc']==latest['doc'] and current['id']==latest['id']
+        assert target(page,443).is_visible()
+    finally:
+        worker.evaluate('restoreReloadProbe()')
+        page.close()
+    return dict(olderProbeIgnored=True,latestDocumentTranslated=True)
+
+
+def regress_navigation_attach_retry(ctx, worker, mock):
+    first, second = [LOCAL+'/reader-reconnect/'+name for name in ('first','second')]
+    image = LOCAL+'/reconnect-image.svg'
+    held = []
+    ctx.route(image,lambda route:held.append(route))
+    page = translated_page(ctx,worker,mock,first,451)
+    mock.docs[second] = sheet('<main>'+paragraph(452)+f'</main><img alt="" src="{image}">')
+    before = len(mock.batches)
+    worker.evaluate('''() => {
+        const send=chrome.tabs.sendMessage.bind(chrome.tabs);
+        const loaded=(_tab,changes)=>{if(changes.status==='complete')globalThis.readerRetrySawComplete=true;};
+        chrome.tabs.onUpdated.addListener(loaded);
+        globalThis.readerRetryIds=[];
+        chrome.tabs.sendMessage=(tab,msg,options)=>{
+            if(msg.op==='read-page'&&readerRetryIds.push(msg.grant.id)===1)
+                return new Promise((_resolve,reject)=>{globalThis.failFirstReaderConnect=()=>reject(Error('mock connection failure'));});
+            return send(tab,msg,options);
+        };
+        globalThis.restoreReaderConnect=()=>{chrome.tabs.sendMessage=send;chrome.tabs.onUpdated.removeListener(loaded);};
+    }''')
+    try:
+        page.goto(second,wait_until='domcontentloaded')
+        mock.wait(page,lambda: bool(held) and worker.evaluate("typeof globalThis.failFirstReaderConnect==='function'"),
+                  'first reader connection waiting for an acknowledgement')
+        held[0].fulfill(content_type='image/svg+xml',body='<svg xmlns="http://www.w3.org/2000/svg"/>')
+        mock.wait(page,lambda:worker.evaluate('!!globalThis.readerRetrySawComplete'),'complete during first connection')
+        page.wait_for_timeout(200)
+        worker.evaluate('failFirstReaderConnect()')
+        mock.wait(page,lambda:target(page,452).is_visible(),'reader reconnects without another navigation')
+        attempts = worker.evaluate('readerRetryIds')
+        assert len(attempts)==2 and attempts[0]==attempts[1]
+        assert len(mock.batches)==before+1
+    finally:
+        worker.evaluate('restoreReaderConnect()')
+        page.close()
+    return dict(attachAttempts=2,sameGrant=True,requests=1)
+
+
+def regress_reload_probe_retry(ctx,worker,mock):
+    url=LOCAL+'/probe-retry-after-complete'
+    page=translated_page(ctx,worker,mock,url,461)
+    worker.evaluate('''() => {
+        const execute=chrome.scripting.executeScript.bind(chrome.scripting);
+        const follow=followPageNavigation;
+        // 隔离 complete 兜底，避免 loading 的第二轮探测代替它通过用例。
+        followPageNavigation=(tab,changes)=>{
+            if(changes.status==='complete')return follow(tab,changes);
+        };
+        globalThis.completedReloadProbes=0;
+        chrome.scripting.executeScript=async spec=>{
+            if(spec.func&&spec.args?.length===1&&++completedReloadProbes===1)
+                throw Error('mock temporary document probe failure');
+            return execute(spec);
+        };
+        globalThis.restoreReloadProbeRetry=()=>{chrome.scripting.executeScript=execute;followPageNavigation=follow;};
+    }''')
+    try:
+        mock.docs[url]=sheet('<main>'+paragraph(462)+'</main>')
+        page.reload()
+        mock.wait(page,lambda:target(page,462).is_visible(),'reload probes again after the complete event')
+        assert worker.evaluate('completedReloadProbes')==2
+    finally:
+        worker.evaluate('restoreReloadProbeRetry()')
+        page.close()
+    return dict(completedProbes=2,translated=True)
+
+
+def regress_failed_navigation_heartbeat(ctx,worker,mock):
+    first, failed, recovered, other = [LOCAL+'/heartbeat/'+name for name in ('first','failed','recovered','other')]
+    mock.docs[failed]=sheet('<main>'+paragraph(472)+'</main>')
+    mock.docs[recovered]=sheet('<main>'+paragraph(473)+'</main>')
+    worker.evaluate('''url=>{
+        globalThis.testHeartbeatCalls=0;
+        globalThis.testHeartbeatAlarms=0;
+        globalThis.testFailedConnections=0;
+        const fetch=globalThis.fetch;
+        const send=chrome.tabs.sendMessage.bind(chrome.tabs);
+        const countAlarm=alarm=>{if(alarm.name===accountAlarm)testHeartbeatAlarms++;};
+        globalThis.fetch=(input,options)=>{
+            if(new URL(input?.url??input).pathname==='/api/v1/account/heartbeat')testHeartbeatCalls++;
+            return fetch(input,options);
+        };
+        chrome.tabs.sendMessage=(tab,m,options)=>{
+            if(m.op==='read-page'&&m.grant.route===core.pageKey(url,true)){
+                testFailedConnections++;
+                return Promise.reject(Error('mock reader connection failure'));
+            }
+            return send(tab,m,options);
+        };
+        chrome.alarms.onAlarm.addListener(countAlarm);
+        globalThis.restoreHeartbeatFixture=()=>{
+            globalThis.fetch=fetch;
+            chrome.tabs.sendMessage=send;
+            chrome.alarms.onAlarm.removeListener(countAlarm);
+        };
+    }''',failed)
+
+    def heartbeat_state():
+        return worker.evaluate('''async()=>({alarm:!!(await chrome.alarms.get(accountAlarm)),
+                                calls:testHeartbeatCalls,alarms:testHeartbeatAlarms})''')
+
+    def fire_browser_alarm(page):
+        before=heartbeat_state()
+        worker.evaluate('''()=>{
+            lastBeat=0;
+            return chrome.alarms.create(accountAlarm,{when:Date.now()+200,periodInMinutes:1});
+        }''')
+        mock.wait(page,lambda: (state:=heartbeat_state())['alarms']>before['alarms'] and
+                  (not state['alarm'] or state['calls']>before['calls']),'browser heartbeats checked after actual alarm')
+        after=heartbeat_state()
+        return after['calls']-before['calls'],after['alarm']
+
+    def fail_both_connections(page,attempts):
+        page.goto(failed)
+        mock.wait(page,lambda: (saved:=grant(worker,page)) and not saved.get('doc') and
+                  0<saved.get('until',0)<=time.time()*1000 and
+                  worker.evaluate('n=>testFailedConnections===n',attempts), 'both reader connections failed')
+        worker.evaluate('()=>serial(()=>{})')
+        assert not page.locator(MARK).count()
+
+    page=translated_page(ctx,worker,mock,first,471)
+    second=None
+    try:
+        mock.wait(page,lambda:heartbeat_state()['calls']==1 and heartbeat_state()['alarm'], 'initial account presence')
+        fail_both_connections(page,2)
+        canceled=not heartbeat_state()['alarm']
+        calls,armed=fire_browser_alarm(page)
+        assert (canceled,calls,armed)==(True,0,False),(canceled,calls,armed)
+
+        page.goto(recovered)
+        mock.wait(page,lambda:target(page,473).is_visible() and heartbeat_state()['alarm'],
+                  'next allowed navigation restores reading and presence')
+        assert fire_browser_alarm(page)==(1,True)
+
+        second=translated_page(ctx,worker,mock,other,474)
+        fail_both_connections(page,4)
+        assert target(second,474).is_visible() and heartbeat_state()['alarm']
+        assert fire_browser_alarm(page)==(1,True)
+    finally:
+        worker.evaluate('restoreHeartbeatFixture()')
+        if second:second.close()
+        page.close()
+    return dict(failedConnections=4,idleHeartbeats=0,idleAlarmCleared=True,
+                recoveredHeartbeats=1,otherActiveTabHeartbeats=1)
 
 
 def regress_long_page(ctx, worker, mock):
@@ -476,7 +774,10 @@ def main():
     parser.add_argument('--baseline',type=Path)
     parser.add_argument('--samples',type=int,default=6)
     parser.add_argument('--online',action='store_true',help='use Microsoft for the public IANA example page')
-    parser.add_argument('--only',choices=['scope','mutations','long','cache','tools','tabs','bench','online-main'])
+    parser.add_argument('--only',choices=['scope','mutations','navigation','reload-before-load','reload-probe-order',
+                                         'reload-probe-retry','navigation-attach-retry','navigation-heartbeat',
+                                         'long','cache','tools','tabs',
+                                         'bench','online-main'])
     opts=parser.parse_args()
     assert 1<=opts.samples<=12
     if opts.online:
@@ -492,7 +793,11 @@ def main():
                 continue
             mock=Mock(ctx)
             checks={
-                'scope':regress_scope,'mutations':regress_mutations,'long':regress_long_page,
+                'scope':regress_scope,'mutations':regress_mutations,'navigation':regress_navigation,
+                'reload-before-load':regress_reload_before_load,'reload-probe-order':regress_reload_probe_order,
+                'reload-probe-retry':regress_reload_probe_retry,
+                'navigation-heartbeat':regress_failed_navigation_heartbeat,
+                'navigation-attach-retry':regress_navigation_attach_retry,'long':regress_long_page,
                  'cache':regress_cache,'tools':regress_tools,'tabs':regress_tabs
             }
             if version=='current':

@@ -48,21 +48,33 @@ async function pulseAccount(key) {
   heartbeat = job;
   return job.promise;
 }
-async function monitorAccount(key) {
-  if (!FTAccount.matches(key)) return;
-  if (!await chrome.alarms.get(accountAlarm)) await chrome.alarms.create(accountAlarm, {periodInMinutes:1});
-  await pulseAccount(key);
+async function hasAccountTasks() {
+  const entries = Object.entries(await store.get(null));
+  // 网页接续失败会保留标签意图，只有已绑定文档的有效授权才算活跃任务。
+  return entries.some(([key, run]) => /^ft(?:Input|Video|Pdf)\.\d+$/.test(key) ||
+    /^ftPage\.\d+$/.test(key) && !!run?.doc && grantActive(run));
+}
+async function clearIdleAccountAlarm() {
+  if (await hasAccountTasks()) return false;
+  await chrome.alarms.clear(accountAlarm);
+  return true;
+}
+async function monitorAccount(key, {pulseNow = true} = {}) {
+  const active = await serial(async () => {
+    if (!FTAccount.matches(key) || !await hasAccountTasks()) return false;
+    if (!await chrome.alarms.get(accountAlarm)) await chrome.alarms.create(accountAlarm, {periodInMinutes:1});
+    return true;
+  });
+  if (active && pulseNow) await pulseAccount(key);
 }
 chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm.name !== accountAlarm) return;
   void (async () => {
-    const entries = await chrome.storage.session.get(null);
-    if (!Object.keys(entries).some(k => /^ft(?:Page|Input|Video|Pdf)\.\d+$/.test(k))) {
-      await chrome.alarms.clear(accountAlarm);
-      return;
-    }
+    await FTAccount.restore();
+    if (await serial(clearIdleAccountAlarm)) return;
     const gate = await FTAccount.ensure();
-    if (gate.ok) await pulseAccount(gate.key);
+    // 续签等待期间，最后一个文档也可能结束。
+    if (gate.ok && !await serial(clearIdleAccountAlarm)) await pulseAccount(gate.key);
   })().catch(() => {});
 });
 
@@ -92,6 +104,14 @@ async function popupPermission(m) {
 
 async function authorizedMessage(m, sender) {
   if (!m || typeof m.op !== 'string' || sender.id !== chrome.runtime.id) return fail('denied');
+  if (m.op === 'page-display-state') {
+    if (!asTop(sender)) return fail('denied');
+    // 浮标已在本页切换显示。先排入与导航共用的队列，只检查本机账号和文档授权。
+    return serial(async () => {
+      await FTAccount.restore();
+      return rememberPageDisplay(m,sender);
+    });
+  }
   const url = sender.url?.split(/[?#]/,1)[0];
   const popup = asPopup(sender);
   // pushState 后 Chrome 仍可能报告初始文档地址。仅这两个扩展顶层文档共用已登录页面，

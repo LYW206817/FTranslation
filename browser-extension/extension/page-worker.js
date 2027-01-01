@@ -2,6 +2,7 @@
 const pageSlot=(tab,kind)=> (kind==='input'?'ftInput.':'ftPage.')+tab;
 const pageFlights=new Map();
 const inputFlights=new Map();
+const pageNavigationChecks=new Map();
 const siteRuleStore=chrome.storage.local;
 const usesPageGlossary=run=>run.kind==='page'&&FTGlossary.sources.includes(run.source)&&
   (run.target??core.defaultTarget(run.source))===core.defaultTarget(run.source);
@@ -113,16 +114,32 @@ async function pageRun(tab,kind='page'){
   return (await store.get(key))[key];
 }
 const savePage=run=>store.set({[pageSlot(run.tab,run.kind)]:run});
+function clearPageDocument(run){
+  for(const abort of pageFlights.get(run.id)?.keys()||[])abort.abort();
+  const op=run.kind==='input'?'clear-input':'clear';
+  if(run.doc)void chrome.tabs.sendMessage(run.tab,{op,id:run.id},{documentId:run.doc}).catch(()=>{});
+}
 async function stopPage(tab,expected,kind='page'){
   const run=await pageRun(tab,kind);
   if(!run || expected && run.id!==expected)return {ok:true};
-  for(const abort of pageFlights.get(run.id)?.keys()||[])abort.abort();
+  if(kind==='page')pageNavigationChecks.delete(tab);
+  clearPageDocument(run);
   await store.remove(pageSlot(tab,kind));
-  const op=kind==='input'?'clear-input':'clear';
-  if(run.doc)void chrome.tabs.sendMessage(tab,{op,id:run.id},{documentId:run.doc}).catch(()=>{});
   return {ok:true};
 }
 const pageDisplays=new Set(['dual','target','source']);
+const pageOrigin=url=>core.pageKey(url)?new URL(url).origin:'';
+function updatePageDisplay(run,display){
+  run.display=display;
+  if(display!=='source')run.resumeDisplay=display;
+  return savePage(run);
+}
+async function rememberPageDisplay(m,s){
+  const run=await pageRun(s.tab.id);
+  if(run?.doc===s.documentId&&run.id===m.id&&grantActive(run)&&pageDisplays.has(m.display))
+    await updatePageDisplay(run,m.display);
+  return {ok:true};
+}
 async function displayPage(tab,display,expected,until=Infinity){
   const toggle=display===undefined&&!!expected;
   if(!toggle&&!pageDisplays.has(display))return fail('bad');
@@ -137,9 +154,7 @@ async function displayPage(tab,display,expected,until=Infinity){
       display:fallback,toggle,issuedAt:now,deadline},
       {documentId:run.doc}),deadline-now);
     if(!result?.ok)return fail('off');
-    run.display=pageDisplays.has(result.display)?result.display:fallback;
-    if(run.display!=='source')run.resumeDisplay=run.display;
-    await savePage(run);
+    await updatePageDisplay(run,pageDisplays.has(result.display)?result.display:fallback);
     return result;
   }catch{return fail('off');}
 }
@@ -182,6 +197,10 @@ async function beginPage(tab,source,provider,scope='site',kind='page',display='d
       previewOnly:kind==='input'&&rule.input==='preview',id:crypto.randomUUID(),until:Date.now()+8000,sent:0};
     if(float)run.floating=true;
     if(kind==='page'){
+      if(run.scope!=='tools'){
+        run.origin=pageOrigin(live.url);
+        run.sessionId=run.id;
+      }
       run.lookup=run.scope==='tools'||lookup!==false;
       run.display=display;
       run.resumeDisplay=display==='source'?'dual':display;
@@ -193,13 +212,15 @@ async function beginPage(tab,source,provider,scope='site',kind='page',display='d
     return {ok:true,run};
   });
   if(!pending.ok)return pending;
-  const {run}=pending,input=kind==='input';
+  return attachPage(pending.run,{float,documentId:float?.documentId||opened?.documentId,fast});
+}
+async function connectPageDocument(run,{float,documentId,fast=false,navigation=false}){
+  const {tab,kind}=run,input=kind==='input';
   let error='injection';
   try{
     const files=['core.js','float-brand.js','result-card-style.js','result-card.js',
       ...(input?['input.js']:['reader-tools.js','reader.js'])];
     // 网页脚本晚于正文加载时，不阻塞其他标签的授权、停止和送译。
-    const documentId=float?.documentId||opened?.documentId;
     const [injected]=await withDeadline(chrome.scripting.executeScript({
       target:documentId?{tabId:tab,documentIds:[documentId]}:{tabId:tab,frameIds:[0]},files,injectImmediately:true
     }),4500);
@@ -207,23 +228,136 @@ async function beginPage(tab,source,provider,scope='site',kind='page',display='d
     error='page-connection';
     const delivery=await serial(async()=>{
       const current=await pageRun(tab,kind),live=await chrome.tabs.get(tab).catch(()=>null);
-      if(current?.id!==run.id || !grantActive(run) || !live?.active || await pageHash(live.url,'page')!==run.digest)
+      if(current?.id!==run.id || !grantActive(current) || !live || !navigation&&!live.active ||
+         await pageHash(live.url,'page')!==current.digest)
         return null;
-      if(float&&(!floatMatches(float,live)||!await floatChoiceIsCurrent(run.source,provider,run.target)))return null;
-      run.doc=injected.documentId;
-      delete run.until;
-      await savePage(run);
+      if(float&&!floatMatches(float,live)||current.floating&&
+         !await floatChoiceIsCurrent(current.source,current.provider,current.target))return null;
+      current.doc=injected.documentId;
+      current.targetDoc=current.doc;
+      delete current.until;
+      await savePage(current);
       const preferences=(await siteRuleStore.get(FTServices.key))[FTServices.key];
-      const grant={...publicGrant(run),theme:FTServices.normalize(preferences)?.theme||'system',lookup:run.lookup!==false,
-        target:run.target,route:core.pageKey(live.url,true),fast,floating:!!float,scope:run.scope,bodySelectors:run.bodySelectors||[],
-        excludeSelectors:run.excludeSelectors||[],previewOnly:run.previewOnly};
+      const grant={...publicGrant(current),theme:FTServices.normalize(preferences)?.theme||'system',lookup:current.lookup!==false,
+        route:core.pageKey(live.url,true),fast,floating:!!current.floating,followNavigation:!!current.origin,
+        resumeDisplay:current.resumeDisplay,scope:current.scope,bodySelectors:current.bodySelectors||[],
+        excludeSelectors:current.excludeSelectors||[],previewOnly:current.previewOnly};
       const message={op:input?'read-input':'read-page',grant};
-      return {reply:withDeadline(chrome.tabs.sendMessage(tab,message,{documentId:run.doc}),2500).catch(()=>null)};
+      return {reply:withDeadline(chrome.tabs.sendMessage(tab,message,{documentId:current.doc}),2500).catch(()=>null)};
     });
     if((await delivery?.reply)?.ok)return {ok:true};
   }catch{}
-  await serial(()=>stopPage(tab,run.id,kind));
   return fail(error);
+}
+async function attachPage(run,options){
+  const {tab,kind}=run;
+  let result=await connectPageDocument(run,options);
+  if(!result.ok&&options.navigation){
+    const current=await pageRun(tab,kind);
+    if(current?.id===run.id&&grantActive(current)){
+      // 注入或回执可能暂时失败。仅在目标仍为当前顶层文档时重试一次。
+      // 沿用同一运行 ID，阅读器已经收到第一次消息时也只初始化一次。
+      const probe=await probePageDocument(tab,run.id);
+      if(probe?.documentId===options.documentId&&await pageHash(probe.result?.url,'page')===run.digest)
+        result=await connectPageDocument(run,options);
+    }
+  }
+  await serial(async()=>{
+    const current=await pageRun(tab,kind);
+    if(current?.id!==run.id)return;
+    if(result.ok){
+      delete current.targetDoc;
+      await savePage(current);
+    }else if(options.navigation){
+      // 记录这次尝试的文档，迟到的 complete 事件不会反复重试。
+      clearPageDocument(current);
+      delete current.doc;
+      current.until=Date.now();
+      await savePage(current);
+      await clearIdleAccountAlarm();
+    }else await stopPage(tab,run.id,kind);
+  });
+  if(result.ok&&options.navigation)void monitorAccount(run.account,{pulseNow:false}).catch(()=>{});
+  return result;
+}
+
+async function probePageDocument(tab,id){
+  const [probe]=await withDeadline(chrome.scripting.executeScript({
+    target:{tabId:tab,frameIds:[0]},injectImmediately:true,args:[id],
+    func:id=>({url:location.href,ready:!!document.body,display:globalThis.FTReaderDisplay?.state(id)})
+  }),1200).catch(()=>[]);
+  return probe;
+}
+
+async function waitForPageDocument(tab,prior,check,route,loading,reloading){
+  const deadline=performance.now()+12000;
+  let delay=60;
+  // 同址刷新可能先报告 loading，此时顶层仍是旧文档。只等新文档正文出现，图片等资源可以继续加载。
+  for(let attempt=0;pageNavigationChecks.get(tab)===check;attempt++){
+    const probe=await probePageDocument(tab,prior.id);
+    if(probe?.documentId&&probe.result?.ready&&core.pageKey(probe.result.url,true)===route&&
+       (!reloading||probe.documentId!==(prior.doc||prior.targetDoc)))return probe;
+    // complete 会取代 loading 检查，也给主线程繁忙时丢掉的第一次探测一次补偿机会。
+    if(loading?performance.now()>=deadline:attempt>=1)return;
+    await new Promise(resolve=>setTimeout(resolve,delay));
+    delay=Math.min(delay*2,500);
+  }
+}
+
+async function followPageNavigation(tab,changes){
+  const check={};
+  pageNavigationChecks.set(tab,check);
+  let pending;
+  try{
+    const prior=await pageRun(tab);
+    if(!prior?.origin)return;
+    await FTAccount.restore();
+    const live=await chrome.tabs.get(tab).catch(()=>null);
+    const route=core.pageKey(live?.url,true);
+    const allowed=(url,rules)=>{
+      if(pageOrigin(url)!==prior.origin)return false;
+      const policy=FTSiteRules.policy(rules,url);
+      return policy&&policy.rule.mode!=='off'&&!policy.pathBlocked;
+    };
+    const rules=await siteRules();
+    const blockedUrl=changes.url&&!allowed(changes.url,rules);
+    const loading=changes.status==='loading'||live?.status==='loading';
+    const reloading=changes.status==='loading'&&!changes.url;
+    const probe=blockedUrl||!allowed(live?.url,rules)?undefined:
+      await waitForPageDocument(tab,prior,check,route,loading,reloading);
+    pending=await serial(async()=>{
+      const current=await pageRun(tab);
+      if(current?.sessionId!==prior.sessionId)return;
+      // 明确离开授权范围即撤销，即使这次导航的探测结果已被后一次取代。
+      if(blockedUrl||!FTAccount.matches(current.account)){
+        await stopPage(tab,current.id);
+        return;
+      }
+      if(pageNavigationChecks.get(tab)!==check)return;
+      const latest=await chrome.tabs.get(tab).catch(()=>null);
+      const latestRules=await siteRules();
+      if(pageNavigationChecks.get(tab)!==check)return;
+      if(!allowed(latest?.url,latestRules)){
+        if(latest?.url||changes.status==='complete')await stopPage(tab,current.id);
+        return;
+      }
+      if(!probe||core.pageKey(latest.url,true)!==route)return;
+      const digest=await pageHash(latest.url,'page');
+      // 连续刷新时 URL 可能完全一样。旧探测不得清理已接续的新文档。
+      if(pageNavigationChecks.get(tab)!==check)return;
+      if(digest===current.digest&&(current.targetDoc===probe.documentId||
+         current.doc===probe.documentId&&(current.id!==prior.id||probe.result.display)))return;
+      if(current.failure){await stopPage(tab,current.id);return;}
+      clearPageDocument(current);
+      delete current.doc;
+      const next={...current,id:crypto.randomUUID(),digest,targetDoc:probe.documentId,until:Date.now()+8000,sent:0,sentRequests:0};
+      await savePage(next);
+      return next;
+    });
+  }finally{
+    if(pageNavigationChecks.get(tab)===check)pageNavigationChecks.delete(tab);
+  }
+  if(pending)await attachPage(pending,{documentId:pending.targetDoc,navigation:true});
 }
 async function cancelInput(m,s){
   const run=await pageRun(s.tab.id,'input');

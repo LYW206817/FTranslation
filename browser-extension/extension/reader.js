@@ -54,14 +54,15 @@
   function valid(t){
     if(t.closed)return false;
     if(!chrome.runtime?.id||C.pageKey(location.href,true)!==t.key){
-      end(t);return false;
+      end(t,!t.followNavigation);return false;
     }
     // 保留普通页面锚点。没有实际目标元素的片段变化也可能是 SPA 路由。
     if(location.hash!==t.hash){
       let anchor;
       try{anchor=decodeURIComponent(location.hash.slice(1));}catch{}
-      if(location.hash&&(!anchor||!document.getElementById(anchor)&&!document.getElementsByName(anchor).length)){
-        end(t);return false;
+      if(location.hash&&(!anchor||anchor.toLowerCase()!=='top'&&
+         !document.getElementById(anchor)&&!document.getElementsByName(anchor).length)){
+        end(t,!t.followNavigation);return false;
       }
       t.hash=location.hash;
     }
@@ -583,6 +584,7 @@
       if(!t||document.hidden)return;
       t.localDisplayAt=Date.now();
       setDisplay(t,nextDisplay(t));
+      void send({op:'page-display-state',id:t.id,display:t.display}).catch(()=>{});
       return t.display;
     }
   });
@@ -898,7 +900,7 @@
     if(current?.id===grant.id)return true;
     if(current)end(current,false);
     const marker='data-ft-reader-'+crypto.getRandomValues(new Uint32Array(2)).join('-');
-    const t=current={...grant,...pair,key,hash,rootSelector:'',resumeDisplay:grant.display==='target'?'target':'dual',
+    const t=current={...grant,...pair,key,hash,rootSelector:'',resumeDisplay:grant.resumeDisplay==='target'?'target':'dual',
       marker,clampMarker:marker+'-unclamp',
       jobs:new Map(),near:new Set(),cache:C.translationCache(1024,262144,entry=>entry.value.length),assembly:null,
       events:new AbortController(),scans:[],
@@ -937,7 +939,7 @@
          attributeFilter:['id','class','style','role','href','translate','contenteditable','hidden','aria-hidden','inert',
            'placeholder','autocomplete','type','action','form','for','aria-live']});
     const signal=t.events.signal;
-    window.addEventListener('pagehide',()=>end(t),{once:true,signal});
+    window.addEventListener('pagehide',()=>end(t,!t.followNavigation),{once:true,signal});
     window.addEventListener('hashchange',()=>valid(t),{signal});
     window.navigation?.addEventListener('currententrychange',()=>valid(t),{signal});
     document.addEventListener('visibilitychange',()=>schedule(t),{signal});

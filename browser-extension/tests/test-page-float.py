@@ -245,6 +245,23 @@ def verify_navigation(ctx,worker,lab):
     assert far_sent['requests']==1 and far_sent['lines']==1
     assert 'Far public paragraph' in lab.batches[far_baseline][0]
     measured=lab.summary(baseline)
+    # 浮标只在当前页切换显示，也要把暂停状态带到下一文档。
+    pop=public.popup(ctx,page,worker)
+    assert pop.set('#pageDisplay','target')=='target'
+    lab.wait(page,lambda:any(r['display']=='target' for r in active_pages(worker)),'target mode before using float')
+    pop.close()
+    lab.wait(page,lambda:float_state(page)=='translated','float before pausing for navigation')
+    trusted_click(page)
+    assert float_state(page)=='paused'
+    before_follow=len(lab.batches)
+    page=open_doc(ctx,lab,'https://'+HOST+'/docs/next',
+                  '<main><p id="followed">This second public page follows the paused reading mode.</p></main>',page=page)
+    lab.wait(page,lambda:float_state(page)=='paused','same-tab navigation keeps float paused')
+    quiet(lab,page,before_follow)
+    assert not page.locator(MAIN).count()
+    trusted_click(page)
+    lab.wait(page,lambda:page.locator('#followed '+MAIN).is_visible(),'float resumes translation on next page')
+    assert page.locator('#followed').evaluate('node=>getComputedStyle(node).fontSize')=='0px'
     prior=len(lab.batches)
     # 两种协议都通过真实注册，新导航后仍须有本次显式点击。
     http=open_doc(ctx,lab,'http://'+HOST+'/docs/fresh',
@@ -269,7 +286,7 @@ def verify_navigation(ctx,worker,lab):
             'firstMockMs':first_ms,'sourceTopPixels':positions,'firstAndNextTwoScreensTranslated':True,
             'beforeScrolling':warm,'scrollingWithinPrefetchAdditionalPosts':0,
             'beyondInitialRangePostsBeforeScroll':0,'beyondInitialRangeAfterScroll':far_sent,
-            'ordinaryMainWithoutNavigation':True,
+            'ordinaryMainWithoutNavigation':True,'sameTabFloatPause':True,
             'newHttpDocumentPosts':0,'blockedPathAndDisabledSitePosts':0,'translation':measured}
 
 
@@ -861,6 +878,49 @@ def verify_tiktok_page_float(ctx, worker, audit):
     return {'localizedFeed': True, 'combinedFloat': True, 'independentCaptionStop': True, 'movableCorner': True}
 
 
+def verify_pause_during_renewal(ctx,worker,lab):
+    options=settings_page(ctx,worker)
+    enable_fixture(options,worker,options)
+    first='https://'+HOST+'/pause-before-renewal'
+    second='https://'+HOST+'/continue-while-paused'
+    page=open_doc(ctx,lab,first,'<main><p id="old">An initial public paragraph starts a reading session.</p></main>')
+    lab.wait(page,lambda:float_state(page)=='ready','float before renewal regression')
+    trusted_click(page)
+    lab.wait(page,lambda:page.locator('#old '+MAIN).is_visible() and float_state(page)=='translated',
+             'original page is translated before renewal')
+    old=active_pages(worker)[0]
+    before=len(lab.batches)
+    worker.evaluate('''async () => {
+        const realNow=Date.now;
+        const expires=(await chrome.storage.session.get('ftAccount')).ftAccount.expires;
+        const offset=expires-realNow()-5000;
+        Date.now=()=>realNow()+offset;
+        const fetch=globalThis.fetch;
+        globalThis.fetch=async (input,options)=>{
+            if(new URL(input?.url??input).pathname==='/api/v1/auth/refresh')
+                await new Promise(resolve=>globalThis.releaseFloatRenewal=resolve);
+            return fetch(input,options);
+        };
+        globalThis.floatRenewal=FTAccount.ensure();
+    }''')
+    lab.wait(page,lambda:worker.evaluate("typeof globalThis.releaseFloatRenewal==='function'"),'mock renewal is held')
+    trusted_click(page)
+    assert float_state(page)=='paused'
+    page=open_doc(ctx,lab,second,'<main><p id="new">This public paragraph should remain in its original language.</p></main>',
+                  page=page)
+    lab.wait(page,lambda:any(r.get('doc') and r['doc']!=old['doc'] for r in active_pages(worker)),
+             'new reader is connected while renewal is pending')
+    assert active_pages(worker)[0]['display']=='source'
+    worker.evaluate('async()=>{releaseFloatRenewal();return floatRenewal;}')
+    lab.wait(page,lambda:float_state(page)=='paused','same-tab float stays paused after renewal')
+    quiet(lab,page,before)
+    assert not page.locator('#new '+MAIN).count()
+    trusted_click(page)
+    lab.wait(page,lambda:page.locator('#new '+MAIN).is_visible(),'user resumes translation after renewal')
+    assert len(lab.batches)==before+1
+    return {'pauseRetained':True,'newDocument':True,'requestsWhilePaused':0,'requestsAfterResume':1}
+
+
 def run(recovery=None):
     original=d.EXT
     reports={}
@@ -869,7 +929,7 @@ def run(recovery=None):
             with tempfile.TemporaryDirectory(prefix='ft-float-recovery-') as temporary:
                 d.EXT=str(fixture_copy(temporary))
                 cases={'switch':verify_switch_recovery,'reload':verify_extension_reload,
-                       'invalidated':verify_invalidated_context}
+                       'invalidated':verify_invalidated_context,'pause-navigation':verify_pause_during_renewal}
                 for name in cases if recovery=='all' else (recovery,):
                     with public.session() as (ctx,worker,audit):
                         audit.engine='microsoft'
@@ -913,5 +973,5 @@ def run(recovery=None):
 if __name__=='__main__':
     from argparse import ArgumentParser
     parser=ArgumentParser()
-    parser.add_argument('--recovery',choices=('switch','reload','invalidated','all'))
+    parser.add_argument('--recovery',choices=('switch','reload','invalidated','pause-navigation','all'))
     run(parser.parse_args().recovery)
