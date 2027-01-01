@@ -43,7 +43,7 @@ class Lab(site.Lab):
 def settings_from_popup(lab, page):
     pop = site.popup(lab, page, 'page')
     with lab.ctx.expect_page() as result:
-        assert pop.press('#more') and pop.press('#siteSettings') and pop.press('#openFullTool')
+        assert pop.press('#settings') and pop.press('#more') and pop.press('#siteSettings') and pop.press('#openFullTool')
     settings = result.value
     settings.wait_for_url('**/options.html?host=' + site.CHILD)
     settings.locator('#host').wait_for()
@@ -223,7 +223,7 @@ def exercise(ctx, worker, audit):
     # 同前缀的相邻段允许开启，点译也遵守正文和排除区。
     page.locator('#public').evaluate('(p,text)=>p.textContent=text', TEXT)
     pop = site.popup(lab, page, 'page')
-    assert pop.press('#lookup[aria-pressed=false]')
+    assert pop.press('#lookup[aria-checked=false]')
     lab.wait(page, lambda: (run_info(lab, page) or {}).get('scope') == 'tools', 'point translation activation')
     pop.close()
     for selector in ('#nav', '#ad', '#form', '#inline'):

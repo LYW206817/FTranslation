@@ -42,6 +42,7 @@ class Mock:
         self.blocked = 0
         self.fault = False
         self.release = True
+        self.long_replies = False
         ctx.route('**/*', self.route)
 
     def route(self, route):
@@ -81,7 +82,11 @@ class Mock:
                 self.failures['withMissingItem'] += 1
                 route.fulfill(json=[{'translations': []} if i == '410' else translated(i) for i in ids])
             else:
-                route.fulfill(json=[translated(i) for i in ids])
+                answers = [translated(i) for i in ids]
+                if self.long_replies:
+                    for answer in answers:
+                        answer['translations'][0]['text'] += '译' * 3800
+                route.fulfill(json=answers)
 
     def wait(self, page, condition, label, timeout=5500):
         deadline = time.monotonic() + timeout / 1000
@@ -115,7 +120,7 @@ def mapping(page, prefix='main'):
 def popup_start(ctx, page, worker, scope='main'):
     page.bring_to_front()
     pop = public.popup(ctx, page, worker)
-    if scope not in ('main','tools'):
+    if scope != 'tools' and pop.eval('settings.scope') != scope:
         pop.scope(scope)
     t0 = time.monotonic()
     assert pop.press('#lookup' if scope=='tools' else '#run')
@@ -273,10 +278,70 @@ def regress_mutations(ctx, worker, mock):
     return dict(stalePaints=0,cacheHits=1,localFailures=2,httpAndMissingItem=dict(mock.failures),routeRevoked=True)
 
 
+def regress_long_page(ctx, worker, mock):
+    url = LOCAL+'/long-article'
+    numbers = range(501, 531)
+    details = ' and the volunteers care for the flowers in the public garden' * 15
+    mock.docs[url] = sheet('<main>'+''.join(paragraph(i, details) for i in numbers)+'</main>')
+    page = ctx.new_page()
+    page.goto(url)
+    start = len(mock.batches)
+    popup, _ = popup_start(ctx, page, worker)
+    popup.close()
+    mock.wait(page, lambda: target(page, numbers[0]).count() == 1, 'long article begins')
+    with d.after_half_hour(worker):
+        for number in numbers:
+            page.locator(f'#p{number}').scroll_into_view_if_needed()
+            mock.wait(page, lambda: target(page, number).count() == 1, f'long article paragraph {number}')
+    summary = mock.summary(start)
+    assert summary['chars'] > 24_000 and summary['lines'] == len(numbers)
+    assert summary['repeated'] == summary['ftRequests'] == 0
+    start = len(mock.batches)
+    passage = ' '.join(f'Sample {i} records the growth of plants in the public garden.' for i in range(600,1100))
+    page.locator('main').evaluate("(el, text) => el.append(Object.assign(document.createElement('p'), {id:'transcript', textContent:text}))",passage)
+    page.locator('#transcript').scroll_into_view_if_needed()
+    mock.wait(page, lambda: page.locator('#transcript > '+MARK).count()==1, 'single long paragraph',10000)
+    single = mock.summary(start)
+    assert single['chars']>24_000 and single['repeated']==single['ftRequests']==0,single
+    page.close()
+    return {**summary,'singleParagraphChars':single['chars']}
+
+
+def regress_cache(ctx, worker, mock):
+    url=LOCAL+'/long-cache'
+    passage=' '.join(f'Sample {i} records the growth of plants in the public garden.' for i in range(1200,2600))
+    earlier=' '.join(f'Sample {i} records the previous garden inspection.' for i in range(601,800))
+    mock.docs[url]=sheet('<main><div style="height:725px"></div>'
+        f'<p id="earlier" style="height:40px;white-space:nowrap">{earlier}</p>'
+        '<div style="height:130px"></div><p id="manuscript">'+passage+'</p></main>')
+    page=ctx.new_page()
+    page.goto(url)
+    start=len(mock.batches)
+    mock.long_replies=True
+    pop,_=popup_start(ctx,page,worker)
+    pop.close()
+    mock.wait(page,lambda:d.info(worker).get('assemblyParts',0)>0,'first paragraph assembly has active results')
+    assert not page.locator('#earlier > '+MARK).count()
+    page.locator('#earlier').evaluate('p=>scrollTo(0,scrollY+p.getBoundingClientRect().bottom+20)')
+    assert page.locator('#earlier').evaluate('p=>p.getBoundingClientRect().bottom')<0
+    mock.wait(page,lambda:page.locator('#manuscript > '+MARK).count()==1,'assembled paragraph exceeds reusable cache',20000)
+    active_lines=[line for batch in mock.batches[start:] for line in batch if 'growth of plants' in line]
+    page.evaluate('scrollBy(0,2400)')
+    mock.wait(page,lambda:d.info(worker).get('assemblyParts')==0,'released paragraph assembly')
+    stats=d.info(worker)
+    assert len(set(active_lines))==len(active_lines) and len(active_lines)*3800>262144,len(active_lines)
+    assert stats['cacheUnits']<=262144 and stats['assemblyParts']==0,stats
+    mock.wait(page,lambda:not mock.queue and not d.info(worker).get('busy'),'finish isolated provider routes')
+    page.close()
+    mock.long_replies=False
+    return dict(chars=sum(map(len,active_lines)),lines=len(active_lines),repeated=0,
+                retainedCacheUnits=stats['cacheUnits'],handoffToVisibleParagraph=True)
+
+
 def regress_tools(ctx, worker, mock):
     url=LOCAL+'/quick'
     mock.docs[url]=sheet('<main>'+paragraph(501)+paragraph(502)+
-        '<div contenteditable=true>'+paragraph(503,' privateMarker')+'</div></main>')
+        '<div contenteditable=true>'+paragraph(503,' privateMarker')+'</div>'+paragraph(504,' and meets the volunteers'*80)+'</main>')
     page=ctx.new_page()
     page.goto(url)
     n=len(mock.batches)
@@ -323,13 +388,24 @@ def regress_tools(ctx, worker, mock):
     page.wait_for_timeout(570)
     page.keyboard.up('Alt')
     assert len(mock.batches)==n+2 and not quick.count()
+    points=page.locator('#p504').evaluate("""p=>{
+        const range=new Range();range.setStart(p.firstChild,0);range.setEnd(p.firstChild,10);
+        const box=range.getBoundingClientRect();return [box.left,box.right,box.top+box.height/2];
+    }""")
+    page.mouse.move(points[0],points[2]);page.mouse.down()
+    page.mouse.move(points[1],points[2],steps=10);page.mouse.up()
+    assert page.evaluate('getSelection().toString()')=='Sample 504'
+    run.click()
+    mock.wait(page,lambda:quick.locator('output').text_content()=='译文编号 504','short selection in a long paragraph')
+    assert mock.batches[-1]==['Sample 504']
+    page.keyboard.press('Escape')
     pop=public.popup(ctx,page,worker)
     assert public.stop(ctx,page,worker,pop)
     assert not quick.count()
     keys=worker.evaluate("chrome.commands.getAll()")
     assert any(c['name']=='_execute_action' and c.get('shortcut')=='Alt+Shift+F' for c in keys), keys
     page.close()
-    return dict(beforeClick=0,syntheticClick=0,releasedAlt=0,editorRequests=0,selection=1,hover=1,
+    return dict(beforeClick=0,syntheticClick=0,releasedAlt=0,editorRequests=0,selection=2,hover=1,
                 cachedHoverRequests=0,shortcutRegistered=True,**mock.summary(n))
 
 
@@ -400,7 +476,7 @@ def main():
     parser.add_argument('--baseline',type=Path)
     parser.add_argument('--samples',type=int,default=6)
     parser.add_argument('--online',action='store_true',help='use Microsoft for the public IANA example page')
-    parser.add_argument('--only',choices=['scope','mutations','tools','tabs','bench','online-main'])
+    parser.add_argument('--only',choices=['scope','mutations','long','cache','tools','tabs','bench','online-main'])
     opts=parser.parse_args()
     assert 1<=opts.samples<=12
     if opts.online:
@@ -416,7 +492,8 @@ def main():
                 continue
             mock=Mock(ctx)
             checks={
-                'scope':regress_scope,'mutations':regress_mutations,'tools':regress_tools,'tabs':regress_tabs
+                'scope':regress_scope,'mutations':regress_mutations,'long':regress_long_page,
+                 'cache':regress_cache,'tools':regress_tools,'tabs':regress_tabs
             }
             if version=='current':
                 for key, check in checks.items():

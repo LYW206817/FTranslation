@@ -72,7 +72,7 @@ def video(ctx, sw, url, platform):
     page.wait_for_function("v.readyState>=2",timeout=6000)
     ctl=controls.Controls(ctx,page)
     ctl.click('open')
-    ctl.click('automatic')
+    if platform=='y':ctl.click('always')
     ctl.click('start')
     page.evaluate("() => { track(); v.play().catch(()=>{}); }")
     return page,ctl
@@ -82,7 +82,7 @@ def enable(ctx, sw, page, mode='page'):
     page.bring_to_front()
     popup=public.popup(ctx,page,sw)
     popup.service(mode,'microsoft')
-    assert popup.press('#inputMode[aria-pressed=false]' if mode=='input' else '#run')
+    assert popup.press('#inputMode[aria-checked=false]' if mode=='input' else '#run')
     popup.close()
 
 
