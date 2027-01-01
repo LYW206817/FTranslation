@@ -9,16 +9,27 @@
 <link rel="stylesheet" href="tool-theme.css">
 <link rel="stylesheet" href="tool-shell.css">
 <link rel="stylesheet" href="pdf.css">
+<link rel="stylesheet" href="image-reader.css">
 </head>
 <body data-surface="reader">
 <header class="app-bar">
   <div class="app-bar-inner">
     <div class="ft-wordmark"><img src="icon-64.png" width="30" height="30" alt=""><span>Fast Translation</span></div>
+    <div class="doc-title row">
+      <span class="image-title" id="readerTitle">PDF 翻译</span>
+      <h1 id="docName"></h1>
+      <button id="changeFile"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#file"/></svg>更换文件</button>
+      <button id="closeFile" aria-label="关闭文件，返回文件选择" title="关闭文件，返回文件选择"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#close"/></svg></button>
+    </div>
     <button id="returnTab" type="button" hidden><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#back"/></svg>返回原网页</button>
   </div>
 </header>
 <script src="tool-theme.js"></script>
-<main>
+<section class="session-gate" id="sessionGate" hidden>
+  <p>登录 Fast Translation 后可阅读 PDF 和识别图片。</p>
+  <a class="commit" href="account.html#login" target="_blank">登录或注册</a>
+</section>
+<main hidden inert>
   <input id="file" type="file" aria-label="选择本地文件" accept=".pdf,application/pdf" hidden>
   <section class="start" aria-labelledby="heading">
     <nav aria-label="文件类型">
@@ -68,57 +79,100 @@
     </div>
     <p class="local-note"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#lock"/></svg>文件在本机处理。点击翻译后，才会发送待译文字。</p>
   </section>
-  <section id="controls" hidden aria-label="阅读和翻译">
-    <div class="doc-title row">
-      <h1 id="docName"></h1>
-      <button id="changeFile"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#file"/></svg>更换文件</button>
-      <button id="closeFile" aria-label="关闭文件，返回文件选择" title="关闭文件，返回文件选择"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#close"/></svg></button>
-    </div>
-    <div class="reader-toolbar">
-      <div class="row settings">
-        <label>服务<select id="provider"><option value="microsoft">微软在线翻译</option><option value="google">谷歌在线翻译</option></select></label>
-        <label>方向<select id="source"><option value="en">英语 → 简体中文</option><option value="zh">中文 → 英语</option></select></label>
-        <label>显示<select id="display"><option value="source">仅原文</option><option value="dual">双语</option><option value="target">仅译文</option></select></label>
-        <button id="translate" class="commit">翻译本页</button>
-        <button id="cancel" hidden>取消本页</button>
+  <section id="controls" hidden aria-label="PDF 双语阅读">
+    <div class="image-tools settings">
+      <div class="image-language">
+        <span class="image-service">
+          <svg class="ticon" aria-hidden="true"><use id="serviceIcon" href="tool-icons.svg#microsoft"/></svg>
+          <select id="provider" aria-label="翻译服务"><option value="microsoft">微软在线翻译</option><option value="google">谷歌在线翻译</option><option value="ft">FT 官方翻译 · 使用共享额度</option></select>
+        </span>
+        <div class="language-pair">
+          <select id="source" aria-label="原文语言"></select>
+          <svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#arrow"/></svg>
+          <select id="target" aria-label="目标语言"></select>
+        </div>
+        <span class="image-locked" id="fixedLanguage" hidden title="翻译后固定服务和语向，更换文件可重新选择">
+          <svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#lock"/></svg>
+        </span>
       </div>
-      <p class="note" id="translationNote">点击「翻译本页」才会发送本页待译文字。译文只在此标签内缓存，关闭或换文件后清除。</p>
-    </div>
-    <div class="reader-info row">
-      <div class="row" id="navigation">
+      <div class="row" id="navigation" role="group" aria-label="PDF 翻页">
         <button id="prev" aria-label="上一页" title="上一页"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#prev"/></svg></button>
         <form class="row" id="jump">
-          <input type="number" id="page" aria-label="页码" min="1" required>
+          <input type="number" id="page" aria-label="页码" min="1" required title="输入页码后按 Enter 跳转">
           <span id="total"></span>
           <button>跳转</button>
         </form>
         <button id="next" aria-label="下一页" title="下一页"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#next"/></svg></button>
       </div>
-      <p id="status" role="status" aria-live="polite"></p>
-      <p class="note" id="meter"></p>
-    </div>
-    <div class="reading">
-      <section id="ocr" aria-label="本机文字识别">
-        <div class="row">
-          <button id="previewPage">预览本页图像</button>
-          <button id="recognize" class="commit" hidden>识别整张图像</button>
+      <div class="image-actions">
+        <div id="recognitionTools">
+          <button id="nativeText" hidden>返回文字层</button>
+          <button id="whole" hidden>清除选区</button>
+          <button id="recognize" class="commit" hidden>识别整页</button>
           <button id="cancelOcr" hidden>取消识别</button>
-          <button id="whole" hidden>使用整张图像</button>
-          <button id="nativeText" hidden>返回 PDF 文字层</button>
         </div>
-        <p class="note" id="ocrNote">扫描件可用本机识别，支持英语印刷体。</p>
-        <div id="preview" hidden>
-          <canvas id="raster" role="img" aria-label="图像预览，可拖动选区"></canvas>
-          <span id="region" aria-hidden="true" hidden></span>
-          <span id="lineBox" aria-hidden="true" hidden></span>
-        </div>
-        <p id="regionNote" class="note" hidden>拖动选择识别区域，或直接识别整张图像。</p>
-      </section>
-      <article id="paper" aria-label="原文与译文" hidden></article>
+        <button id="translate" class="commit">翻译本页</button>
+        <button id="cancel" hidden>取消翻译</button>
+        <button class="commit" id="copyText" hidden>
+          <svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#copy"/></svg><span>复制译文</span>
+        </button>
+      </div>
     </div>
+    <div class="image-panes">
+      <section class="image-pane image-original" aria-label="原图">
+        <div class="image-heading">
+          <h2 id="originalHeading">原版</h2><span class="image-meta" id="imageSize"></span>
+          <div class="image-zoom" role="group" aria-label="原图缩放">
+            <button id="zoomOut" aria-label="缩小原图" title="缩小"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#minus"/></svg></button>
+            <button id="zoomLevel" aria-label="显示原始尺寸" title="显示原始尺寸">100%</button>
+            <button id="zoomIn" aria-label="放大原图" title="放大"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#plus"/></svg></button>
+            <button id="fitWidth" aria-label="适应页宽" title="适应页宽"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#fit-width"/></svg></button>
+            <button id="fitImage" aria-label="适应窗口" title="适应窗口"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#fit"/></svg></button>
+          </div>
+        </div>
+        <div id="imageStage" tabindex="0" role="region" aria-label="图片预览，拖动可框选识别区域">
+          <p class="note" id="previewState">正在载入原版…</p>
+          <div id="preview" hidden>
+            <canvas id="raster" role="img" aria-label="图像预览，可拖动选区"></canvas>
+            <span id="region" aria-hidden="true" hidden></span>
+            <span id="lineBox" aria-hidden="true" hidden></span>
+          </div>
+        </div>
+        <div class="image-hint">
+          <svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#crop"/></svg>
+          <button id="touchSelect" aria-pressed="false">框选</button><span id="regionNote" class="note"></span>
+        </div>
+      </section>
+      <div id="imageDivider" role="separator" tabindex="0" aria-label="调整左栏宽度" aria-orientation="vertical"
+        aria-controls="imageStage" aria-valuemin="35" aria-valuemax="70" aria-valuenow="55" title="拖动或按左右键调整宽度，双击恢复"></div>
+      <section class="image-pane image-output" aria-labelledby="resultHeading">
+        <div class="image-heading">
+          <h2 id="resultHeading">识别结果</h2><span id="resultCount" class="image-meta"></span>
+          <div class="image-modes" role="group" aria-label="显示方式" hidden>
+            <button data-mode="dual">双语</button><button data-mode="target">译文</button><button data-mode="source">原文</button>
+          </div>
+          <button id="toggleOriginal" aria-label="专注阅读" title="专注阅读" aria-pressed="false"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#panes"/></svg></button>
+        </div>
+        <div id="imageResults" role="region" aria-label="阅读文字" tabindex="0">
+          <div id="imageEmpty">
+            <svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#scan"/></svg>
+            <h3>识别图片中的文字</h3>
+            <p>支持英语印刷体，可识别整张图片或框选区域。</p>
+          </div>
+          <article id="paper" aria-label="原文与译文" hidden></article>
+        </div>
+        <div class="image-progress"><span id="status" role="status" aria-live="polite"></span><span id="meter" class="note"></span></div>
+      </section>
+    </div>
+    <p id="imagePrivacy"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#lock"/></svg><span id="translationNote" class="note"></span></p>
+    <div id="copyNotice" role="status" hidden></div>
   </section>
 </main>
+<template id="toolScripts">
 <script src="core.js"></script>
+<script src="language-picker.js"></script>
 <script type="module" src="pdf-reader.mjs"></script>
+</template>
+<script src="tool-session.js"></script>
 </body>
 </html>
