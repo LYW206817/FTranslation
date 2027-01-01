@@ -1,4 +1,4 @@
-/* 设置只在点击完成时落盘。临时选项与已经发出的页面授权互不改写。 */
+/* 快捷选择即时保存。高级设置保留显式保存、仅本次和多窗口冲突检查。 */
 (() => {
   'use strict';
   const $=id=>document.getElementById(id);
@@ -13,7 +13,7 @@
   function icon(id){
     const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
     const use=document.createElementNS(svg.namespaceURI,'use');
-    use.setAttribute('href','#i-'+id);
+    use.setAttribute('href',id==='google'?'tool-icons.svg#google':'#i-'+id);
     svg.setAttribute('aria-hidden','true');
     svg.append(use);
     return svg;
@@ -45,19 +45,18 @@
     const serviceName=(scene,id)=>S.resolve(scene,id)?.name||'不可用';
     const hasParent=()=>!!site?.rule.host&&site.rule.host!==site.host;
     const scene=()=>$('scene').value;
-    async function load(){
-      const record=(await chrome.storage.local.get(S.key))[S.key];
-      if(record!==undefined){
-        saved=S.normalize(record);
-        if(!saved)throw new Error('preferences');
-      }
+    function load(record){
+      const preferences=record===undefined?S.defaults():S.normalize(record);
+      if(!preferences)throw new Error('preferences');
+      saved=preferences;
       theme(saved.theme);
     }
     colors.addEventListener('change',()=>theme(draft?.theme||saved.theme));
     function show(next){
       view=next;
       const home=view==='home',editor=view==='editor',list=view==='services';
-      $('home').hidden=$('displayPicker').hidden=!home;
+      $('home').hidden=$('shortcuts').hidden=!home;
+      $('settings').setAttribute('aria-controls',home?'quickSettings':'preferences');
       $('preferences').hidden=home;
       $('settings').setAttribute('aria-expanded',String(!home));
       $('settings').setAttribute('aria-label',home?'翻译设置':'取消设置');
@@ -67,12 +66,14 @@
       $('services').setAttribute('aria-expanded',String(list));
       $('serviceList').hidden=!list;
       $('useOnce').hidden=true;
-      $('options').hidden=view!=='options';
+      $('settingsBody').hidden=editor;
       notify('');
       if(home)return;
-      $('currentService').textContent=list?'收起':serviceName('page',selection('page'))+
+      $('currentService').hidden=list;
+      $('currentService').textContent=serviceName('page',selection('page'))+
         (overrides.page&&!picked.has('page')?' · 仅本次':'');
       if(list)renderList();
+      $('settingsBody').scrollTop=0;
     }
     function open(context){
       if(busy)return;
@@ -92,7 +93,8 @@
         $('previewOnly').disabled=hasParent()||!$('allowSite').checked;
         $('sitePolicy').textContent=hasParent()?'继承 '+rule.host+'，请在站点规则中编辑':site.host;
         $('advancedSite').href=$('siteSettings').href;
-        $('scope').options[0].textContent='站点默认 · '+(rule.bodySelectors?.length?'指定正文':rule.scope==='all'?'整页':'正文优先');
+        const siteOption=$('scope').options[0];
+        (siteOption.querySelector('span')||siteOption).textContent='站点默认 · '+(rule.bodySelectors?.length?'指定正文':rule.scope==='all'?'整页':'正文优先');
       }
       show('options');
       $('services').focus({preventScroll:true});
@@ -113,6 +115,25 @@
       const input=$('previewOnly').checked?'preview':'replace';
       if(mode===site.rule.mode&&input===site.rule.input)return null;
       return {host:site.host,before:site.rule,mode,input};
+    }
+    async function choose(kind,id){
+      const appearance=kind==='theme';
+      if(!appearance&&!S.resolve(kind,id))return false;
+      if(id===(appearance?saved.theme:provider(kind))&&!overrides[kind])return true;
+      const preferences=S.normalize(appearance?{...saved,theme:id}:{...saved,providers:{...saved.providers,[kind]:id}});
+      if(!preferences)return false;
+      const result=await send('popup-settings',{preferences,previous:saved});
+      if(result?.ok){
+        saved=preferences;
+        delete overrides[kind];
+        if(appearance)theme(saved.theme);
+        return true;
+      }
+      if(result?.error==='stale'){
+        load((await chrome.storage.local.get(S.key))[S.key]);
+        notify('设置已更新，请重新选择。');
+      }else notify('未能保存设置，请重试。');
+      return false;
     }
     async function save(){
       if(busy||!draft||view==='editor')return;
@@ -156,9 +177,9 @@
         button.setAttribute('aria-pressed',String(selected));
         const title=document.createElement('span');
         title.textContent=item.name;
-        if(item.channel==='local'){
+        if(item.channel==='account'){
           const cost=document.createElement('small');
-          cost.textContent='需登录 · 手动开启 · 使用 FT 额度';
+          cost.textContent='使用账号共享额度';
           title.append(cost);
         }
         button.append(mark(item.id),title);
@@ -186,6 +207,9 @@
         button.onclick=()=>edit(index);
         profiles.append(button);
       });
+      updateSaveBar();
+    }
+    function updateSaveBar(){
       $('useOnce').hidden=!equal(saved.profiles,draft.profiles)||saved.theme!==draft.theme||
         !!sitePatch()||scope!==$('scope').value;
       $('serviceNote').textContent=$('useOnce').hidden?'点击「完成」保存到本机。预留配置不会发送请求。':
@@ -264,6 +288,7 @@
     $('services').onclick=()=>show(view==='services'?'options':'services');
     $('theme').onchange=()=>{draft.theme=$('theme').value;theme(draft.theme);};
     $('allowSite').onchange=()=>$('previewOnly').disabled=!$('allowSite').checked;
+    $('options').onchange=()=>{if(view==='services')updateSaveBar();};
     $('saveSettings').onclick=save;
     $('useOnce').onclick=()=>{
       if(view!=='services'||$('useOnce').hidden)return;
@@ -303,7 +328,8 @@
       back();
     };
     const saveSite=site=>send('popup-settings',{site,preferences:saved,previous:saved});
-    return {load,open,escape,provider,serviceName,saveSite,get scope(){return scope;},get visible(){return view!=='home';}};
+    return {load,open,escape,provider,serviceName,choose,saveSite,get theme(){return saved.theme;},
+      get scope(){return scope;},set scope(value){scope=value;},get visible(){return view!=='home';}};
   }
-  globalThis.FTPopupSettings=Object.freeze({create});
+  globalThis.FTPopupSettings=Object.freeze({create,mark});
 })();
