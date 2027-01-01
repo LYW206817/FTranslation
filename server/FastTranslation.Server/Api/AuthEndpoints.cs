@@ -154,6 +154,9 @@ public static class AuthEndpoints
         ServerOptions options,
         ServerDatabase database)
     {
+        if (request.ClientKind is not (null or ExtensionStatsStore.ClientKind))
+            return Results.BadRequest(new ErrorResponse("client_kind_invalid"));
+
         if (CredentialRules.ValidateEmail(request.Email) is { } emailError)
         {
             return Results.BadRequest(new ErrorResponse(emailError));
@@ -186,7 +189,7 @@ public static class AuthEndpoints
             return Results.BadRequest(new ErrorResponse(device.Error!));
         }
 
-        return IssueTokens(store, tokens, options, database, user, registered);
+        return IssueTokens(store, tokens, options, database, user, registered, request.ClientKind, SessionEntry.Register);
     }
 
     private static IResult Login(
@@ -196,6 +199,9 @@ public static class AuthEndpoints
         ServerOptions options,
         ServerDatabase database)
     {
+        if (request.ClientKind is not (null or ExtensionStatsStore.ClientKind))
+            return Results.BadRequest(new ErrorResponse("client_kind_invalid"));
+
         var user = store.FindUserByEmail(AccountStore.NormalizeEmail(request.Email ?? string.Empty));
 
         // 统一失败：绝不泄露该邮箱是否已注册。
@@ -215,7 +221,7 @@ public static class AuthEndpoints
             return Results.BadRequest(new ErrorResponse(device.Error!));
         }
 
-        return IssueTokens(store, tokens, options, database, user, registered);
+        return IssueTokens(store, tokens, options, database, user, registered, request.ClientKind, SessionEntry.Login);
     }
 
     private static IResult Refresh(
@@ -276,12 +282,14 @@ public static class AuthEndpoints
         ServerOptions options,
         ServerDatabase database,
         UserRecord user,
-        DeviceRecord device)
+        DeviceRecord device,
+        string? clientKind = null,
+        SessionEntry entry = SessionEntry.Login)
     {
         var sessionId = Guid.NewGuid();
         var refreshToken = TokenService.CreateRefreshToken();
         if (!store.CreateSession(user, device.Id, sessionId, TokenService.HashRefreshToken(refreshToken),
-            database.NowUnix + (options.RefreshTokenDays * 86_400L)))
+            database.NowUnix + (options.RefreshTokenDays * 86_400L), clientKind, entry))
         {
             return Results.Json(new ErrorResponse("credentials_invalid"), statusCode: StatusCodes.Status401Unauthorized);
         }

@@ -38,7 +38,7 @@ public static class AccountEndpoints
             : MissingAccount();
     }
 
-    /// <summary>月用量按账号汇总，日用量按设备标识或指纹解析出的设备计算。</summary>
+    /// <summary>月用量按账号汇总，日用量按选中的设备计算。扩展查询默认使用登录会话绑定的设备。</summary>
     private static IResult Usage(
         ClaimsPrincipal principal,
         [FromQuery] Guid? deviceId,
@@ -61,6 +61,11 @@ public static class AccountEndpoints
             && store.FindDeviceByFingerprint(user.Id, fingerprint.Trim()) is { } resolved)
         {
             deviceId = resolved.Id;
+        }
+        // 扩展可直接读取扣量设备的日用量，避免把安装标识放进查询串。旧端仍按原来的显式选择处理。
+        if (deviceId is null && fingerprint is null && principal.GetClientKind() == ExtensionStatsStore.ClientKind)
+        {
+            deviceId = principal.GetDeviceId();
         }
 
         var tier = Entitlement.EffectiveTier(user.Plan, user.PlanExpiresAt, database.NowUnix);
@@ -144,7 +149,8 @@ public static class AccountEndpoints
             return Results.BadRequest(new ErrorResponse("password_mismatch"));
         }
 
-        return AuthEndpoints.IssueTokens(store, tokens, options, database, user with { PasswordHash = passwordHash }, registered);
+        return AuthEndpoints.IssueTokens(store, tokens, options, database, user with { PasswordHash = passwordHash },
+            registered, principal.GetClientKind(), SessionEntry.PasswordChange);
     }
 
     /// <summary>
