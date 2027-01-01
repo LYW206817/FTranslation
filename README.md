@@ -25,7 +25,7 @@
 - **不打扰**：密码框不取词；终端类应用（Windows Terminal / cmd / PowerShell / conhost）只取词、不写回；设置里可以按进程名排除应用。
 
 <p align="center">
-  <img src="assets/screenshots/toolbar-light.png" width="72%" alt="选中文字后浮出的工具条">
+  <img src="assets/screenshots/toolbar.png" width="60%" alt="选中文字后浮出的工具条">
 </p>
 
 #### 结果卡
@@ -49,12 +49,12 @@
 选中**单个英文单词**时，卡片显示的是词典样式：音标、按词性分组的义项、词形变化与考试标签，数据来自随安装包分发的本地词库（ECDICT），离线查询、不消耗额度；句子和短语仍然走在线翻译。
 
 <p align="center">
-  <img src="assets/screenshots/result-card-word.png" width="60%" alt="单英文词的词典卡：音标、词性与多义项">
+  <img src="site/assets/img/word-card.png" width="60%" alt="单英文词的词典卡：音标、词性与多义项">
 </p>
 
 <p align="center">
-  <img src="assets/screenshots/result-card-light.png" width="46%" alt="翻译结果卡 · 浅色">
-  <img src="assets/screenshots/result-card-dark.png" width="46%" alt="翻译结果卡 · 深色">
+  <img src="assets/screenshots/result-card-short-light.png" width="46%" alt="翻译结果卡 · 浅色">
+  <img src="assets/screenshots/result-card-short-dark.png" width="46%" alt="翻译结果卡 · 深色">
 </p>
 
 ### 截图翻译
