@@ -1,14 +1,4 @@
-main {display:grid;grid-template-columns:196px minmax(0,1fr);gap:clamp(32px,5vw,80px);max-width:1090px;margin:auto;padding:clamp(30px,6vh,72px) 36px 84px;align-items:start}
-nav {position:sticky;top:24px;display:grid;gap:5px}
-nav a {justify-content:flex-start;font-weight:550;gap:13px;padding:13px 17px;border-radius:12px;color:var(--muted)}
-nav a:hover {background:var(--paper)}
-nav a[aria-current=page] {color:var(--action);background:light-dark(#e6efff,#273954);font-weight:650}
-nav .ticon {width:21px;height:21px}
-h1 {font-size:26px;line-height:1.38;margin:4px 0 25px;font-weight:650;outline:none}
-h2 {font-size:17px;font-weight:630}
-.preference-page {min-width:0;max-width:750px}
-.preference-page>section {scroll-margin-top:200px}
-#glossary,#pageFloat,#ruleForm {border:1px solid var(--line);border-radius:18px;padding:clamp(18px,3vw,32px);background:var(--paper);box-shadow:var(--lift)}
+#glossary,#pageFloat,#ruleForm {border:1px solid var(--line);border-radius:16px;padding:clamp(16px,3vw,28px);background:var(--paper)}
 .description {margin:-15px 0 24px;color:var(--muted);font-size:14px}
 #ruleForm {font-size:14px}
 .host-line {margin-bottom:20px}
@@ -45,24 +35,14 @@ h2 {font-size:17px;font-weight:630}
 #rules button:hover {background:var(--paper)}
 #pageFloat .floating-example {height:185px}
 #pageFloat .demo-article {padding-inline:6%}
-#pageFloat .floating-example span {right:19%}
-#pageFloat .direction-row {border-block:1px solid var(--line);padding-block:14px;margin:22px 0 12px}
+#pageFloat .direction-row {border-top:1px solid var(--line);padding-block:10px;margin:18px 0 0}
+#pageFloat .direction-row+.direction-row {margin:0 0 12px;border-bottom:1px solid var(--line)}
 #glossary #termEditor {padding-block:18px 6px;border-top:1px solid var(--line)}
 #glossary .pair-fields label {font-size:14px}
 #glossary .pair-fields input {min-height:44px;font-size:15px}
 #glossary .pair-fields svg {height:44px}
 #glossary .saved-terms {margin-top:18px}
-@media (max-width:820px) {
-  main{grid-template-columns:minmax(0,1fr);gap:26px;padding:24px;max-width:730px}
-  nav{position:static;display:flex;gap:8px}
-  nav a{flex:1;justify-content:center;padding:10px 8px;font-size:14px;gap:7px}
-  h1{margin-top:0;font-size:23px}
-}
 @media (max-width:570px) {
-  main{gap:21px;padding:16px 14px 48px}
-  nav{gap:2px}
-  nav a{font-size:13px;padding:10px 4px;gap:5px}
-  nav .ticon{width:17px;height:17px}
   #glossary,#pageFloat,#ruleForm{padding:16px}
   .range{grid-template-columns:1fr}
   .host-line>div{display:grid;gap:12px}
@@ -70,9 +50,6 @@ h2 {font-size:17px;font-weight:630}
   #rules li{flex-wrap:wrap}
   #glossary .pair-fields{grid-template-columns:minmax(0,1fr);gap:10px}
   #glossary .pair-fields svg {display:none}
-  #pageFloat .floating-example span{right:9%}
   #pageFloat .floating-example{height:140px}
   #glossary #glossaryForm .form-actions button{padding-inline:8px}
 }
-@media(max-width:355px){nav .ticon{display:none}}
-@media(prefers-reduced-motion:no-preference){.preference-page>section:not([hidden]){animation:openTool .16s ease-out}@keyframes openTool{from{opacity:.45;transform:translateY(3px)}}}

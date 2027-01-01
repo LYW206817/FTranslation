@@ -2,26 +2,11 @@
 const $=id=>document.getElementById(id);
 const form=$('ruleForm'),host=$('host'),subdomains=$('subdomains'),mode=$('mode'),scope=$('scope'),input=$('input');
 const fields=['allowPaths','denyPaths','bodySelectors','excludeSelectors'];
-const send=(op,data={})=>chrome.runtime.sendMessage({op,...data});
+const send=(op,data={})=>chrome.runtime.sendMessage({op,generation:FTToolSession.generation,...data});
 let revision=0, busy=false, latest=[], baseline=null;
-
-// 只展示当前工具。切换导航保留各个表单的草稿，浏览器前进和后退同样生效。
-function displayTool(focus){
-  const links=[...document.querySelectorAll('nav a')];
-  const current=links.find(link=>link.hash===location.hash)||links[0];
-  for(const link of links){
-    $(link.hash.slice(1)).hidden=link!==current;
-    if(link===current)link.setAttribute('aria-current','page');
-    else link.removeAttribute('aria-current');
-  }
-  $('panelTitle').textContent=current.textContent;
-  document.title=current.textContent+' · Fast Translation';
-  if(current.hash==='#pageFloat')void globalThis.FTFloatPanel?.refresh();
-  if(focus)$('panelTitle').focus({preventScroll:true});
-  window.scrollTo(0,0);
-}
-window.addEventListener('hashchange',()=>displayTool(true));
-displayTool(false);
+let sitesDirty=true, openingSites=false, initialSites=true;
+// 站点面板按需读取。跨组切换仅隐藏表单，保留主机名、规则版本和未提交的内容。
+const linkedHost=FTSiteRules.host(new URLSearchParams(location.search).get('host'));
 
 function status(message,error=false){
   $('status').textContent=message;
@@ -75,10 +60,12 @@ function list(rules){
   }));
 }
 async function refresh(){
+  sitesDirty=false;
   const stamp=++revision;
   const result=await send('site-list').catch(()=>null);
   if(stamp!==revision)return;
   if(result?.ok){list(result.rules);return true;}
+  sitesDirty=true;
   status('暂时无法读取站点规则。',true);
 }
 async function change(op,data,message){
@@ -89,7 +76,8 @@ async function change(op,data,message){
     if(result?.error==='stale'){
       $('reloadRule').hidden=op!=='site-save';
       status('规则已在其他窗口修改，本次未覆盖。请核对最新规则。',true);
-      await refresh();
+      if($('sites').hidden)sitesDirty=true;
+      else await refresh();
       return;
     }
     if(!result?.ok){status('未能保存站点规则，请检查域名或稍后重试。',true);return;}
@@ -98,8 +86,13 @@ async function change(op,data,message){
       $('inheritance').hidden=$('reloadRule').hidden=true;
     }
     status(message);
-    await refresh();
-    if(op==='site-remove'&&baseline?.host===data.host)editHost(data.host);
+    if($('sites').hidden){
+      sitesDirty=true;
+      if(op==='site-remove'&&baseline?.host===data.host){
+        latest=latest.filter(rule=>rule.host!==data.host);
+        editHost(data.host);
+      }
+    }else if(await refresh()&&op==='site-remove'&&baseline?.host===data.host)editHost(data.host);
   }catch{status('扩展连接中断，请重新打开设置。',true);}
   finally{busy=false;}
 }
@@ -133,11 +126,20 @@ host.oninput=()=>{
   updateForm();
 };
 mode.onchange=updateForm;
+async function openSites(){
+  if(!sitesDirty||openingSites||busy)return;
+  openingSites=true;
+  try{
+    if(!await refresh())return;
+    if(initialSites&&linkedHost&&!host.value)editHost(linkedHost);
+    initialSites=false;
+    updateForm();
+  }finally{openingSites=false;}
+  if(sitesDirty&&!$('sites').hidden)void openSites();
+}
 chrome.storage.onChanged.addListener((changes,area)=>{
-  if(area==='local'&&FTSiteRules.key in changes)void refresh();
+  if(area!=='local'||!(FTSiteRules.key in changes))return;
+  sitesDirty=true;
+  if(!$('sites').hidden&&!busy)void openSites();
 });
-(async()=>{
-  const name=FTSiteRules.host(new URLSearchParams(location.search).get('host'));
-  if(await refresh()&&name&&!host.value)editHost(name);
-  updateForm();
-})();
+globalThis.FTSitePanel=Object.freeze({open:openSites});

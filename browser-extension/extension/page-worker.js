@@ -3,6 +3,8 @@ const pageSlot=(tab,kind)=> (kind==='input'?'ftInput.':'ftPage.')+tab;
 const pageFlights=new Map();
 const inputFlights=new Map();
 const siteRuleStore=chrome.storage.local;
+const usesPageGlossary=run=>run.kind==='page'&&FTGlossary.sources.includes(run.source)&&
+  (run.target??core.defaultTarget(run.source))===core.defaultTarget(run.source);
 
 async function glossaries(){
   const saved=(await siteRuleStore.get(FTGlossary.key))[FTGlossary.key];
@@ -18,7 +20,7 @@ async function changeGlossary({source,version,enabled,text}){
     return {ok:true,profile:prior};
 
   // 与首次授权、送译、回包检查共用串行队列。撤销本语向授权同时清除页面内存和旧译文。
-  await revokePageRuns(run=>run.kind==='page'&&run.source===source);
+  await revokePageRuns(run=>run.source===source&&usesPageGlossary(run));
   const profile={version:crypto.randomUUID(),enabled,entries:parsed.entries};
   profiles[source]=profile;
   await siteRuleStore.set({[FTGlossary.key]:profiles});
@@ -48,6 +50,7 @@ async function savePopupSettings(m){
   const next=FTServices.normalize(m.preferences),prior=FTServices.normalize(m.previous);
   if(!next||!prior)return fail('bad');
   const stored=(await siteRuleStore.get(key))[key];
+  if(m.generation&&!FTAccount.matches(m.generation))return fail('off');
   const current=FTServices.normalize(stored)||FTServices.defaults();
   if(JSON.stringify(prior)!==JSON.stringify(current))return fail('stale');
   const changes=JSON.stringify(next)===JSON.stringify(current)&&(!stored||FTServices.normalize(stored))?{}:{[key]:next};
@@ -62,6 +65,12 @@ async function savePopupSettings(m){
     const saved=await changeSiteRule({op:'site-save',rule,before:policy.rule},changes);
     if(!saved.ok)return saved;
   }else if(Object.keys(changes).length)await siteRuleStore.set(changes);
+  if(prior.theme!==next.theme){
+    for(const [key,run] of Object.entries(await store.get(null))){
+      if(/^ft(?:Input|Page)\.\d+$/.test(key)&&run?.doc)
+        void chrome.tabs.sendMessage(run.tab,{op:'reading-theme',id:run.id,theme:next.theme},{documentId:run.doc}).catch(()=>{});
+    }
+  }
   if(prior.providers.page!==next.providers.page)await revokePageRuns(run=>run.floating);
   return {ok:true};
 }
@@ -114,37 +123,69 @@ async function stopPage(tab,expected,kind='page'){
   return {ok:true};
 }
 const pageDisplays=new Set(['dual','target','source']);
-async function displayPage(tab,display,expected){
-  if(!pageDisplays.has(display))return fail('bad');
+async function displayPage(tab,display,expected,until=Infinity){
+  const toggle=display===undefined&&!!expected;
+  if(!toggle&&!pageDisplays.has(display))return fail('bad');
   const run=await pageRun(tab);
-  if(!run?.doc||(expected&&run.id!==expected)||!(await chrome.tabs.get(tab)).active||Date.now()>=run.until)return fail('off');
+  if(!run?.doc||(expected&&run.id!==expected)||!(await chrome.tabs.get(tab)).active||!grantActive(run))return fail('off');
+  const now=Date.now(),deadline=Math.min(now+2500,until);
+  if(deadline<=now)return fail('timeout');
+  const fallback=toggle?(run.display==='source'?run.resumeDisplay||'dual':'source'):display;
   try {
-    const result=await chrome.tabs.sendMessage(tab,{op:'page-display',id:run.id,display},{documentId:run.doc});
+    // 背景标签未回执时要释放共享队列，过期命令也不能再写到页面上。
+    const result=await withDeadline(chrome.tabs.sendMessage(tab,{op:'page-display',id:run.id,
+      display:fallback,toggle,issuedAt:now,deadline},
+      {documentId:run.doc}),deadline-now);
     if(!result?.ok)return fail('off');
-    run.display=display;
-    if(display!=='source')run.resumeDisplay=display;
+    run.display=pageDisplays.has(result.display)?result.display:fallback;
+    if(run.display!=='source')run.resumeDisplay=run.display;
     await savePage(run);
     return result;
   }catch{return fail('off');}
 }
-async function beginPage(tab,source,provider,scope='site',kind='page',display='dual',fast=false,float=null){
-  if(!Number.isInteger(tab) || !['en','zh'].includes(source) || !FTDirect.known(provider) ||
-     !['site','main','all','tools'].includes(scope)||!['dual','target'].includes(display))return fail('bad');
+async function setPageLookup(tab,enabled){
+  const run=await pageRun(tab);
+  if(typeof enabled!=='boolean'||!run?.doc||run.scope==='tools'||!grantActive(run)||
+      !(await chrome.tabs.get(tab)).active)return fail('off');
+  const result=await withDeadline(chrome.tabs.sendMessage(tab,{op:'page-lookup',id:run.id,enabled},
+    {documentId:run.doc}),2000).catch(()=>null);
+  if(!result?.ok)return fail('page-connection');
+  await savePage({...run,lookup:enabled});
+  return {ok:true};
+}
+async function beginPage(tab,source,provider,scope='site',kind='page',display='dual',fast=false,float=null,target,lookup,opened){
+  const pair=core.pair(source,target);
+  if(!Number.isInteger(tab) || !pair || !FTServices.resolve(kind,provider) ||
+     !['site','main','all','tools'].includes(scope)||!pageDisplays.has(display))return fail('bad');
+  if(!core.supportsPair(provider,pair.source,pair.target))return fail('language-provider');
   const pending=await serial(async()=>{
     const live=await chrome.tabs.get(tab),digest=await pageHash(live.url,'page');
     const policy=FTSiteRules.policy(await siteRules(),live.url);
     if(!live.active || !digest || !policy)return fail('page');
-    if(float&&(!floatMatches(float,live)||!await floatChoiceIsCurrent(source,provider)))return fail('off');
+    if(opened!==undefined&&!await samePopupDocument(live,opened))return fail('page-changed');
+    if(float&&(!floatMatches(float,live)||!await floatChoiceIsCurrent(pair.source,provider,pair.target)))return fail('off');
     const {rule,pathBlocked}=policy;
     if(rule.mode==='off')return fail('site-off');
     if(pathBlocked)return fail('site-path');
+    // 浮标保留自己的语向。用户显式保存阅读偏好后，下一次开启才应用，已有站点规则优先。
+    if(float){
+      const saved=(await siteRuleStore.get(FTServices.readingKey))[FTServices.readingKey];
+      if(saved){
+        const reading=FTServices.reading(saved);
+        display=reading.display;
+        if(!rule.host)scope=reading.scope;
+      }
+    }
     await stopPage(tab,undefined,kind);
-    const run={tab,kind,provider,source,scope:scope==='site'?rule.scope:scope,digest,
+    const run={tab,kind,provider,...pair,scope:scope==='site'?rule.scope:scope,digest,
+      account:FTAccount.generation(),private:live.incognito,
       previewOnly:kind==='input'&&rule.input==='preview',id:crypto.randomUUID(),until:Date.now()+8000,sent:0};
     if(float)run.floating=true;
     if(kind==='page'){
-      run.display=run.resumeDisplay=display;
-      run.glossaryVersion=(await glossaries())[source].version;
+      run.lookup=run.scope==='tools'||lookup!==false;
+      run.display=display;
+      run.resumeDisplay=display==='source'?'dual':display;
+      run.glossaryVersion=usesPageGlossary(run)?(await glossaries())[run.source].version:'';
       run.bodySelectors=rule.bodySelectors;
       run.excludeSelectors=rule.excludeSelectors;
     }
@@ -155,23 +196,26 @@ async function beginPage(tab,source,provider,scope='site',kind='page',display='d
   const {run}=pending,input=kind==='input';
   let error='injection';
   try{
-    const shared=['core.js','float-brand.js','result-card-style.js','result-card.js'];
-    const files=input?[...shared,'input.js']:[...shared,'reader-tools.js','reader.js'];
+    const files=['core.js','float-brand.js','result-card-style.js','result-card.js',
+      ...(input?['input.js']:['reader-tools.js','reader.js'])];
     // 网页脚本晚于正文加载时，不阻塞其他标签的授权、停止和送译。
+    const documentId=float?.documentId||opened?.documentId;
     const [injected]=await withDeadline(chrome.scripting.executeScript({
-      target:float?{tabId:tab,documentIds:[float.documentId]}:{tabId:tab,frameIds:[0]},files,injectImmediately:true
+      target:documentId?{tabId:tab,documentIds:[documentId]}:{tabId:tab,frameIds:[0]},files,injectImmediately:true
     }),4500);
-    if(!injected?.documentId||float&&float.documentId!==injected.documentId)throw Error();
+    if(!injected?.documentId||documentId&&documentId!==injected.documentId)throw Error();
     error='page-connection';
     const delivery=await serial(async()=>{
       const current=await pageRun(tab,kind),live=await chrome.tabs.get(tab).catch(()=>null);
-      if(current?.id!==run.id || Date.now()>=run.until || !live?.active || await pageHash(live.url,'page')!==run.digest)
+      if(current?.id!==run.id || !grantActive(run) || !live?.active || await pageHash(live.url,'page')!==run.digest)
         return null;
-      if(float&&(!floatMatches(float,live)||!await floatChoiceIsCurrent(source,provider)))return null;
+      if(float&&(!floatMatches(float,live)||!await floatChoiceIsCurrent(run.source,provider,run.target)))return null;
       run.doc=injected.documentId;
-      run.until=Date.now()+ttl;
+      delete run.until;
       await savePage(run);
-      const grant={...publicGrant(run),fast,floating:!!float,scope:run.scope,bodySelectors:run.bodySelectors||[],
+      const preferences=(await siteRuleStore.get(FTServices.key))[FTServices.key];
+      const grant={...publicGrant(run),theme:FTServices.normalize(preferences)?.theme||'system',lookup:run.lookup!==false,
+        target:run.target,route:core.pageKey(live.url,true),fast,floating:!!float,scope:run.scope,bodySelectors:run.bodySelectors||[],
         excludeSelectors:run.excludeSelectors||[],previewOnly:run.previewOnly};
       const message={op:input?'read-input':'read-page',grant};
       return {reply:withDeadline(chrome.tabs.sendMessage(tab,message,{documentId:run.doc}),2500).catch(()=>null)};
@@ -199,15 +243,20 @@ async function translatePage(m,s){
   if(chars>1600)return fail('bad');
   const permit=await serial(async()=>{
     const run=await pageRun(s.tab.id,m.kind);
-    if(!run?.doc || run.id!==m.id || Date.now()>=run.until || !await match(run,s))return fail('off');
+    if(!run?.doc || run.id!==m.id || !grantActive(run) || !await match(run,s))return fail('off');
     if(run.failure)return fail(run.failure);
+    // 结果卡可临时更换译文语言，不影响整页语向、站点规则或默认偏好。
+    if(m.target!==undefined&&!input&&m.quick!==true)return fail('bad');
+    if(m.quick===true&&run.lookup===false)return fail('stale');
+    const target=m.target??run.target??core.defaultTarget(run.source);
+    if(!core.supportsPair(run.provider,run.source,target))return fail('language-provider');
     if(run.scope==='tools'&&m.quick!==true)return fail('bad');
     const tab=input||m.quick===true?await chrome.tabs.get(run.tab):null;
     if(tab&&(lines.length!==1||!tab.active))
       return {ok:false,error:'busy',wait:110};
-    if(lines.some(t=>core.language(t)!==run.source))return fail('bad');
-    const profile=input?FTGlossary.empty():(await glossaries())[run.source];
-    if((run.glossaryVersion||'')!==profile.version)return fail('off');
+    if(lines.some(text=>!core.matchesSource(text,run.source)))return fail('bad');
+    const profile=usesPageGlossary({...run,target})?(await glossaries())[run.source]:FTGlossary.empty();
+    if(target===run.target&&(run.glossaryVersion||'')!==profile.version)return fail('off');
     // 只有本次待译片段的上下文和临时编号进入直连请求。原文仍用于授权复核、去重和重排。
     const rows=FTGlossary.prepare(lines,profile,run.source);
     const remote=rows.filter(row=>row.remote).map(row=>row.remote);
@@ -215,34 +264,41 @@ async function translatePage(m,s){
     const pending=pageFlights.get(run.id)||new Map();
     if(pending.size>=(input?1:2))
       return {ok:false,error:'busy',wait:110};
-    if(remoteChars&&run.sent+reservedChars(run.id)+remoteChars>24000)return fail('direct-budget');
     const abort=new AbortController();
     pending.set(abort,remoteChars);pageFlights.set(run.id,pending);
     if(input)inputFlights.set(run.id,{request:m.request,abort,tab:run.tab,windowId:tab.windowId});
-    return {ok:true,run,abort,pending,rows,remote,remoteChars};
+    return {ok:true,run,target,abort,pending,rows,remote,remoteChars};
   });
   if(!permit.ok)return permit;
-  const {run,abort,pending,rows,remote,remoteChars}=permit;
+  const {run,target,abort,pending,rows,remote,remoteChars}=permit;
+  // 网关拒绝后取消同页的待发批次，保留失败原因与已经显示的译文。
+  const cancelled=async()=>{
+    const current=await pageRun(run.tab,run.kind);
+    return fail(current?.id===run.id&&current.failure||'off');
+  };
   let release;
   try{
     if(remote.length){
-      release=await translationSlot(run.tab,abort.signal);
-      if(!release)return fail('off');
+      release=await translationSlot(run.tab,abort.signal,run.provider==='ft');
+      if(!release)return cancelled();
     }
     // 等待调度期间，段落可能移入免译容器，选区也可能失焦。先请授权文档核对当前批次。
     const confirmed=await withDeadline(chrome.tabs.sendMessage(run.tab,
       {op:input?'input-valid':'page-valid',id:run.id,request:m.request},{documentId:run.doc}),2500).catch(()=>null);
-    if(!confirmed)return fail(abort.signal.aborted?'off':'page-connection');
+    if(abort.signal.aborted)return cancelled();
+    if(!confirmed)return fail('page-connection');
     const delivery=await serial(async()=>{
       const current=await pageRun(run.tab,run.kind);
       const rules=await siteRules();
       const tab=await chrome.tabs.get(run.tab).catch(()=>null);
       const policy=FTSiteRules.policy(rules,tab?.url);
-      const allowed=current?.id===run.id&&Date.now()<current.until&&!current.failure&&policy&&
+      if(m.quick===true&&current?.lookup===false)return {error:'stale'};
+      const allowed=current?.id===run.id&&grantActive(current)&&!current.failure&&policy&&
         policy.rule.mode!=='off'&&!policy.pathBlocked&&await match(current,s,tab);
+      if(current?.id===run.id&&current.failure)return {error:current.failure};
       if(!allowed||abort.signal.aborted||!confirmed?.ok||(input||m.quick===true)&&!tab.active)
         return {error:allowed&&!input&&!abort.signal.aborted?'stale':'off'};
-      if(run.floating&&!await floatChoiceIsCurrent(run.source,run.provider))return {error:'off'};
+      if(run.floating&&!await floatChoiceIsCurrent(run.source,run.provider,run.target))return {error:'off'};
       if(!remote.length)return {result:{ok:true,out:[]}};
       // 预留只计在线项。通过复核后才转入已发计数，服务失败不退回这笔计数。
       current.sent+=remoteChars;
@@ -259,17 +315,26 @@ async function translatePage(m,s){
         return {error:'off'};
       }
       pending.set(abort,0);
-      return {result:FTDirect.request(run.provider,run.source,remote,abort.signal,9000,true,input?false:'page')};
+      const feature=input?'input':m.quick?'selection':'page';
+      return {result:translateBatch(run,feature,remote,m.request,target,abort.signal,()=>
+        FTDirect.request(run.provider,run.source,remote,abort.signal,9000,true,input?false:'page',target))};
     });
     if(delivery.error)return fail(delivery.error);
     const result=await delivery.result;
     return await serial(async()=>{
       const live=await pageRun(s.tab.id,m.kind);
-      if(live?.id!==run.id || Date.now()>=live.until || !await match(live,s))return fail('off');
+      if(live?.id!==run.id || !grantActive(live) || !await match(live,s))return fail('off');
       if(input && !(await chrome.tabs.get(run.tab)).active)return fail('off');
-      if(run.floating&&!await floatChoiceIsCurrent(run.source,run.provider))return fail('off');
+      if(run.floating&&!await floatChoiceIsCurrent(run.source,run.provider,run.target))return fail('off');
       if(abort.signal.aborted)return fail(live.failure||'off');
-      if(['limit','provider-denied','provider-http'].includes(result.error)){
+      // 网关确认未进结算。整页可回到调度器重查当前批，点译和输入框保留手动重试。
+      if(result.error==='gateway-busy'){
+        live.sent-=remoteChars;
+        live.sentRequests--;
+        await savePage(live);
+        return input||m.quick?result:{ok:false,error:'busy',wait:1100};
+      }
+      if(core.accountErrors[result.error]||['limit','provider-denied','provider-http'].includes(result.error)){
         live.failure=result.error;
         await savePage(live);
         for(const active of pending.keys())if(active!==abort)active.abort();

@@ -110,15 +110,29 @@ async function closePdf(tab,doc,id){
   return {ok:true};
 }
 async function beginPdf(m,s){
-  if(!FTDirect.known(m.provider)||!['en','zh'].includes(m.source))return fail('bad');
+  const direction=core.pair(m.source,m.target);
+  if(!Number.isSafeInteger(m.fileGeneration)||m.fileGeneration<1||!FTServices.resolve('page',m.provider)||!direction||
+     !core.supportsPair(m.provider,direction.source,direction.target))return fail('bad');
   const tab=s.tab.id;
   const previous=await pdfRun(tab);
-  if(previous?.doc===s.documentId && previous.until>Date.now())return fail('occupied');
+  if(previous?.doc===s.documentId){
+    if(previous.fileGeneration>m.fileGeneration)return fail('off');
+    if(previous.fileGeneration===m.fileGeneration){
+      const target=previous.target??core.defaultTarget(previous.source);
+      if(previous.provider===m.provider&&previous.source===direction.source&&target===direction.target)
+        return {ok:true,id:previous.id,...direction};
+      if(previous.batches)return fail('occupied');
+    }
+  }
+  // 新文件只能替换同一阅读器较旧的授权。重发同代授权可找回丢失的回执。
   await closePdf(tab);
-  const run={tab,doc:s.documentId,id:crypto.randomUUID(),provider:m.provider,source:m.source,
-    until:Date.now()+ttl,sent:0,batches:0};
+  const run={tab,doc:s.documentId,id:crypto.randomUUID(),provider:m.provider,source:direction.source,
+    account:FTAccount.generation(),private:s.tab.incognito,
+    fileGeneration:m.fileGeneration,sent:0,batches:0};
+  // 缓存和授权沿用首次送译时的语向。旧会话没有目标语言字段时按原默认规则解析。
+  if(direction.target!==core.defaultTarget(direction.source))run.target=direction.target;
   await savePdf(run);
-  return {ok:true,id:run.id};
+  return {ok:true,id:run.id,...direction};
 }
 async function translatePdf(m,s){
   const {lines}=m;
@@ -130,18 +144,21 @@ async function translatePdf(m,s){
   const tab=s.tab.id;
   const permit=await serial(async()=>{
     const run=await pdfRun(tab);
-    if(run?.doc!==s.documentId||run.id!==m.id||Date.now()>=run.until)return fail('off');
+    if(run?.doc!==s.documentId||run.id!==m.id||!grantActive(run))return fail('off');
     if(run.failure)return fail(run.failure);
-    if(lines.some(t=>core.language(t)!==run.source))return fail('bad');
+    if(!core.supportsPair(run.provider,run.source,run.target??core.defaultTarget(run.source)))return fail('bad');
+    if(lines.some(t=>!core.matchesSource(t,run.source)))return fail('bad');
     if(pdfFlights.has(tab)||pdfFlights.size>=2)return fail('busy');
-    if(run.sent+chars>24000)return fail('direct-budget');
     run.sent+=chars;
     run.batches++;
     await savePdf(run);
     const abort=new AbortController();
     const flight={abort,seq:m.seq,id:run.id};
     pdfFlights.set(tab,flight);
-    return {run,flight,response:FTDirect.request(run.provider,run.source,lines,abort.signal,9000,true)};
+    const target=run.target??core.defaultTarget(run.source);
+    const response=translateBatch(run,m.ocr===true?'ocr-translation':'pdf',lines,m.seq,target,abort.signal,()=>
+      FTDirect.request(run.provider,run.source,lines,abort.signal,9000,true,false,target));
+    return {run,flight,response};
   });
   if(!permit.run)return permit;
   const {run,flight}=permit;
@@ -149,8 +166,8 @@ async function translatePdf(m,s){
     const result=await permit.response;
     return await serial(async()=>{
       const live=await pdfRun(tab);
-      if(live?.id!==run.id || Date.now()>=live.until)return fail('off');
-      if(['limit','provider-denied','provider-http'].includes(result.error)){
+      if(live?.id!==run.id)return fail('off');
+      if(core.accountErrors[result.error]||['limit','provider-denied','provider-http'].includes(result.error)){
         live.failure=result.error;
         await savePdf(live);
       }

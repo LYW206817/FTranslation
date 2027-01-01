@@ -1,6 +1,8 @@
 * {box-sizing:border-box}
 [hidden],.symbols {display:none!important}
 body {
+  position:relative;
+  --gutter:19px;
   margin:0; width:360px; background:var(--paper); color:var(--ink);
   font:14px/1.45 "Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;
   -webkit-font-smoothing:antialiased;
@@ -18,95 +20,204 @@ button,a {
 button:not(:disabled):hover,a:hover,summary:hover {background-color:var(--quiet);color:var(--action)}
 a,.link {color:var(--action);font-weight:500}
 button:disabled,select:disabled,input:disabled {cursor:default;opacity:.48}
+.pair select:disabled {color:var(--muted);opacity:1}
 :focus-visible {outline:2px solid var(--blue);outline-offset:2px}
 p,small {margin:0;color:var(--muted);font-size:12px;line-height:1.55;overflow-wrap:anywhere}
 small {font-size:11.5px;display:block;font-weight:400}
 svg {width:18px;height:18px;flex:none;display:block;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 header,.row,.editor-head,.actions {display:flex;align-items:center;gap:8px}
-header {padding:14px var(--gutter) 1px}
+header {padding:13px var(--gutter) 0;gap:6px}
 .logo {display:block;object-fit:contain}
+body[data-account=loading] {min-height:440px}
+body[data-account=loading] #home {visibility:hidden}
+body[data-account=guest] #popupHeader {padding-top:18px}
+body[data-account=guest] #popupHeader button {display:none}
+#accountButton {
+  width:28px;min-height:28px;height:28px;padding:0;background:var(--wash);color:var(--teal);
+  border-radius:50%;font-size:13px;font-weight:650;
+}
+#openBalance {
+  display:flex;width:100%;margin-top:10px;padding:5px 9px;gap:8px;border-radius:9px;
+  justify-content:flex-start;background:var(--quiet);font-size:12px;text-align:left;color:var(--muted);
+  font-variant-numeric:tabular-nums;
+}
+#openBalance:hover {color:var(--action);background:var(--soft)}
+#openBalance:is([data-low=true],[data-refused]) #balanceText {color:var(--danger);font-weight:600}
+#openBalance svg {width:14px;margin-left:auto}
+/* 展开字幕设置时把额度入口收拢到头像，给语言选择保留完整高度。 */
+main:has(#videoOptions[open]) #openBalance {display:none}
+main:has(#visualTools:not([hidden])) #openBalance {margin-top:5px;min-height:27px;padding-block:3px}
+#planLabel {font-weight:650;color:var(--action);white-space:nowrap}
+#balanceText {flex:1;min-width:0}
+.service-note {font-size:12px;margin:3px 0 5px}
+#account button {color:var(--action);font-size:13px}
+#account #logout {color:var(--muted)}
 h1,h2 {margin:0;line-height:1.3;font-weight:660}
 h1 {font:660 15.5px/1.3 "Segoe UI Variable Display","Segoe UI",sans-serif;letter-spacing:-.032em;margin-right:auto;white-space:nowrap}
 h2 {font-size:14px}
 .icon {width:34px;min-height:34px;color:var(--muted);flex:none}
 #settings {margin-right:-6px}
-#settings[aria-expanded=true],#more[aria-expanded=true] {color:var(--action);background:var(--soft)}
-.display-picker {position:relative;display:flex;align-items:center}
-.display-picker select {
-  min-height:30px;appearance:none;padding:5px 24px 5px 9px;border:0;width:59px;
-  border-radius:8px;background:var(--quiet);color:var(--muted);font-size:12.5px;
-}
-.display-picker select:is(:hover,:focus-visible) {color:var(--action);background:var(--soft)}
-.display-picker select:has(option:not([value=dual]):checked) {width:73px}
-.display-picker svg {width:13px;height:13px;position:absolute;right:7px;pointer-events:none;color:var(--muted)}
+header button[aria-expanded=true] {color:var(--action);background:var(--soft)}
 main,#preferences {padding:0 var(--gutter)}
-main {padding-bottom:12px}
-.pair {
-  width:100%;min-height:80px;display:grid;grid-template-columns:1fr 1.36fr 1fr;
-  align-items:center;gap:0;font-size:18px;font-weight:570;letter-spacing:-.01em;
+main {padding-bottom:10px}
+#startup {
+  position:absolute;z-index:2;inset:auto var(--gutter) 12px;display:grid;gap:8px;padding:10px 12px;
+  background:var(--paper);border:1px solid var(--line);border-radius:10px;box-shadow:var(--lift);
 }
-button.pair:not(:disabled):hover {background:transparent}
-.pair:disabled {opacity:1}
-.wave {display:grid;place-items:center;position:relative;height:52px;background:var(--paper)}
+.pair option[data-startup] {color:var(--muted)}
+.pair {
+  width:100%;min-height:64px;display:grid;grid-template-columns:minmax(0,1fr) 76px minmax(0,1fr);
+  align-items:center;gap:4px;background:var(--paper);isolation:isolate;
+}
+.pair select {width:100%;min-height:40px;padding:6px 10px;border-radius:10px;border:1px solid var(--line);background:var(--quiet);font-size:14px;font-weight:600}
+.wave {display:grid;place-items:center;position:relative;height:44px;background:transparent}
+.wave:not(:disabled):hover {background:transparent}
+/* 让音浪始终与面板底色混合。按钮整体半透明会把深色音浪隔离成黑色矩形。 */
+.wave:disabled {opacity:1}
+.wave:disabled :is(img,svg) {opacity:.48}
 .wave img {
-  position:absolute;left:50%;top:50%;translate:-50% -50%;height:auto;width:117%;
+  position:absolute;left:50%;top:50%;translate:-50% -50%;height:auto;width:100%;
   pointer-events:none;user-select:none;mix-blend-mode:multiply;filter:saturate(1.3);transition:scale .22s ease-out;
 }
 :root[data-tone=dark] .wave img {mix-blend-mode:screen;filter:invert(1) hue-rotate(180deg) brightness(1.85) saturate(1.15)}
-.pair:hover:not(:disabled) img {scale:1.045 1.1}
-.pair:active:not(:disabled) img {scale:.96 .93}
-.wave svg {position:relative;left:-4%;width:16px;height:16px;stroke-width:1.9;color:var(--action);transition:transform .24s ease-out}
-.pair[data-source=zh] svg {transform:rotate(180deg)}
+.wave:hover:not(:disabled) img {scale:1.045 1.1}
+.wave:active:not(:disabled) img {scale:.96 .93}
+.wave svg {position:relative;width:15px;height:16px;stroke-width:1.9;color:var(--action);transition:transform .24s ease-out}
+.wave[data-source=zh] svg {transform:rotate(180deg)}
 .primary,.secondary {width:100%;min-height:40px;padding:7px 10px;border-radius:10px;font-size:13.5px;font-weight:600}
 .primary {background:var(--blue);color:var(--on-blue);box-shadow:0 3px 9px -3px #15365b20}
 button.primary:hover:not(:disabled) {background:var(--hover);color:var(--on-blue)}
 .secondary {border:1px solid var(--line);color:var(--text)}
-#run,#stop {font-size:15px;min-height:45px;gap:8px;border-radius:12px;font-weight:640}
-#run svg,#stop svg {width:19px;height:19px}
-#stop {box-shadow:none;background:var(--soft);color:var(--action)}
-#stop:hover {background:color-mix(in srgb,var(--blue) 9%,var(--soft));color:var(--action)}
-.translate-actions {display:flex;border-radius:12px;box-shadow:0 3px 9px -3px #15365b20}
-.translate-actions [aria-busy=true] svg {animation:turn .7s linear infinite}
-#run {padding-left:58px;border-radius:12px 0 0 12px;box-shadow:none}
-#runFast {position:relative;flex:0 0 48px;border-radius:0 12px 12px 0;box-shadow:none}
-#runFast::before {content:"";position:absolute;left:0;height:20px;border-left:1px solid currentColor;opacity:.35}
-#runFast svg {width:18px;height:18px}
+#run,#stop {flex:1;min-height:45px;padding:8px;gap:7px;font-size:15px;font-weight:640;border-radius:12px 0 0 12px;box-shadow:none}
+#run svg,#stop svg {width:18px;height:18px}
+.translate-actions {display:flex;color:var(--on-blue);background:var(--blue);border-radius:12px;box-shadow:0 3px 9px -3px #15365b20}
+.translate-actions:has(#stop:not([hidden])) {background:var(--soft);color:var(--action);box-shadow:none}
+#stop {color:inherit;background:none}
+#stop:hover,.translate-actions #pageDisplay:enabled:is(:hover,:open) {background:color-mix(in srgb,currentColor 10%,transparent);color:inherit}
+.translate-actions:has(#run:disabled:not([hidden])) {opacity:.65}
+.translate-actions :disabled {opacity:1}
+[aria-busy=true]:is(#run,#runFast) svg {animation:turn .7s linear infinite}
 @keyframes turn {to {transform:rotate(360deg)}}
-.quick {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px;margin:15px -10px 0}
-.quick button {
-  position:relative;display:flex;flex-direction:column;gap:6px;min-height:66px;
-  padding:8px 0;color:var(--muted);font-size:12.5px;font-weight:500;white-space:nowrap;border-radius:11px;
+.display-picker {display:flex;position:relative;align-items:center;flex:0 0 85px}
+.display-picker::before {content:"";position:absolute;left:0;top:calc(50% - 10px);height:20px;border-left:1px solid;opacity:.35;pointer-events:none}
+.translate-actions #pageDisplay {
+  font-weight:550;font-size:14px;min-height:45px;width:100%;border:0;gap:7px;
+  color:inherit;background:none;justify-content:center;border-radius:0 12px 12px 0;text-align:center;white-space:nowrap;
 }
-.quick svg {width:21px;height:21px}
-.quick [aria-pressed=true] {color:var(--action);background:var(--soft)}
-.quick [aria-pressed=true]::after {
-  content:'✓';display:grid;place-items:center;position:absolute;right:calc(50% - 22px);top:6px;
-  color:var(--on-blue);background:var(--blue);border:2px solid var(--soft);
-  width:12px;height:12px;border-radius:50%;font:700 10px/1 sans-serif;
+#pageDisplay::picker-icon {color:inherit}
+.translate-actions :focus-visible {outline-color:var(--on-blue);outline-offset:-4px}
+.translate-actions:has(#stop:not([hidden])) :focus-visible {outline-color:var(--focus)}
+#pageDisplay option {font-weight:400}
+.display-picker>svg {display:none}
+#actionBar {display:flex;align-items:center;justify-content:space-between;min-height:46px;margin:0 -6px}
+#actionBar select,#videoSetup .config-row select {
+  font-size:13.5px;font-weight:500;gap:6px;padding:0 7px;height:36px;border-radius:8px;color:var(--muted);
 }
-.quick .unavailable {color:var(--muted);opacity:.6}
-.hint {text-align:center;margin-top:7px;line-height:1.5;color:var(--muted)}
-#privacy {font-size:11.5px;margin-top:6px}
-#inputStatus {font-size:12px}
-#inputStatus b {font-weight:550;color:var(--teal);margin-right:5px}
-/* 文件打开阅读页，下面的设置在当前弹窗内展开。 */
-#tools {margin:8px 0 0}
-.file-tools {
-  display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);
-  padding:4px;border-radius:14px;background:var(--quiet);gap:3px;
+#actionBar select:is(:hover,:open),#videoSetup .config-row select {color:var(--action)}
+.service-select>button {all:unset;display:block;pointer-events:none}
+.service-select selectedcontent {display:flex;align-items:center;gap:6px}
+.service-select .mark {width:16px;height:16px;flex:none}
+#pageService::picker(select) {width:216px;position-area:block-end span-inline-end;justify-self:start}
+#pageScope::picker(select) {width:150px}
+#videoService::picker(select) {width:190px}
+#videoAuto {margin-right:3px}
+.quick {border-block:1px solid var(--line);padding-block:5px}
+.video-row {position:relative}
+.feature {
+  display:flex;justify-content:flex-start;gap:11px;color:var(--text);font-weight:575;
+  font-size:14.5px;width:calc(100% + 12px);margin-inline:-6px;min-height:44px;padding:0 8px 0 6px;
 }
-.file-tools button {
-  position:relative;flex-direction:column;gap:5px;font-weight:550;color:var(--text);
-  min-height:66px;font-size:13px;border-radius:11px;line-height:1.35;
+.feature svg {width:19px;height:19px;color:var(--muted)}
+.feature:is([aria-checked=true],:hover) svg {color:var(--action)}
+.knob {
+  flex:none;margin-left:auto;display:flex;align-items:center;width:36px;height:21px;
+  padding:3px;background:var(--off);border-radius:20px;transition:background .15s;
 }
-.file-tools svg.ticon {width:27px;height:27px;color:var(--blue);stroke-width:1.95}
-#imageOcr svg {color:var(--teal)}
-#pdfWeb svg {color:light-dark(#5269bd,#abbaef)}
-.file-tools button:is(:hover,:focus-visible) {background:var(--paper);box-shadow:var(--lift);color:var(--action)}
-.file-tools button:active {background:var(--soft)}
-.setting-tools {padding-top:6px}
-.setting-tools a {
-  display:flex;min-height:39px;gap:10px;margin:0 -6px;padding:0 8px;justify-content:flex-start;
+.knob::after {content:"";width:15px;height:15px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #14274435;transition:transform .17s ease-out}
+[aria-checked=true] .knob {background:var(--blue)}
+[aria-checked=true] .knob::after {transform:translateX(15px);background:var(--on-blue)}
+#videoOptions {margin:0;border:0;padding:0}
+#videoOptions>summary {position:absolute;right:49px;top:5px;min-height:34px;font-size:13.5px;gap:3px;padding:0 8px;border-radius:8px}
+#videoOptions[open]>summary,#videoOptions>summary:hover {color:var(--action);background:var(--soft)}
+#videoSetup {padding:10px 10px 6px;background:var(--quiet);border:1px solid var(--line);border-radius:12px;margin:2px 0 5px}
+.video-pair {display:grid;grid-template-columns:minmax(0,1fr) 30px minmax(0,1fr);align-items:center;margin-bottom:6px}
+.video-pair>svg {width:16px;margin:auto;color:var(--muted)}
+.video-pair select {width:100%;padding:5px 9px;min-height:36px;gap:4px;border:1px solid var(--line);background:var(--paper);font-size:13.5px}
+#videoSetup .config-row select {margin-right:-5px}
+.config-row {display:flex;align-items:center;justify-content:space-between;min-height:39px;gap:6px;font-size:13.5px;color:var(--text)}
+.segments {display:flex;align-items:center;padding:3px;gap:1px;background:var(--paper);border-radius:9px;white-space:nowrap}
+.segments button {min-height:28px;flex:1;padding:3px 9px;font-size:13.5px;color:var(--muted);border-radius:7px}
+.segments button[aria-pressed=true] {background:var(--soft);color:var(--action);font-weight:600}
+#videoHint {margin:4px 0 8px;font-size:13px}
+#visualTools {display:flex;align-items:center;justify-content:flex-end;gap:6px}
+#visualTools button {font-size:13px;min-height:34px;padding-inline:6px;color:var(--muted)}
+#visualTools button[aria-pressed=true] {color:var(--teal);background:var(--wash)}
+#visualTools #visualRetry {color:var(--action)}
+.hint {margin:6px 0 8px;line-height:1.5;font-size:13px;color:var(--text);text-align:left}
+#pageNotice:has(#checkUsage:not([hidden])) {
+  display:flex;align-items:center;justify-content:space-between;gap:6px;
+  margin:3px 0 9px;padding:3px 6px 3px 10px;border-radius:9px;
+  background:color-mix(in srgb,var(--danger) 6%,var(--paper));
+}
+#pageNotice:has(#checkUsage:not([hidden])) .hint {margin:0;color:var(--danger)}
+#checkUsage {width:auto;flex:none;font-size:13px;white-space:nowrap;padding:0 5px}
+.inline-info {margin:6px 0 8px;padding:12px 14px;background:var(--quiet);border-radius:12px}
+.assistive {position:absolute;inset:0 auto auto 0;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+.inline-info p,.sheet p {font-size:14px;line-height:1.6;color:var(--text)}
+#visualConsent .actions {margin-top:12px}
+#visualConsent .secondary {background:var(--paper)}
+.file-tools {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding-top:7px;margin-inline:-7px}
+.file-tools :is(button,a) {font-size:13.5px;font-weight:500;min-height:38px;color:var(--muted);white-space:nowrap}
+.file-tools svg {width:17px;height:17px}
+.sheet {
+  position:absolute;top:52px;inset-inline:12px;z-index:3;padding:12px 14px 10px;
+  background:light-dark(#fff,#293343);border:1px solid var(--line);border-radius:13px;
+  box-shadow:0 2px 5px #0719400b,0 9px 26px light-dark(#0d28521f,#02071166);
+  max-height:calc(100% - 60px);overflow:auto;scrollbar-width:thin;
+}
+.sheet-title,.sheet-links {display:flex;align-items:center;justify-content:space-between}
+.sheet-title {margin-bottom:6px}
+.sheet-title .icon {margin-right:-6px}
+.sheet-title h2 {font-size:16px}
+.sheet-title svg {width:16px;height:16px}
+.sheet .config-row {min-height:44px;font-size:14px}
+.sheet .segments {background:var(--quiet)}
+.sheet .segments button {padding-inline:10px}
+.sheet .segments button:hover {background:var(--paper)}
+.sheet .segments button[aria-pressed=true] {background:var(--soft)}
+.sheet-links {margin-top:8px;padding-top:7px;border-top:1px solid var(--line)}
+.sheet-links button {font-size:13px;color:var(--muted);gap:4px;padding:0 5px}
+.sheet-links svg {width:15px;height:15px}
+#allSettings {width:100%;min-height:36px;margin-top:4px;gap:8px;font-size:14px;background:var(--soft)}
+#allSettings svg {width:16px;height:16px}
+#allSettings:hover {background:var(--blue);color:var(--on-blue)}
+#shortcutGuide .config-row {min-height:37px}
+#shortcutGuide .config-row span+span {color:var(--muted)}
+#shortcutGuide kbd {font:500 13px/1.4 "Segoe UI",sans-serif;background:var(--quiet);border:1px solid var(--line);padding:3px 7px;border-radius:5px}
+#runFast {border-top:1px solid var(--line);margin-top:6px;padding-top:5px;border-radius:0}
+#confirmChange {padding-bottom:14px}
+#changeHint {overflow-wrap:anywhere}
+#readingSaved article {padding:10px 0;border-top:1px solid var(--line)}
+#readingSaved article:first-child {border-top:none;padding-top:0}
+#readingSaved .row {min-height:32px;gap:8px;color:var(--muted)}
+#readingSaved article button {margin-left:auto;font-size:13px;padding-inline:6px}
+#readingSaved article p {white-space:pre-wrap;font-size:14px;overflow-wrap:anywhere;user-select:text}
+#readingSaved .saved-translation {color:var(--ink);font-size:15px;margin-bottom:4px}
+#readingSaved .saved-text {max-height:200px;overflow:auto;scrollbar-width:thin}
+#readingSaved .more-saved {width:100%;margin-block:8px}
+@media(forced-colors:active) {
+  .knob,.sheet,.segments button[aria-pressed=true] {border:1px solid ButtonText}
+  .knob::after {background:ButtonText}
+  .segments button[aria-pressed=true] {color:Highlight;border-color:Highlight}
+}
+@media(pointer:coarse) {
+  #videoOptions>summary {min-height:44px;top:0}
+  .file-tools :is(a,button),#actionBar select,#videoSetup select,.segments button {min-height:44px}
+  .sheet .config-row {min-height:52px}
+}
+.setting-tools {padding-top:4px}
+.setting-tools a,#pdfWeb {
+  display:flex;min-height:38px;gap:10px;margin:0 -6px;padding:0 8px;justify-content:flex-start;
   font-size:13.5px;font-weight:550;color:var(--text);
 }
 .setting-tools svg.ticon {width:18px;height:18px;color:var(--muted)}
@@ -124,7 +235,8 @@ button.primary:hover:not(:disabled) {background:var(--hover);color:var(--on-blue
 #floatToggle::after {width:13px;height:13px;background:white;transform:translateX(-6.5px);transition:transform .16s}
 #floatToggle[aria-pressed=true]::before {background:var(--blue)}
 #floatToggle[aria-pressed=true]::after {transform:translateX(6.5px);background:var(--on-blue)}
-#tools:not([hidden]) ~ #privacy {border-top:1px solid var(--line);padding-top:6px;margin-top:4px}
+#pdfWeb {width:100%}
+#pdfWeb svg:last-child {margin-left:auto;width:14px;height:14px}
 #toolView {font-size:13px}
 #quickReset {display:block;margin:6px auto 0;padding:6px 12px;color:var(--muted)}
 #quickReset:hover {color:var(--action);background:var(--soft)}
@@ -146,30 +258,25 @@ details,#account,#siteRules {border-top:1px solid var(--line);margin-top:10px;pa
 summary {list-style:none;padding:8px 4px;font-size:12px;color:var(--muted);border-radius:6px;display:flex;align-items:center;gap:5px;justify-content:space-between}
 summary::-webkit-details-marker {display:none}
 summary svg {height:14px;width:14px}
-details[open] summary svg {transform:rotate(180deg)}
+details[open]>summary svg:last-child {transform:rotate(180deg)}
 details p {margin:3px 3px 5px}
-details b {color:var(--action)}
-#videoOptions button {margin-top:6px}
-/* 展开字幕选项时给语向、授权和登录留出空间。 */
-main:has(#videoOptions[open]) > :is(.pair,.translate-actions,#stop,#help,#privacy) {display:none}
-body:has(#videoOptions[open]) #displayPicker {visibility:hidden}
-main:has(#videoOptions[open]) #videoMode {background:var(--soft);color:var(--action)}
 #profiles {max-height:112px;overflow:auto;scrollbar-width:thin;margin-inline:-4px;padding-inline:4px}
-main,#preferences {max-height:454px;overflow-y:auto;scrollbar-width:thin}
+main {max-height:550px;overflow-y:auto;scrollbar-width:thin}
+#preferences {max-height:510px;overflow-y:auto;scrollbar-width:thin}
 .link {display:flex;width:100%;font-size:13px}
-.option {display:flex;align-items:center;gap:7px;font-size:13px;min-height:33px}
-.option input {accent-color:var(--blue)}
 #siteRules {display:flex;flex-wrap:wrap;align-items:center;gap:5px}
 #siteRules button,#logout {color:var(--action);padding-inline:6px;font-size:12px}
 #alert {margin:0 var(--gutter) 12px;padding:9px 11px;border-radius:9px;color:var(--danger);background:color-mix(in srgb,var(--danger) 7%,var(--paper))}
-body:has(#alert:not([hidden])) {display:flex;flex-direction:column;max-height:504px}
+body:has(#alert:not([hidden])) {display:flex;flex-direction:column;max-height:597px}
 #popupHeader,#alert,.tool-heading {flex:none}
 #toolView {display:flex;flex-direction:column;min-height:0}
-body:has(#alert.hint-only:not([hidden])) #privacy {display:none}
 #alert.hint-only {margin-top:-4px;color:var(--action);background:var(--soft);padding:6px 8px;text-align:center}
-#preferences {padding-top:7px;padding-bottom:16px}
+#preferences {display:flex;flex-direction:column;padding-top:7px;padding-bottom:16px}
+#services,#saveBar {flex:none}
+#settingsBody {overflow-y:auto;scrollbar-width:thin;margin-inline:-8px;padding-inline:8px}
+#serviceList {padding-bottom:10px}
 .row {justify-content:space-between;min-height:46px;font-size:13px;color:var(--text)}
-.row+.row,#siteSection,#siteSection+.row,#services+#serviceList,#options {border-top:1px solid var(--line)}
+.row+.row,#siteSection,#siteSection+.row,#serviceList,#options {border-top:1px solid var(--line)}
 .row select {padding:5px 8px;min-height:32px;max-width:65%;background:var(--quiet);border:1px solid var(--line);font-size:13px}
 .row a {flex:none}
 #sitePolicy {color:var(--muted);font-size:12px;overflow-wrap:anywhere}
@@ -180,8 +287,8 @@ input[role=switch]:checked::after {transform:translateX(14px);background:var(--o
 #services {width:100%;text-align:left}
 #services strong {font-size:14px;font-weight:620}
 #services span {margin-left:auto;font-size:12.5px;color:var(--muted)}
-#services svg {color:var(--muted);height:15px;width:15px}
-#services[aria-expanded=true] svg {transform:rotate(-90deg)}
+#services svg {color:var(--muted);height:15px;width:15px;transform:rotate(90deg)}
+#services[aria-expanded=true] svg {margin-left:auto;transform:rotate(-90deg)}
 #providers {margin-top:5px}
 .pick {display:flex;justify-content:flex-start;min-height:44px;width:100%;padding:7px 11px;gap:11px;text-align:left;border-radius:10px;font-size:13.5px;line-height:1.45}
 .pick+.pick {margin-top:2px}
@@ -207,16 +314,32 @@ input[role=switch]:checked::after {transform:translateX(14px);background:var(--o
 #remove {margin-left:auto}
 #confirm,#profileHint.error,.error {color:var(--danger)}
 #profileHint.valid {color:var(--teal)}
-#fields label,#auth label {display:block;margin-bottom:10px;color:var(--muted);font-size:12px;font-weight:500}
-#fields :is(input,select),#auth input {
+#fields label {display:block;margin-bottom:10px;color:var(--muted);font-size:12px;font-weight:500}
+#fields :is(input,select) {
   display:block;width:100%;height:37px;background:var(--quiet);border:1px solid var(--line);
   color:var(--text);padding:5px 10px;margin-top:4px;font-size:13px;font-weight:400;
 }
 #fields [aria-invalid=true] {border-color:var(--danger)}
+/* Chrome 工具栏弹窗在小屏幕上的高度上限会低于 600px。保留页面主操作，缩短空白。 */
+:root[data-compact] body:has(#videoOptions[open]) header {padding-top:6px}
+:root[data-compact] body:has(#videoOptions[open]) main {max-height:462px;padding-bottom:4px}
+:root[data-compact] main:has(#videoOptions[open]) .pair {min-height:51px}
+:root[data-compact] main:has(#videoOptions[open]) #actionBar {min-height:38px}
+:root[data-compact] main:has(#videoOptions[open]) .quick {padding-block:2px}
+:root[data-compact] main:has(#videoOptions[open]) .feature {min-height:38px}
+:root[data-compact] #videoOptions[open]>summary {top:2px}
+:root[data-compact] #videoSetup {margin:1px 0;padding-block:6px}
+:root[data-compact] #videoSetup .video-pair {margin-bottom:2px}
+:root[data-compact] #videoSetup .config-row {min-height:35px}
+:root[data-compact] main:has(#videoOptions[open]) .file-tools {padding-top:2px}
+:root[data-compact] main:has(#videoOptions[open]) .file-tools :is(a,button) {min-height:34px}
+:root[data-compact] body:has(#alert:not([hidden])) {max-height:504px}
+:root[data-compact] #preferences {max-height:454px}
+:root[data-compact] #videoOptions[open] :is(.video-pair select,.config-row select) {min-height:34px;height:34px}
 @media (pointer:coarse) {
   button,a,summary,.option,.row,.setting-tools a {min-height:44px}
-  #fields :is(input,select),#auth input,.row select,.display-picker select {min-height:44px;font-size:16px}
-  .display-picker select {width:82px}
+  #fields :is(input,select),.row select,.display-picker select,.pair select {min-height:44px;font-size:16px}
+  .display-picker select {width:91px}
   .icon {min-width:44px}
 }
 @media (prefers-reduced-motion:reduce) {
