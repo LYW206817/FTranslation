@@ -1,0 +1,56 @@
+/* Ma Shan Zheng, title-only webfont subset. See ../centered/ofl-ma-shan-zheng.txt. */
+@font-face {
+  font-family: "Ma Shan Zheng";
+  src: url("./ma-shan-zheng-extension-c4591834c112.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+#extension-title {
+  font-family: "Ma Shan Zheng", var(--headline);
+  font-weight: 400;
+  letter-spacing: .025em;
+  line-height: 1.19;
+}
+
+#extension-title .comma {
+  width: .61em;
+  margin-right: .07em;
+}
+
+#extension-title .emphasis {
+  color: #1b49b3;
+}
+
+#extension-title .dot {
+  position: relative;
+  width: .37em;
+  overflow: visible;
+  vertical-align: baseline;
+  letter-spacing: 0;
+  color: transparent;
+}
+
+#extension-title .dot::after {
+  content: "";
+  position: absolute;
+  bottom: .12em;
+  left: .08em;
+  width: .16em;
+  height: .16em;
+  border: .037em solid #009c85;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+@media (max-width: 660px) and (orientation: portrait) {
+  #extension-title {
+    font-size: clamp(35px, 11.35vw, 55px);
+    line-height: 1.19;
+  }
+
+  #extension-title .emphasis {
+    display: block;
+  }
+}

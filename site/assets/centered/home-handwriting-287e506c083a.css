@@ -1,0 +1,68 @@
+/* Ma Shan Zheng, title-only webfont subset. See ofl-ma-shan-zheng.txt. */
+@font-face {
+  font-family: "Ma Shan Zheng";
+  src: url("./ma-shan-zheng-title-ecb2087d4b85.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+#top #hero-title {
+  font-family: "Ma Shan Zheng", var(--headline);
+  font-weight: 400;
+  letter-spacing: .025em;
+  font-size: min(calc(var(--headline-size) * 1.115), calc(4.74vw + 10px), 6.8vw);
+  line-height: 1.19;
+}
+
+#top #hero-title .hero-comma {
+  width: .61em;
+  margin-right: .07em;
+}
+
+#top #hero-title .hero-line {
+  color: #1b49b3;
+}
+
+#top #hero-title .brand-stop {
+  position: relative;
+  width: .37em;
+  overflow: visible;
+  vertical-align: baseline;
+  letter-spacing: 0;
+  color: transparent;
+}
+
+#top #hero-title .brand-stop::after {
+  content: "";
+  position: absolute;
+  bottom: .12em;
+  left: .08em;
+  width: .16em;
+  height: .16em;
+  border: .037em solid #009c85;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+@media (max-width: 660px) and (orientation: portrait) {
+  #top #hero-title {
+    font-size: clamp(35px, calc(11.35vw * 1.115), 55px);
+    line-height: 1.29;
+  }
+
+  #top .hero-actions {
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
+  }
+
+  #top .hero-product {
+    width: min(232px, calc(100vw - 40px));
+  }
+
+  #top .hero-actions .button {
+    min-width: 0;
+    width: 100%;
+  }
+}
