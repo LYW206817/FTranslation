@@ -174,7 +174,7 @@
     }
     let remaining=maxTrackSize;
     for(const track of list.slice(0,50)){
-      if(remaining<=0 || !/^(en|zh)(?:[-_]|$)/i.test(track.lang))continue;
+      if(remaining<=0 || !/^[a-z]{2,3}(?:[-_][a-z0-9]{2,8})*$/i.test(track.lang))continue;
       const body=nativeBody(track.url);
       if(body && body.length<=remaining){track.body=body;remaining-=body.length;}
     }

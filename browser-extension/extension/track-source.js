@@ -7,8 +7,8 @@
     if(!item || typeof item.url!=='string' || !item.url || item.url.length>8192 ||
        typeof item.lang!=='string' || item.lang.length>64)return null;
     const locale=item.lang.toLowerCase().replace(/^ai-/,'').replaceAll('_','-');
-    const lang=locale.split('-')[0];
-    if(!['en','zh'].includes(lang))return null;
+    const lang=C.languageOfTag(locale);
+    if(!lang)return null;
     try{
       const u=new URL(item.url,site==='y'?'https://www.youtube.com':'https://www.bilibili.com');
       if(u.protocol!=='https:' || u.username || u.password || u.port || u.hash)return null;
@@ -17,24 +17,27 @@
         if(u.hostname!=='www.youtube.com' || u.pathname!=='/api/timedtext' ||
           params.getAll('v').length!==1 || params.get('v')!==id || params.has('tlang') ||
           params.getAll('lang').length>1 ||
-          params.has('lang') && params.get('lang').toLowerCase().split('-')[0]!==lang)return null;
+          params.has('lang') && C.languageOfTag(params.get('lang'))!==lang)return null;
       }else if(site!=='b' || u.hostname!=='aisubtitle.hdslb.com' || !u.pathname.startsWith('/bfs/'))return null;
       return {url:u.href,lang,locale,asr:item.asr===true || site==='y' && u.searchParams.get('kind')==='asr',
-        original:item.original===true};
+        original:item.original===true,preferred:item.preferred===true};
     }catch{return null;}
   }
-  // 按用户源语言、音频、英译中默认值选择语种，再在同语种内挑人工和地区版本。
+  // 按用户源语言、音频和明确的原轨标记选择。站点记住的默认字幕只参与同语种排序。
   function choose(list,source,audioLang=''){
     const audio=typeof audioLang==='string'?audioLang.toLowerCase().replaceAll('_','-'):'';
-    const lang=[source,audio.split('-')[0],'en','zh'].find(l=>list.some(t=>t.lang===l));
-    const rank=t=>(t.asr?0:16)+(audio&&t.locale===audio?8:0)+(t.original?4:0)+
+    const trackLang=t=>t&&(C.languageOfTag(t.locale)||C.languageOfTag(t.lang));
+    const marked=trackLang(list.find(t=>t.original&&!['en','zh'].includes(trackLang(t))));
+    const lang=[C.languageOfTag(source),C.languageOfTag(audio),marked,'en','zh',trackLang(list[0])]
+      .find(l=>l&&list.some(t=>trackLang(t)===l));
+    const rank=t=>(t.asr?0:16)+(audio&&t.locale===audio?8:0)+(t.original||t.preferred?4:0)+
       (/^zh-(?:cn|hans)(?:-|$)/.test(t.locale)?2:0);
-    return list.filter(t=>t.lang===lang).sort((a,b)=>rank(b)-rank(a))[0];
+    return lang?list.filter(t=>trackLang(t)===lang).sort((a,b)=>rank(b)-rank(a))[0]:undefined;
   }
-  async function inspect(runId,key,source){
+  async function inspect(runId,key,source,target){
     if(!key || C.locationKey(location.href)!==key)return {};
     const [site,id,p]=key.split('/');
-    const reply=await chrome.runtime.sendMessage({op:'video-catalog',id:runId});
+    const reply=await C.sendContentMessage({op:'video-catalog',id:runId});
     const meta=reply?.ok && C.locationKey(location.href)===key?reply.catalog:null;
     if(!meta)return {};
     if(meta.state==='login' || meta.state==='playback')return {state:meta.state};
@@ -51,18 +54,21 @@
     if(site==='y'){
       for(const item of meta.tracks){
         if(!item?.listedOnly || item.url!=='' || typeof item.lang!=='string' || item.lang.length>64)continue;
-        const locale=item.lang.toLowerCase().replaceAll('_','-'),lang=locale.split('-')[0];
-        if(['en','zh'].includes(lang))listed.push({listedOnly:true,lang,locale,asr:!!item.asr,original:!!item.original});
+        const locale=item.lang.toLowerCase().replaceAll('_','-'),lang=C.languageOfTag(locale);
+        if(lang)listed.push({listedOnly:true,lang,locale,asr:!!item.asr,
+          original:item.original===true,preferred:item.preferred===true});
       }
     }
-    const best=choose([...list,...listed],source,meta.audioLang);
+    const audioLocale=Array.isArray(meta.audioLanguages)&&meta.audioLanguages.length<=4?
+      meta.audioLanguages.find(tag=>C.languageOfTag(tag)):meta.audioLang;
+    const audio=C.languageOfTag(audioLocale);
+    const best=choose([...list,...listed],source,audioLocale);
     if(!best)return {state:meta.tracks.length?'unreadable':''};
-    const selected=choose(list,source,meta.audioLang)||best;
-    const audio=meta.audioLang?.toLowerCase().split(/[-_]/)[0];
-    const wanted=source!=='auto'?source:['en','zh'].includes(audio)?audio:'en';
+    const selected=choose(list,source,audioLocale)||best;
+    const wanted=source!=='auto'?C.languageOfTag(source):audio||'en';
     const scope={cid:site==='b'?meta.cid:'',bili:site==='b'};
     // 两条地址只能来自同一次验证过的当前视频目录。不派生机器翻译 URL。
-    const peer=FTCaptionPair.companion(list,selected,scope.bili);
+    const peer=FTCaptionPair.companion(list,selected,scope.bili,target);
     return {...selected,...scope,peer:peer?{...peer,...scope}:null,
       provisional:selected!==best || selected.lang!==wanted || selected.asr ||
         site==='y' && source==='auto' && !audio};
@@ -74,7 +80,7 @@
   function resourceFor(entry,key,track){
     if(!['xmlhttprequest','fetch'].includes(entry.initiatorType) ||
        entry.responseStatus!==200 || !entry.decodedBodySize || entry.decodedBodySize>2400000)return;
-    const item=candidate({url:entry.name,lang:track.lang},'y',key.slice(2));
+    const item=candidate({url:entry.name,lang:track.locale||track.lang},'y',key.slice(2));
     if(!item)return;
     const params=new URL(entry.name).searchParams;
     const selected=track.url?new URL(track.url).searchParams:null;
@@ -111,7 +117,7 @@
       if(!data.rows.length)return {state:'unreadable'};
       const first=data.rows.slice(0,8).map(r=>r.text).join(' ');
       const detected=C.language(first);
-      if(detected && detected!==track.lang)return {state:'unreadable'};
+      if(detected && !C.matchesSource(first,track.lang))return {state:'unreadable'};
       return {...data,lang:track.lang};
     }catch{return {state:'unreadable'};}
   }
@@ -148,8 +154,8 @@
       checking=true;
       try{
         const {rows,speech}=observed.data;
-        const lang=C.language(rows.slice(0,8).map(r=>r.text).join(' '));
-        if(!rows.length || lang && lang!==track.lang)return finish(null);
+        const first=rows.slice(0,8).map(r=>r.text).join(' ');
+        if(!rows.length || C.language(first)&&!C.matchesSource(first,track.lang))return finish(null);
         const current=await inspect(runId,key,track.lang);
         if(!same() || !sameTrack(track,current) || root.matches('.ad-showing,.ad-interrupting'))return finish(null);
         finish({rows,speech,lang:track.lang});

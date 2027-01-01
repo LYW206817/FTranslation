@@ -6,11 +6,13 @@
   const shapes=[[1,1],[1,2],[2,1],[1,3],[3,1]];
   const maxPadding=.9;
 
-  function companion(list,source,bili) {
+  function companion(list,source,bili,target) {
     if(!source?.url)return;
-    const lang=source.lang==='en'?'zh':'en';
-    const valid=list.filter(t=>t.lang===lang && t.url && t.url!==source.url &&
-      (bili || !t.asr) && (lang!=='zh' || /^zh(?:-(?:cn|hans(?:-cn)?|sg|my))?$/.test(t.locale)));
+    const from=C.languageOfTag(source.locale)||C.languageOfTag(source.lang);
+    const lang=target===undefined?C.defaultTarget(from):C.languageOfTag(target);
+    if(!lang||lang===from)return;
+    const valid=list.filter(t=>(C.languageOfTag(t.locale)||C.languageOfTag(t.lang))===lang &&
+      t.url && t.url!==source.url && (bili || !t.asr));
     return valid.sort((a,b)=>Number(a.asr)-Number(b.asr) ||
       Number(b.locale==='zh-cn')-Number(a.locale==='zh-cn') ||
       Number(b.locale===lang)-Number(a.locale===lang))[0];
@@ -45,11 +47,11 @@
     return left+right+.04*(n+m-2);
   }
 
-  function align(rows,other,source,machine=false) {
+  function align(rows,other,source,machine=false,target=C.defaultTarget(source)) {
     const byIndex=new Array(rows.length);
     let count=0,groups=0,split=0,j=0;
-    const target=source==='en'?'zh':'en';
-    const usable=(t,lang)=>C.isLine(t) && C.language(t)===lang && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(t);
+    if(target===source)return {byIndex,count,groups,split};
+    const usable=(t,lang)=>C.isLine(t) && C.matchesSource(t,lang);
     // 两个指针仅向前走。每行最多看四个可能起点，异常密集或重叠的时码直接放弃。
     for(let i=0;i<rows.length && j<other.length;i++){
       const at=rows[i].start;
@@ -67,7 +69,7 @@
       const {k,n,m}=hit;
       const src=rows.slice(i,i+n),dst=other.slice(k,k+m);
       if(src.some(r=>!usable(r.text,source)) || dst.some(r=>!usable(r.text,target)))continue;
-      const translation=dst.map(r=>r.text).join(target==='zh'?'':' ');
+      const translation=dst.map(r=>r.text).join(/^zh(?:-|$)/i.test(target)||target==='ja'?'':' ');
       if(translation.length>180 || src.some(r=>C.key(r.text)===C.key(translation) ||
           r.text.length+translation.length>260))continue;
       for(let u=0;u<n;u++)byIndex[i+u]=translation;
