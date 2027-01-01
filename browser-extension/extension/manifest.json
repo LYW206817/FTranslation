@@ -69,6 +69,12 @@
         "caption-timing.js",
         "caption-state.js",
         "caption-view.js",
+        "float-brand.js",
+        "float-position.js",
+        "language-picker.js",
+        "video-ui-elements.js",
+        "video-ui-panel.js",
+        "video-ui-layout.js",
         "video-ui.js",
         "player.js"
       ]
@@ -100,6 +106,12 @@
         "caption-timing.js",
         "caption-state.js",
         "caption-view.js",
+        "float-brand.js",
+        "float-position.js",
+        "language-picker.js",
+        "video-ui-elements.js",
+        "video-ui-panel.js",
+        "video-ui-layout.js",
         "video-ui.js",
         "player.js"
       ]
