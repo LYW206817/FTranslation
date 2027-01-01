@@ -7,6 +7,7 @@ import json
 import tempfile
 import time
 from pathlib import Path
+import account_fixture
 from urllib.parse import parse_qs, urlsplit
 
 spec=importlib.util.spec_from_file_location('controls',Path(__file__).with_name('test-controls.py'))
@@ -31,6 +32,8 @@ class Audit(d.Audit):
         self.api_url=d.BFILE
         self.count=12
         self.sequences=[]
+        self.hold_translation=False
+        self.held_translation=None
 
     def sent(self,r):
         super().sent(r)
@@ -40,6 +43,10 @@ class Audit(d.Audit):
     def route(self,route):
         r=route.request
         url=urlsplit(r.url)
+        if self.hold_translation and url.hostname==d.HOSTS[self.engine]:
+            self.hold_translation=False
+            self.held_translation=route
+            return
         if r.url==API:
             self.catalogs+=1
             return route.fulfill(headers=HEAD,json={'data':{'bvid':BVID,'cid':self.cid,'aid':456,
@@ -162,6 +169,7 @@ def run(ctx,p,sw,a,online):
     seek();end()
     if not online:
         extra(p,sw,a,prepare,begin,loaded,seek,end,controls)
+        rule_revision_race(p,sw,a,begin,end)
     assert not (a.ft or a.other or a.breach or a.urlBody or a.blocked or errors),[a.totals(),errors]
     report=a.totals()
     if not online:report['requests']=len(a.calls)
@@ -174,9 +182,10 @@ def extra(p,sw,a,prepare,begin,loaded,seek,end,controls):
     prepare(p);metadata(p);before=len(a.calls)
     begin(True);loaded('Remember YT',before)
     assert d.info(sw)['always']
-    assert d.storage(sw)['local']==['ftVideoAuto.y']
+    assert d.storage(sw)['local']==[account_fixture.rule_key('y')]
     saved=sw.evaluate("async()=>await chrome.storage.local.get(null)")
-    assert saved['ftVideoAuto.y']=={'provider':a.engine,'source':'auto','display':'dual'},saved
+    assert saved[account_fixture.rule_key('y')].pop('ruleRevision') and saved[account_fixture.rule_key('y')]=={
+        'provider':a.engine,'source':'auto','display':'dual'},saved
     before=len(a.calls)
     prepare(p,fx.B);p.evaluate('v.play()');p.wait_for_timeout(840)
     assert not d.status(sw)['running'] and len(a.calls)==before
@@ -185,19 +194,29 @@ def extra(p,sw,a,prepare,begin,loaded,seek,end,controls):
     metadata(p,YT.replace('123','124'))
     loaded('Remembered YT, delayed metadata',before)
     assert p.evaluate('window.platformActions===0')
-    assert sw.evaluate("async()=> (await chrome.storage.session.get('ftVideoAuto.y.budget'))['ftVideoAuto.y.budget'].sent")==936
+    assert sum(call['chars'] for call in a.calls[before:])==468
     before=len(a.calls)
     p.evaluate("""url=>{history.pushState({},'',url);window.dispatchEvent(new Event('yt-navigate-finish'));v.currentTime=.1;}""",fx.Y)
     p.wait_for_timeout(900)
     assert len(a.calls)==before
     metadata(p)
     loaded('YT SPA',before);seek()
-    assert sw.evaluate("async()=> (await chrome.storage.session.get('ftVideoAuto.y.budget'))['ftVideoAuto.y.budget'].sent")==1404
-    end()
+    assert sum(call['chars'] for call in a.calls[before:])==468
+    other=p.context.new_page()
+    try:
+        with d.after_half_hour(sw):
+            prepare(other,d.Y2);metadata(other,YT.replace('123','124'))
+            before=len(a.calls)
+            other.evaluate('v.play()')
+            d.tick(other,lambda:len(a.calls)==before+2,'remembered site in a second tab')
+        p.bring_to_front();end()
+        assert not other.locator('[data-ft-bilingual]').count()
+    finally:
+        other.close()
     before=len(a.calls)
     prepare(p);metadata(p);p.evaluate('v.play()');p.wait_for_timeout(800)
     assert len(a.calls)==before and not d.status(sw)['running']
-    print('New document, cross-site, SPA, budget, explicit revoke OK',flush=True)
+    print('New document, cross-site, SPA, explicit revoke OK',flush=True)
 
     # Late player XHR, no artificial call to the catalog by the extension.
     prepare(p,fx.B);begin()
@@ -387,18 +406,79 @@ def extra(p,sw,a,prepare,begin,loaded,seek,end,controls):
     prepare(p);metadata(p);before=len(a.calls);begin(True);loaded('Saved rule revocation',before)
     p.goto(d.READER)
     d.tick(p,lambda:not d.status(sw)['running'],'leave site')
-    assert d.storage(sw)['local']==['ftVideoAuto.y']
+    assert d.storage(sw)['local']==[account_fixture.rule_key('y')]
     popup=d.Popup(p.context,p,sw)
-    assert popup.press('#forget-y')
+    assert popup.press('#settings') and popup.press('#more') and popup.press('#forget-y') and popup.press('#applyChange')
     d.tick(p,lambda:not d.storage(sw)['local'],'revoke without resuming playback')
     popup.close()
     d.empty(p,sw)
     print('Removed remembered site from another page OK',flush=True)
-    prepare(p);metadata(p);a.fault='limit';begin(True)
-    d.tick(p,lambda:d.info(sw).get('error')=='limit','limit')
-    assert not d.storage(sw)['local'] and not d.status(sw)['armed']
-    end();a.fault=''
-    print('Provider denial revoked automatic translation OK',flush=True)
+    prepare(p);metadata(p);before=len(a.calls);begin(True);loaded('Remembered site before mocked rate limit',before)
+    sibling=p.context.new_page()
+    try:
+        prepare(sibling);metadata(sibling)
+        before=len(a.calls)
+        sibling.evaluate('v.play()')
+        d.tick(sibling,lambda:len(a.calls)==before+2,'second remembered tab sends')
+        p.bring_to_front()
+        a.fault='limit';prepare(p,d.Y2);metadata(p,YT.replace('123','124'));p.evaluate('v.play()')
+        d.tick(p,lambda:d.info(sw).get('error')=='limit','limit')
+        assert not d.storage(sw)['local'] and not d.status(sw)['armed']
+        assert not any(key.startswith('ftVideoGrant.') for key in d.storage(sw)['session'])
+        end();a.fault=''
+        sibling.bring_to_front();prepare(sibling);metadata(sibling)
+        before=len(a.calls)
+        sibling.evaluate('v.play()');sibling.wait_for_timeout(1100)
+        assert len(a.calls)==before and not d.status(sw)['running'],d.status(sw)
+    finally:
+        sibling.close()
+    print('Provider denial revoked both remembered tabs and blocked delivery after reload',flush=True)
+
+
+def rule_revision_race(old,sw,a,begin,end):
+    def preference():
+        return sw.evaluate("async()=> (await chrome.storage.local.get(siteKey('y')))[siteKey('y')]") or {}
+
+    old.bring_to_front();prepare(old);metadata(old);begin(True)
+    tab=sw.evaluate("async()=> (await chrome.tabs.query({active:true,currentWindow:true}))[0].id")
+    revision=preference()['ruleRevision']
+    new=old.context.new_page()
+    try:
+        prepare(new,d.Y2);metadata(new,YT.replace('123','124'));new.evaluate('v.play()')
+        controls=ui.Controls(new.context,new)
+        d.tick(new,lambda:controls.visible('quick'),'second tab automatic controls')
+        new.evaluate('v.pause()');controls.click('quick')
+        controls.click('open')
+        d.tick(new,lambda:controls.visible('start'),'ready to reauthorize in second tab')
+        if a.engine=='google':
+            new.mouse.click(*controls.point('provider'))
+            new.keyboard.press('ArrowDown');new.keyboard.press('Enter')
+        controls.click('always')
+
+        old.bring_to_front();prepare(old);metadata(old)
+        a.hold_translation=True
+        old.evaluate('v.play()')
+        d.tick(old,lambda:a.held_translation is not None,'older request waits for 429')
+        new.bring_to_front();controls.click('start')
+        d.tick(new,lambda:bool(preference().get('ruleRevision')) and preference()['ruleRevision']!=revision,
+               'new always rule saved while first request waits',1800)
+        new_revision=preference()['ruleRevision']
+        a.held_translation.fulfill(status=429,json={'error':'rate'});a.held_translation=None
+        d.tick(new,lambda:sw.evaluate("async tab=> (await chrome.storage.session.get('ftVideo.'+tab))"
+               "['ftVideo.'+tab]?.failure",tab)=='limit','older request actually stopped on the late 429')
+
+        before=len(a.calls)
+        new.evaluate('v.play()')
+        d.tick(new,lambda:len(a.calls)>=before+2,'newly authorized second tab still translates')
+        if not controls.visible('mode-target'):controls.click('open')
+        controls.click('mode-target')
+        d.tick(new,lambda:preference().get('display')=='target','current rule saves display preference')
+        assert preference()['ruleRevision']==new_revision
+    finally:
+        new.close()
+    old.bring_to_front();end()
+    assert not preference()
+    print('Late 429 stopped the old tab, new rule translated and retained its revision',flush=True)
 
 
 def long_video(ctx,p,sw,a):
@@ -491,7 +571,7 @@ def restart(ctx,p,sw,a,iteration):
     # Reopen only this generated profile. It must not carry a video or its captions.
     if iteration:
         st=d.storage(sw)
-        assert st['local']==['ftVideoAuto.y'] and all(k.endswith('.budget') for k in st['session']) and not st['sync'],st
+        assert st['local']==[account_fixture.rule_key('y')] and not st['session'] and not st['sync'],st
     prepare(p,d.Y2 if iteration else fx.Y)
     metadata(p,YT.replace('123','124') if iteration else YT)
     p.evaluate('v.play()')
@@ -549,6 +629,7 @@ def main():
                 c=ctx.browser.new_browser_cdp_session()
                 c.send('Extensions.loadUnpacked',{'path':d.EXT});c.detach()
                 sw=ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event('serviceworker',timeout=14000)
+                account_fixture.sign_in(ctx, sw)
                 print('Chrome',ctx.browser.version,opts.engine,'online' if opts.online else 'offline',flush=True)
                 a=Audit(ctx,opts.online);a.engine=opts.engine
                 if opts.restart:restart(ctx,ctx.new_page(),sw,a,iteration)

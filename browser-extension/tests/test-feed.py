@@ -16,10 +16,18 @@ READERS = ["https://reader.ft-lab.test/a", "https://reader.ft-lab.test/b"]
 IDS = ["1234567890123456701", "1234567890123456702", "1234567890123456703", "1234567890123456704"]
 
 
-def feed():
+def feed(native_rows=None, page_text=False):
+    if native_rows is None:
+        native_rows = [[(j*width,j*width+width-.2,f'Sample {100*(i+1)+j} cue.')
+                        for j in range(24 if i==3 else 8)] if i!=2 else []
+                       for i,width in enumerate([2,2,2,1])]
+    info = ('<div class="video-info"><div data-page-text="author"><a href="/@creator">Creator label 601.</a></div>'
+            '<p data-page-text="description">Video description 602.</p>'
+            '<button type="button" data-page-text="follow">Follow creator 603.</button></div>')
+    navigation = '<nav><a data-page-text="navigation" href="/explore">Explore feed 604.</a></nav>'
     cards = "".join(
         f'<section data-e2e="feed-video" data-card="{i}"><div id="xgwrapper-0-{identity}">'
-        f'<video muted src="/{i}/local.webm"></video></div></section>'
+        f'<video muted src="/{i}/local.webm"></video></div>{info if page_text and i==0 else ""}</section>'
         for i, identity in enumerate(IDS)
     )
     items = [
@@ -33,9 +41,11 @@ def feed():
         dict(captionFormat="webvtt", languageCode="fr", url=CDN + "9"))
     return f"""<!doctype html><meta charset=utf-8>
     <style>body{{margin:0}}section{{height:100vh;position:relative;width:660px;margin:auto}}
-    video{{width:660px;height:380px;margin-top:18vh}}</style>{cards}
+    video{{width:660px;height:380px;margin-top:18vh}}[data-e2e="video-closed-caption"]{{position:absolute;top:calc(18vh + 300px);left:15%;color:white}}
+    nav{{position:fixed;top:25px;left:20px}}.video-info{{margin-left:30px}}</style>{navigation if page_text else ""}{cards}
     <script>
       const videos=[...document.querySelectorAll('video')], items={json.dumps(items)};
+      const native={json.dumps(native_rows)};
       function inject(i){{
         const live={{memoizedProps:{{item:items[i]}}}}, stale={{memoizedProps:{{}}}};
         const root={{child:live,stateNode:{{}}}},previous={{child:stale,stateNode:root.stateNode}};
@@ -44,6 +54,15 @@ def feed():
         videos[i].parentElement.__reactFiber$fixture=stale;
       }}
       videos.forEach((_,i)=>inject(i));
+      videos.forEach((video,i)=>{{
+        const caption=document.createElement('div');caption.dataset.e2e='video-closed-caption';
+        video.closest('section').append(caption);
+        const sync=()=>{{
+          const text=native[i].find(([start,end])=>video.currentTime>=start&&video.currentTime<end)?.[2]||'';
+          if(caption.textContent!==text)caption.textContent=text;
+        }};
+        video.addEventListener('timeupdate',sync);video.addEventListener('seeked',sync);sync();
+      }});
       window.preloadNative=(i=0)=>new Promise((resolve,reject)=>{{
         const request=window.fixtureXhr=new XMLHttpRequest();
         request.open('GET',items[i].video.claInfo.captionInfos[0].url);
@@ -62,6 +81,7 @@ def feed():
 
 def run(ctx, sw):
     captions, parked, slow_reads, rejected = [], [], [], []
+    translated_lines = []
     active = set()
     peak = 0
 
@@ -78,7 +98,7 @@ def run(ctx, sw):
     def route(r):
         url = r.request.url
         if url == FEED:
-            return r.fulfill(content_type="text/html", body=feed())
+            return r.fulfill(content_type="text/html", body=feed(page_text=True))
         if url in READERS:
             start = 400 if url == READERS[0] else 500
             bad = '<p id="bad">Malformed paragraph has marker 499.</p>' if start == 400 else ""
@@ -101,6 +121,7 @@ def run(ctx, sw):
                              headers={"Access-Control-Allow-Origin": "*"})
         if urlsplit(url).hostname == "edge.microsoft.com":
             lines = r.request.post_data_json
+            translated_lines.extend(lines)
             nums = [int(''.join(filter(str.isdigit, s))) for s in lines]
             if 499 in nums and len(nums) == 1:
                 return r.fulfill(status=422, json={"error": "one invalid paragraph"})
@@ -142,8 +163,7 @@ def run(ctx, sw):
     pop = d.Popup(ctx, page, sw)
     assert pop.eval("videoKey") == "t/feed"
     started = time.monotonic()
-    pop.video_consent('#always')
-    assert pop.press('#videoMode')
+    pop.enable_site()
 
     def visible(card, index):
         return page.evaluate("""([card,index])=>{
@@ -201,6 +221,27 @@ def run(ctx, sw):
     d.tick(page, lambda: visible(0, 100), "return to original card after a no-captions clip")
     assert not faults, faults
 
+    page.evaluate("videos[0].pause()")
+    popup = d.Popup(ctx, page, sw)
+    start = len(translated_lines)
+    # 导航和播放器按钮属于整页范围。
+    popup.scope("all")
+    assert popup.press("#run")
+    def page_translation(name, index):
+        return page.locator(f'[data-page-text="{name}"]').evaluate("""(node,index)=>{
+          const text=node.querySelector('[data-ft-translation]')?.shadowRoot.textContent||node.textContent;
+          return text.includes('测试译文 '+index);
+        }""", index)
+    d.tick(page, lambda:all(page_translation(name,index) for index,name in enumerate(
+        ['author','description','follow','navigation'],601)), 'TikTok card text, button and navigation translate together')
+    assert visible(0, 100) and all(not line.startswith('Sample ') for line in translated_lines[start:])
+    assert not page.locator('[data-e2e="video-closed-caption"] [data-ft-translation]').count()
+    assert popup.press("#stop")
+    d.tick(page, lambda:page.locator('[data-page-text="follow"]').inner_text()=='Follow creator 603.' and
+           not page.locator('[data-ft-translation]').count(), 'restoring webpage labels leaves the video subtitle running')
+    assert visible(0, 100)
+    popup.close()
+
     readers = [ctx.new_page(), ctx.new_page()]
     for reader, url in zip(readers, READERS):
         reader.goto(url)
@@ -229,7 +270,7 @@ def run(ctx, sw):
     popup.close()
     assert peak >= 2, peak
     print(dict(firstFeedMs=first, captions=captions, concurrentRequests=peak, visibleParagraphs=[16, 16],
-               successfulTabs=2, webFormatIsolation=True, seek=True, noTrack=True), flush=True)
+               successfulTabs=2, webFormatIsolation=True, videoPageInterface=True, seek=True, noTrack=True), flush=True)
 
 
 if __name__ == "__main__":
@@ -242,6 +283,8 @@ if __name__ == "__main__":
             c.send("Extensions.loadUnpacked", {"path": d.EXT})
             c.detach()
             worker = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=14000)
+            import account_fixture
+            account_fixture.sign_in(ctx, worker)
             run(ctx, worker)
         finally:
             ctx.close()

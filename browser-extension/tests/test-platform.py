@@ -137,7 +137,6 @@ def run(ctx,p,sw,a,bench):
         assert not a.reads and len(a.sequences)==before
         ctl.click('open')
         if source:ctl.click('mode-source')
-        ctl.click('automatic')
         p.evaluate("""()=>{window.seenAt=null;window.firstAt=null;
         function sample(){
           const host=document.querySelector('[data-ft-bilingual][data-show]'),root=host?.shadowRoot;
@@ -158,11 +157,15 @@ def run(ctx,p,sw,a,bench):
         return p.evaluate("""late=>[seenAt,firstAt].map(t=>t===null?null:Math.round(t-(late?catalogAt:goAt)))""",late)
     def stop():
         if not ctl.visible('close'):ctl.click('open')
-        ctl.click('stop')
+        # 定位按钮会等待渲染，在真正按下之前记录请求边界。
+        point=ctl.point('stop')
+        at_click=len(a.sequences)
+        p.mouse.click(*point)
         d.empty(p,sw)
         a.release()
         assert not p.evaluate('platformActions') and not errors,errors
         assert not (a.ft or a.other or a.breach or a.urlBody or a.blocked),a.totals()
+        return at_click
     def read_target():
         return p.evaluate("""()=>document.querySelector('[data-ft-bilingual][data-show]')?.shadowRoot
             .querySelector('.out')?.textContent||''""")
@@ -301,8 +304,7 @@ def run(ctx,p,sw,a,bench):
     wait(lambda:len(a.held)==1,'stop while playing')
     ctl.click('open')
     wait(lambda:len(a.sequences)>k,'fallback issued while still playing')
-    at_stop=len(a.sequences)
-    stop()
+    at_stop=stop()
     p.wait_for_timeout(820)
     assert not info().get('active') and not d.view(p)['active'] and len(a.sequences)==at_stop
     print('STOP with pending target. Before stop',at_stop-k,'after stop',len(a.sequences)-at_stop,flush=True)
@@ -360,6 +362,8 @@ def main():
             c.send('Extensions.loadUnpacked',{'path':d.EXT})
             c.detach()
             sw=ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event('serviceworker',timeout=14000)
+            import account_fixture
+            account_fixture.sign_in(ctx, sw)
             print('Chrome',ctx.browser.version,sw.evaluate('chrome.runtime.getManifest().version'),
                   'online' if opts.online else 'offline',flush=True)
             run(ctx,ctx.new_page(),sw,Tracks(ctx,opts.online),opts.bench)
