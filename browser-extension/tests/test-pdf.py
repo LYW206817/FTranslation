@@ -5,7 +5,7 @@ import re
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import fitz
 from playwright.sync_api import Error, expect
@@ -45,10 +45,12 @@ class Mock:
     def __init__(self, ctx, pdf):
         self.pdf = pdf
         self.lines = []
+        self.directions = []
         self.waiting = []
         self.peak = 0
         self.hold = False
         self.partial = False
+        self.long_replies = False
         self.page_fetches = []
         self.unexpected = []
         ctx.route("**/*", self.route)
@@ -78,6 +80,8 @@ class Mock:
             assert not any(request.headers.get(k) for k in ("cookie", "authorization", "referer"))
             lines = request.post_data_json
             self.lines.append(lines)
+            params = parse_qs(url.query)
+            self.directions.append((params.get("from", [None])[0], params["to"][0]))
             if self.hold:
                 self.waiting.append((route, lines, url.query))
                 self.peak = max(self.peak, len(self.waiting))
@@ -88,12 +92,16 @@ class Mock:
         return route.abort()
 
     def reply(self, route, lines, query):
+        to = parse_qs(query)["to"][0]
         def answer(text):
             if self.partial and text == SECOND:
                 return {"translations": []}
             marker = re.search(r"Sample (\d+)", text)
-            to = "en" if "to=en" in query else "zh-Hans"
-            result = "English translation" if to == "en" else "模拟译文 " + (marker[1] if marker else "标题")
+            translations = {"en": "English translation", "ja": "日本語の翻訳", "de": "Übersetzter Text",
+                            "ar": "يعبر القطار الوادي.", "sw": "Treni inavuka bonde."}
+            result = translations.get(to, "模拟译文 " + (marker[1] if marker else "标题"))
+            if self.long_replies:
+                result += "译" * 3800
             return {"translations": [{"text": result, "to": to}]}
         route.fulfill(json=[answer(text) for text in lines])
 
@@ -112,9 +120,11 @@ def open_reader(ctx, source, worker, selector="#pdfLocal"):
     source.bring_to_front()
     pop = public.popup(ctx, source, worker)
     with ctx.expect_page(timeout=8000) as created:
-        assert pop.press('#more') and pop.press(selector)
+        if selector=='#pdfWeb':assert pop.press('#settings') and pop.press('#more')
+        assert pop.press(selector)
     reader = created.value
     reader.wait_for_url(re.compile(r"chrome-extension://[^/]+/pdf\.html"))
+    reader.wait_for_selector('main:not([hidden]):not([inert])')
     pop.engine.detach()
     return reader
 
@@ -124,6 +134,7 @@ def status(reader, text):
 
 
 def upload(reader, data, name="fixture.pdf"):
+    reader.wait_for_selector('main:not([hidden]):not([inert])')
     reader.locator("#file").set_input_files({"name": name, "mimeType": "application/pdf", "buffer": data})
 
 
@@ -192,11 +203,11 @@ def test_local(ctx, worker, mock, source, data, protected):
     status(reader, "本页翻译完成")
     assert mock.lines[-1] == ["Field notes", SHARED, FIRST]
     assert reader.locator(".target").all_text_contents() == ["模拟译文 标题", "模拟译文 110", "模拟译文 120"]
-    reader.locator("#display").select_option("target")
+    reader.locator("button[data-mode=target]").click()
     assert reader.locator(".source").count() == 0
-    reader.locator("#display").select_option("source")
+    reader.locator("button[data-mode=source]").click()
     assert reader.locator(".target").count() == 0
-    reader.locator("#display").select_option("dual")
+    reader.locator("button[data-mode=dual]").click()
     reader.locator("#next").click()
     status(reader, "第 2 页 · 2 个段落")
     assert originals(reader) == [SHARED, SECOND]
@@ -206,7 +217,7 @@ def test_local(ctx, worker, mock, source, data, protected):
     reader.locator("#translate").click()
     status(reader, "部分段落")
     assert mock.lines[-1] == [SECOND]
-    reader.locator("#display").select_option("target")
+    reader.locator("button[data-mode=target]").click()
     assert reader.locator(".source").all_text_contents() == [SECOND]
     mock.partial = False
     reader.locator("#translate").click()
@@ -251,7 +262,8 @@ def test_cancel_and_tabs(ctx, worker, mock, source, reader, data):
     current = [line for batch in mock.lines[1:] for line in batch]
     chars = sum(len(line.encode("utf-16-le")) // 2 for line in current)
     assert sum(r["sent"] for r in runs) == chars
-    assert all(set(r) <= {"tab", "doc", "id", "source", "provider", "until", "sent", "batches"} for r in runs)
+    assert all(set(r) <= {"tab", "doc", "id", "source", "provider", "fileGeneration", "sent", "batches", "account", "private"} for r in runs)
+    assert all(r.get("account") and r.get("private") is False for r in runs)
     second.close()
     reader.close()
     source.wait_for_timeout(300)
@@ -301,6 +313,153 @@ def test_web(ctx, worker, mock, source):
             "redirectFallback": True, "native": native, "nativeLocalPicker": True}
 
 
+def test_language_pair(ctx, worker, mock, source):
+    text = "Le train traverse la vallée."
+    with fitz.open() as doc:
+        doc.new_page().insert_text((50, 70), text, fontsize=15)
+        data = doc.tobytes()
+    reader = open_reader(ctx, source, worker)
+    upload(reader, data, "language-fixture.pdf")
+    assert originals(reader) == [text]
+    for control, query, name in (("source", "French", "法语"), ("target", "日语", "Japanese")):
+        reader.locator("#"+control).click()
+        search = reader.locator(".ft-language-menu:popover-open input")
+        search.fill(query)
+        assert name in reader.locator(".ft-language-menu:popover-open [data-highlight]").inner_text()
+        search.press("Enter")
+    reader.locator("#translate").click()
+    status(reader, "本页翻译完成")
+    assert mock.lines[-1] == [text] and mock.directions[-1] == ("fr", "ja")
+    assert reader.locator(".target[lang=ja]").all_text_contents() == ["日本語の翻訳"]
+    assert reader.locator("#source").is_disabled() and reader.locator("#target").is_disabled()
+    assert meters(worker)[0]["target"] == "ja"
+
+    upload(reader, data, "different-translation.pdf")
+    assert originals(reader) == [text] and reader.locator(".target").count() == 0
+    reader.locator("#source").select_option("auto")
+    reader.locator("#target").select_option("de")
+    reader.locator("#translate").click()
+    status(reader, "本页翻译完成")
+    assert mock.lines[-1] == [text] and mock.directions[-1] == (None, "de")
+    assert reader.locator(".target[lang=de]").all_text_contents() == ["Übersetzter Text"]
+
+    upload(reader, data, "rtl-translation.pdf")
+    assert originals(reader) == [text] and reader.locator(".target").count() == 0
+    reader.locator("#source").select_option("fr")
+    exclusive = reader.evaluate("""() => ({
+      target: FTCore.languageOptions('microsoft','target').find(([code])=>
+        !FTCore.supportsLanguage('google',code,'target'))?.[0],
+      source: FTCore.languageOptions('google','source').find(([code])=>
+        code!=='auto'&&!FTCore.supportsLanguage('microsoft',code,'source'))?.[0]
+    })""")
+    assert exclusive.get("target") and exclusive.get("source")
+    reader.locator("#target").select_option(exclusive["target"])
+    reader.locator("#provider").select_option("google")
+    assert reader.locator("#source").input_value() == "fr"
+    assert reader.locator("#target").input_value() == "zh"
+    assert reader.locator(f'#target option[value="{exclusive["target"]}"]').count() == 0
+    invalid = reader.evaluate("""target => chrome.runtime.sendMessage({
+        op:'pdf-begin', fileGeneration:1, provider:'google', source:'fr', target
+    })""", exclusive["target"])
+    assert invalid == {"ok": False, "error": "bad"} and not meters(worker)
+
+    reader.locator("#source").select_option(exclusive["source"])
+    reader.locator("#provider").select_option("microsoft")
+    assert reader.locator("#source").input_value() == "en"
+    assert reader.locator("#target").input_value() == "zh"
+    assert reader.locator(f'#source option[value="{exclusive["source"]}"]').count() == 0
+    reader.locator("#provider").select_option("google")
+    reader.locator("#source").select_option(exclusive["source"])
+    reader.locator("#target").select_option("en")
+    reader.locator("#provider").select_option("microsoft")
+    assert reader.locator("#source").input_value() == "auto"
+    assert reader.locator("#target").input_value() == "en"
+    reader.locator("#source").select_option("fr")
+    reader.locator("#target").select_option("ar")
+    reader.locator("#translate").click()
+    status(reader, "本页翻译完成")
+    assert mock.lines[-1] == [text] and mock.directions[-1] == ("fr", "ar")
+    rtl = reader.locator(".target[lang=ar][dir=auto]")
+    assert rtl.all_text_contents() == ["يعبر القطار الوادي."]
+    assert rtl.evaluate("node=>getComputedStyle(node).direction") == "rtl"
+    assert rtl.evaluate("node=>getComputedStyle(node).borderRightWidth") == "2px"
+    reader.close()
+
+
+def test_long_document(ctx, worker, mock, source):
+    with fitz.open() as doc:
+        for page_index in range(16):
+            sheet = doc.new_page()
+            for row in range(4):
+                top = 45 + row * 180
+                text = f"Sample {501 + page_index * 4 + row} describes a garden. "
+                text += "Volunteers care for the flowers in the public garden. " * 17
+                assert sheet.insert_textbox(fitz.Rect(45, top, 550, top + 165), text, fontsize=10) >= 0
+        data = doc.tobytes()
+    reader = open_reader(ctx, source, worker)
+    upload(reader, data, "long-article.pdf")
+    reader.locator("#source").select_option("en")
+    start = len(mock.lines)
+    mock.long_replies = True
+    reader.locator("#translate").click()
+    status(reader, "本页翻译完成")
+    with public.d.after_half_hour(worker):
+        for number in range(2, 17):
+            page(reader, number)
+            reader.locator("#translate").click()
+            status(reader, "本页翻译完成")
+    sent = sum(len(line) for batch in mock.lines[start:] for line in batch)
+    assert sent > 24_000 and reader.locator(".target").count() >= 4, sent
+    assert f"字符 {sent}" in reader.locator("#meter").inner_text()
+    page(reader, 1)
+    assert not reader.locator(".target").count() and reader.locator("#translate").is_enabled()
+    reader.locator("#translate").click()
+    status(reader, "本页翻译完成")
+    mock.long_replies = False
+    reader.close()
+    return sent
+
+
+def test_grant_recovery(ctx, worker, mock, source, data):
+    reader = open_reader(ctx, source, worker)
+    upload(reader, data)
+    status(reader, "第 1 页 · 3 个段落")
+    reader.locator("#source").select_option("en")
+    reader.locator("#translate").click()
+    status(reader, "本页翻译完成")
+    first = meters(worker)[0]
+    reader.evaluate("""()=>{
+      const send=chrome.runtime.sendMessage.bind(chrome.runtime);
+      let closeLost=false,replyLost=false;
+      chrome.runtime.sendMessage=async(message,...args)=>{
+        if(message.op==='pdf-close'&&!closeLost){closeLost=true;throw Error('fixture close lost');}
+        const result=await send(message,...args);
+        if(message.op==='pdf-begin'&&!replyLost){
+          if(!result.ok)throw Error('fixture begin failed');
+          replyLost=true;throw Error('fixture begin reply lost');
+        }
+        return result;
+      };
+    }""")
+    upload(reader, data, "replacement.pdf")
+    status(reader, "第 1 页 · 3 个段落")
+    assert meters(worker)[0]["id"] == first["id"]
+    prior = len(mock.lines)
+    reader.locator("#translate").click()
+    status(reader, "未取得翻译授权")
+    second = meters(worker)[0]
+    assert second["fileGeneration"] > first["fileGeneration"] and second["id"] != first["id"]
+    assert len(mock.lines) == prior
+    reader.locator("#translate").click()
+    status(reader, "本页翻译完成")
+    assert len(mock.lines) == prior + 1 and meters(worker)[0]["id"] == second["id"]
+    stale = reader.evaluate("""fileGeneration=>chrome.runtime.sendMessage({op:'pdf-begin',fileGeneration,
+        provider:'microsoft',source:'en',target:'zh'})""", first["fileGeneration"])
+    assert stale == {"ok": False, "error": "off"} and meters(worker)[0]["id"] == second["id"]
+    reader.close()
+    return True
+
+
 def main():
     with fixture() as doc:
         data = doc.tobytes()
@@ -313,8 +472,15 @@ def main():
         metrics = test_cancel_and_tabs(ctx, worker, mock, source, reader, data)
         network = test_web(ctx, worker, mock, source)
         assert len(mock.lines) == metrics["batches"] and not mock.unexpected and not audit.ft
+        test_language_pair(ctx, worker, mock, source)
+        assert len(mock.lines) == metrics["batches"] + 3 and not mock.unexpected and not audit.ft
+        long_document_chars = test_long_document(ctx, worker, mock, source)
+        recovered_grant = test_grant_recovery(ctx, worker, mock, source, data)
+        assert not mock.unexpected and not audit.ft
         print(json.dumps({"chrome": ctx.browser.version, "localPages": 5, "password": True,
                           "imageOnly": True, "usage": metrics, "web": network,
+                          "multilingualPairs": ["fr→ja", "auto→de", "fr→ar"], "providerLanguageFilter": True,
+                          "longDocumentChars": long_document_chars, "recoveredGrant": recovered_grant,
                           "gatewayRequests": audit.ft}, ensure_ascii=False), flush=True)
 
 
