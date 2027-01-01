@@ -70,7 +70,7 @@ async function rasterBytes(source,box){
   }finally{tile.width=tile.height=0;}
 }
 
-async function runWorker(bytes,signal){
+async function runWorker(bytes,signal,area){
   signal.throwIfAborted();
   const worker=new Worker(new URL('ocr-engine.js',import.meta.url));
   let onAbort;
@@ -81,7 +81,8 @@ async function runWorker(bytes,signal){
       worker.onmessage=({data})=>data.error?reject(Error(data.error)):resolve(data.lines);
       worker.onerror=event=>{event.preventDefault();reject(Error('engine'));};
       worker.onmessageerror=()=>reject(Error('engine'));
-      worker.postMessage(bytes,[bytes]);
+      worker.postMessage(area?{op:'image-layout',image:bytes,width:area.width,height:area.height,
+        limit:rasterSize(area.width,area.height).scale,minimum:minimumConfidence}:bytes,[bytes]);
     });
   }finally{
     signal.removeEventListener('abort',onAbort);
@@ -89,13 +90,14 @@ async function runWorker(bytes,signal){
   }
 }
 
-export function recognize(source,box,signal){
+export function recognize(source,box,signal,imageMode=false){
   return navigator.locks.request('ft-local-ocr',{ifAvailable:true},async lock=>{
     if(!lock)throw Error('busy');
     signal.throwIfAborted();
     const bytes=await rasterBytes(source,box);
-    const lines=await runWorker(bytes,AbortSignal.any([signal,AbortSignal.timeout(20_000)]));
-    // 工作线程坐标以裁剪区域为原点。回到预览坐标后用于定位识别行。
-    return lines.map(line=>({...line,x:line.x+box.x,y:line.y+box.y}));
+    const lines=await runWorker(bytes,AbortSignal.any([signal,AbortSignal.timeout(20_000)]),imageMode?box:null);
+    // 段落和每个行框都从裁剪区域坐标换算到预览像素。缩放仅影响显示。
+    const offset=line=>({...line,x:line.x+box.x,y:line.y+box.y});
+    return lines.map(line=>line.boxes?{...offset(line),boxes:line.boxes.map(offset)}:offset(line));
   });
 }
