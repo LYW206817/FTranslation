@@ -18,8 +18,8 @@ public sealed partial class AccountStore
         ON CONFLICT(user_id, month) DO UPDATE SET chars = chars + excluded.chars;
         INSERT INTO usage_daily (device_id, day, chars) VALUES ($deviceId, $day, $chars)
         ON CONFLICT(device_id, day) DO UPDATE SET chars = chars + excluded.chars;
-        INSERT INTO usage_events (user_id, device_id, model, chars, tokens_in, tokens_out, cost_micros, source, created_at)
-        VALUES ($userId, $deviceId, $model, $chars, $tokensIn, $tokensOut, $cost, $source, $now);
+        INSERT INTO usage_events (user_id, device_id, model, chars, tokens_in, tokens_out, cost_micros, source, created_at, client_kind)
+        VALUES ($userId, $deviceId, $model, $chars, $tokensIn, $tokensOut, $cost, $source, $now, $clientKind);
         """;
 
     /// <summary>今天某个来源已花掉的成本(微元)。日预算按桶分账,必须按 source 单独求和。</summary>
@@ -79,7 +79,8 @@ public sealed partial class AccountStore
     }
 
     /// <summary>在 SQLite 写事务内检查余额并为本次请求占位。</summary>
-    public QuotaPolicy.Decision TryReserveQuota(Guid userId, Guid deviceId, int chars, PlanTier tier, out Guid reservationId)
+    public QuotaPolicy.Decision TryReserveQuota(Guid userId, Guid deviceId, int chars, PlanTier tier, out Guid reservationId,
+        string? clientKind = null)
     {
         reservationId = default;
         using var connection = database.Open();
@@ -104,6 +105,12 @@ public sealed partial class AccountStore
 
         if (!decision.Allowed)
         {
+            // 这里只包含个人额度拒绝。预算和网关限流在预留前已返回，不能混入这个指标。
+            if (clientKind == ExtensionStatsStore.ClientKind)
+            {
+                ExtensionStatsStore.RecordRefusal(command, userId, now);
+                transaction.Commit();
+            }
             return decision;
         }
 
@@ -136,7 +143,7 @@ public sealed partial class AccountStore
     /// </summary>
     public bool RecordUsage(Guid userId, Guid deviceId, int chars, string model, int tokensIn, int tokensOut,
         long costMicros, long now, string source, Guid? reservationId = null, bool completeReservation = true,
-        GatewayUsageCompletion? gatewayCompletion = null)
+        GatewayUsageCompletion? gatewayCompletion = null, string? clientKind = null)
     {
         using var connection = database.Open();
         using var transaction = connection.BeginTransaction();
@@ -176,6 +183,7 @@ public sealed partial class AccountStore
         entry.Parameters.AddWithValue("$tokensOut", tokensOut);
         entry.Parameters.AddWithValue("$cost", costMicros);
         entry.Parameters.AddWithValue("$source", source);
+        entry.Parameters.AddWithValue("$clientKind", (object?)clientKind ?? DBNull.Value);
         entry.Parameters.AddWithValue("$now", now);
         entry.ExecuteNonQuery();
 

@@ -39,7 +39,7 @@ public static partial class GatewayEndpoints
         QuotaPolicy.Decision decision;
         try
         {
-            decision = store.TryReserveQuota(userId, deviceId, request.QuotaChars, tier, out quotaId);
+            decision = store.TryReserveQuota(userId, deviceId, request.QuotaChars, tier, out quotaId, context.User.GetClientKind());
         }
         catch (Exception)
         {
@@ -90,7 +90,8 @@ public static partial class GatewayEndpoints
                 finished = accounts.RecordUsage(reservation.UserId, reservation.DeviceId, request.QuotaChars, request.Model,
                     usage.TokensIn, usage.TokensOut, usage.CostMicros, database.NowUnix, reservation.Source,
                     reservationId: reservation.QuotaId,
-                    gatewayCompletion: new GatewayUsageCompletion(reservation.QuotaId, upstreamRequestId));
+                    gatewayCompletion: new GatewayUsageCompletion(reservation.QuotaId, upstreamRequestId),
+                    clientKind: context.User.GetClientKind());
                 if (!finished) return PendingOutcome(context, diagnostics, StatusCodes.Status502BadGateway, string.Empty);
             }
             else if (response.OutcomeUnknown)
