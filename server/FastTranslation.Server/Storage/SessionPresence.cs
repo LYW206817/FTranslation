@@ -32,7 +32,7 @@ internal sealed class SessionPresence : IDisposable
         return Read(command, _database.NowUnix);
     }
 
-    internal PresenceSnapshot Read(SqliteCommand command, long now)
+    internal PresenceSnapshot Read(SqliteCommand command, long now, string? clientKind = null)
     {
         var sessions = _lastSeen.Where(pair => pair.Value > now - OnlineSeconds && pair.Value <= now)
             .Select(pair => pair.Key);
@@ -41,13 +41,16 @@ internal sealed class SessionPresence : IDisposable
         command.Parameters.Clear();
         command.CommandText = """
             SELECT COUNT(DISTINCT r.user_id),
-                   (SELECT COUNT(DISTINCT user_id) FROM usage_events WHERE created_at > $recent AND created_at <= $now)
+                   (SELECT COUNT(DISTINCT user_id) FROM usage_events WHERE created_at > $recent AND created_at <= $now
+                       AND ($kind IS NULL OR client_kind = $kind))
             FROM json_each($sessions) s
             CROSS JOIN refresh_tokens r ON r.session_id = s.value
             JOIN users u ON u.id = r.user_id
             JOIN devices d ON d.id = r.device_id
             WHERE r.revoked_at IS NULL AND r.expires_at > $now AND u.disabled = 0 AND d.deleted_at IS NULL
+                AND ($kind IS NULL OR r.client_kind = $kind)
             """;
+        command.Parameters.AddWithValue("$kind", (object?)clientKind ?? DBNull.Value);
         command.Parameters.AddWithValue("$sessions", JsonSerializer.Serialize(sessions));
         command.Parameters.AddWithValue("$now", now);
         command.Parameters.AddWithValue("$recent", now - ActivitySeconds);
