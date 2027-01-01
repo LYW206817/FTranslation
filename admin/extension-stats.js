@@ -89,7 +89,7 @@ const extensionStats = (() => {
     const dimension = data[key + 's'];
     const rows = dimension.map((item, i) => {
       const identity = sanitize(label(key, item[key]));
-      const ratio = (100 * item.events) / dimension[0].events;
+      const ratio = (100 * item.events) / Math.max(1, dimension[0].events);
       const bar = tinyBar(ratio, tones[i % tones.length]);
       return [`<span class="extDimension">${identity}${bar}</span>`, ...factor(item)];
     });
