@@ -14,17 +14,20 @@ base=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location("direct",base/"test-direct.py")
 d=importlib.util.module_from_spec(spec);spec.loader.exec_module(d)
 @contextlib.contextmanager
-def session(channel='chrome', *, profile=None):
+def session(channel='chrome', *, profile=None, native_viewport=False, signed_in=True):
  directory=tempfile.TemporaryDirectory(prefix='ft-public-direct-') if profile is None else contextlib.nullcontext(profile)
  with d.sync_playwright() as pw,directory as td:
   args=['--no-first-run','--mute-audio','--disable-breakpad','--enable-unsafe-extension-debugging']
   if channel=='chromium':args+=['--disable-extensions-except='+d.EXT,'--load-extension='+d.EXT]
+  layout={'no_viewport':True} if native_viewport else {'viewport':{'width':1240,'height':810}}
   ctx=pw.chromium.launch_persistent_context(td,channel=channel,headless=True,locale='en-US',
-     viewport={'width':1240,'height':810},args=args,ignore_default_args=['--disable-extensions'])
+     **layout,args=args,ignore_default_args=['--disable-extensions'])
   try:
    if channel!='chromium':
     c=ctx.browser.new_browser_cdp_session();c.send('Extensions.loadUnpacked',{'path':d.EXT});c.detach()
    sw=ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event('serviceworker',timeout=18000)
+   import account_fixture
+   if signed_in: account_fixture.sign_in(ctx, sw)
    a=SimpleNamespace(engine='',calls=[],ft=0,violation=0,pending={})
    def onrequest(r):
     u=urlsplit(r.url)
@@ -63,13 +66,17 @@ def popup(ctx,p,sw):
 def stop(ctx,p,sw,pop=None):
  if d.status(sw)['running'] or d.status(sw)['armed']:
   info=d.info(sw)
-  selector=('#lookup[aria-pressed=true]' if info.get('scope')=='tools' else '#stop') if info.get('kind')=='page' else '#videoMode[aria-pressed=true]'
+  selector=('#lookup[aria-checked=true]' if info.get('scope')=='tools' else '#stop') if info.get('kind')=='page' else '#videoMode[aria-checked=true]'
   try:
    if not pop:pop=popup(ctx,p,sw)
    pop.eval('refresh()')
    permanent=selector.startswith('#videoMode') and pop.eval('video.always')
+   if permanent:
+    if not pop.eval("document.querySelector('#videoOptions').open"):assert pop.press('#videoOptions summary')
+    assert pop.press('#videoAuto')
+    assert pop.press('#applyChange')
+    d.tick(p,lambda:pop.eval("!lock && !video.always"),'revoke saved site permission')
    assert pop.press(selector)
-   if permanent:assert pop.press('#videoStop')
   except Exception:
    pop=popup(ctx,p,sw);pop.eval('refresh()');assert pop.press(selector)
   d.empty(p,sw)
@@ -265,25 +272,34 @@ def run_series(links,engine,controls=False,always=False,rolling=False):
     if engine=='google':
      menu.click('provider');p.keyboard.press('End');p.keyboard.press('ArrowUp');p.keyboard.press('Enter')
      p.wait_for_timeout(200)
-    menu.click('always' if always else 'automatic');menu.click('start')
+    if always:menu.click('always')
+    menu.click('start')
     d.tick(p,lambda:d.info(sw).get('active'),'trusted click',4500)
-    assert d.info(sw)['provider']==engine and d.info(sw)['automatic']
+    assert d.info(sw)['provider']==engine and d.info(sw)['automatic']==always
     result['entry']='player'
    elif always:
     pop=popup(ctx,p,sw)
     pop.service('video',engine)
-    pop.video_consent('#always')
-    assert pop.press('#videoMode')
+    pop.enable_site()
     d.tick(p,lambda:d.info(sw).get('always'),'site opt-in')
     pop.close()
     result['entry']='popup'
    else:
-    pop,_=d.start(ctx,p,sw,a,'#videoMode','video',True);pop.close()
+    pop,_=d.start(ctx,p,sw,a,'#videoMode','video');pop.close()
    d.tick(p,ready,'initial caption',26000);verify()
    stage='autoNext';refs.clear()
    p.goto(links[1],wait_until='domcontentloaded',timeout=38000);p.bring_to_front()
    play()
    if always or controls:unobstructed()
+   if not always:
+    if controls:
+     player_open()
+     if engine=='google':
+      menu.click('provider');p.keyboard.press('End');p.keyboard.press('ArrowUp');p.keyboard.press('Enter')
+      p.wait_for_timeout(200)
+     menu.click('start')
+    else:
+     pop,_=d.start(ctx,p,sw,a,'#videoMode','video');pop.close()
    d.tick(p,ready,'next caption',26000);verify()
    if controls:
     player_open();menu.click('stop')
@@ -302,7 +318,7 @@ def run_series(links,engine,controls=False,always=False,rolling=False):
   verify_network(result)
   assert len(result['videos'])==2
   for v in result['videos']:
-   assert v['kind']=='vtt' and v['rows']==v['parsedCues'] and v['rows']>=3 and v['automatic']
+   assert v['kind']=='vtt' and v['rows']==v['parsedCues'] and v['rows']>=3 and v['automatic']==always
    assert v['always']==always and v['futureReady']>0 and len(v['checks'])==3
    if not streaming:assert not v['seekExtraCalls']
    assert all(q['alignedVttIndex'] and not q['mismatchedSamples'] for q in v['checks'])
@@ -314,7 +330,7 @@ def main():
  parser.add_argument('--tiktok',action='store_true')
  parser.add_argument('--controls',action='store_true',help='从 TikTok 播放器入口开始与停止')
  parser.add_argument('--always',action='store_true',help='验证本站自动翻译授权、换片及长视频冷跳转，完成后撤销')
- parser.add_argument('--rolling',action='store_true',help='仅本标签测长视频冷跳转，允许补译，短视频默认仍检查零额外请求')
+ parser.add_argument('--rolling',action='store_true',help='测长视频冷跳转，允许补译，短视频默认仍检查零额外请求')
  parser.add_argument('--provider',choices=d.HOSTS)
  args=parser.parse_args()
  if not args.page and not args.tiktok:parser.error('请选择 --page 或 --tiktok')

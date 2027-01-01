@@ -3,6 +3,7 @@
 不扩充被测扩展权限，不替换生产请求函数，不使用账号或读取现有 Chrome 配置。
 """
 from pathlib import Path
+from contextlib import contextmanager
 from urllib.parse import urlsplit, parse_qs
 from playwright.sync_api import sync_playwright
 import argparse,base64,importlib.util,json,tempfile,time,statistics,re,os
@@ -17,6 +18,7 @@ HOSTS={'microsoft':'edge.microsoft.com','google':'translate.googleapis.com'}
 Y2=fx.Y.replace('sampleFT123','sampleFT124')
 R='https://www.youtube.com/api/timedtext?fixture=latest'
 BFILE='https://aisubtitle.hdslb.com/bfs/subtitle/fixture.json'
+LONG_SUFFIX=' Garden staff open the public walking path early each morning.'*5
 ARTICLE="""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Field notes</title>
 <style>body{background:#f9f8f2;color:#203a3c;max-width:720px;margin:42px auto;font:18px/1.5 Georgia,serif}
 h1{font:700 34px/1.25 Georgia,serif}small{font:600 12px system-ui;letter-spacing:3px;color:#177762}p{margin-top:23px}
@@ -49,8 +51,12 @@ def line(i):
  return f'Room {101+i} is ready for the next meeting.'
 def vdata():
  return [dict(content=line(i),**{'from':i*2,'to':i*2+1.8}) for i in range(12)]
-def scene(b):
+def scene(b,long_track=False):
  src=fx.fixture('b' if b else 'y').replace("Demo line '+i","Room '+(101+i)+' is ready for the next meeting.'").replace('length:16','length:12')
+ if long_track:
+  rows=json.dumps([dict(content=line(i)+LONG_SUFFIX,**{'from':i,'to':i+.85}) for i in range(24)])
+  src=re.sub(r'const rows=Array\.from\([^\n]+;',lambda _: 'const rows='+rows+';',src,count=1)
+  src=src.replace('Math.floor(t/2)','Math.floor(t)').replace('t%2<1.8','t%1<.85')
  if not b:src=src.replace(BFILE,R)
  return src
 def view(page):
@@ -66,8 +72,18 @@ def tick(p,fn,reason,ms=14500):
   if fn():return
   p.wait_for_timeout(70)
  raise AssertionError(reason)
+
+@contextmanager
+def after_half_hour(worker):
+ # Advance only the worker clock, without editing saved grants or waiting in real time.
+ worker.evaluate("()=>{globalThis.ftTestDateNow=Date.now;Date.now=()=>ftTestDateNow()+31*60*1000;}")
+ try:
+  yield
+ finally:
+  worker.evaluate("()=>{Date.now=ftTestDateNow;delete globalThis.ftTestDateNow;}")
+
 class Popup:
- def __init__(self,ctx,page,sw):
+ def __init__(self,ctx,page,sw,*,wait_ready=True):
   self.engine=ctx.browser.new_browser_cdp_session()
   c=self.engine
   self.source=page
@@ -90,8 +106,9 @@ class Popup:
     record=json.loads(evt['message'])
     if record.get('id'):self.data[record['id']]=record
   c.on('Target.receivedMessageFromTarget',callback)
+  if not wait_ready:return
   for _ in range(65):
-   if self.eval("!!document.querySelector('main:not([hidden])') && typeof tab!=='undefined' && !!tab") :break
+   if self.eval("!!document.querySelector('#home:not([hidden]):not([inert])') && typeof tab!=='undefined' && !!tab") :break
    page.wait_for_timeout(70)
  def call(self,method,params={}):
   self.index+=1
@@ -110,7 +127,7 @@ class Popup:
  def set(self,sel,value):
   return self.eval("(()=>{const q=document.querySelector("+json.dumps(sel)+");if(!q?.offsetWidth||q.disabled)return null;q.value="+json.dumps(value)+";q.dispatchEvent(new Event('change',{bubbles:true}));return q.value})()")
  def service(self,scene,provider):
-  assert self.press('#settings') and self.press('#services')
+  assert self.press('#settings') and self.press('#advanced') and self.press('#services')
   assert self.set('#scene',scene)==scene
   pick=f'[data-provider="{provider}"]'
   assert self.press(pick)
@@ -118,16 +135,15 @@ class Popup:
   assert self.press('#useOnce')
   assert self.eval("settings.provider("+json.dumps(scene)+")")==provider
  def scope(self,value):
-  assert self.press('#settings') and self.set('#scope',value)==value
-  assert self.press('#saveSettings')
+  assert self.set('#pageScope',value)==value
   tick(self.source,lambda:self.eval("!document.querySelector('#home').hidden && settings.scope==="+json.dumps(value)),'apply scope',3500)
  def direction(self,value):
   current="document.querySelector('#swap').dataset.source"
   if self.eval(current)!=value:assert self.press('#swap')
   assert self.eval(current)==value
- def video_consent(self,selector):
-  assert self.press('#videoOptions summary') and self.press(selector)
-  assert self.eval("document.querySelector("+json.dumps(selector)+").checked")
+ def enable_site(self):
+  assert self.press('#videoOptions summary')
+  assert self.press('#videoAuto') and self.press('#applyChange')
  def close(self):
   try:self.eval('setTimeout(()=>window.close(),10);true')
   except:pass
@@ -172,7 +188,7 @@ class Audit:
  def route(self,route):
   r=route.request;u=urlsplit(r.url)
   if u.hostname in HOSTS.values():
-   if self.breach or self.urlBody or len(self.calls)>42:
+   if self.breach or self.urlBody or len(self.calls)>(42 if self.real else 90):
     self.blocked+=1;return route.abort()
    if self.fault=='refused':return route.fulfill(status=403,json={'error':'denied'})
    if self.fault=='limit':return route.fulfill(status=429,json={'error':'rate'})
@@ -184,10 +200,18 @@ class Audit:
    return route.fulfill(status=200,json=translated)
   if r.url==READER:return route.fulfill(content_type='text/html;charset=utf-8',body=ARTICLE)
   if r.url==LEAVE:return route.fulfill(content_type='text/html',body='<html><body>Left the site.</body></html>')
-  if r.url in [fx.Y,fx.B,Y2]:return route.fulfill(content_type='text/html;charset=utf-8',body=scene(r.url==fx.B))
+  if r.url in [fx.Y,fx.B,Y2]:
+   return route.fulfill(content_type='text/html;charset=utf-8',body=scene(r.url==fx.B,self.stage=='automatic-continuation'))
   if r.url==BFILE:return route.fulfill(json={'body':vdata()},headers={'Access-Control-Allow-Origin':'*'})
-  if r.url==R:return route.fulfill(json={'events':[{'tStartMs':i*2000,'dDurationMs':1800,'segs':[{'utf8':line(i)}]} for i in range(12)]})
-  if r.url==fx.T:return route.fulfill(content_type='text/html;charset=UTF-8',body=fx.tik())
+  if r.url==R:
+   long_track=self.stage=='automatic-continuation'
+   extra=LONG_SUFFIX if long_track else ''
+   return route.fulfill(json={'events':[{'tStartMs':i*(1000 if long_track else 2000),
+       'dDurationMs':850 if long_track else 1800,'segs':[{'utf8':line(i)+extra}]}
+       for i in range(24 if long_track else 12)]})
+  if r.url==fx.T:
+   native=fx.with_tiktok_native(fx.tik(),[(i*2,i*2+1.8,line(i)) for i in range(12)])
+   return route.fulfill(content_type='text/html;charset=UTF-8',body=native)
   if r.url.startswith('https://v10-webapp.tiktok.com/demo/video/tos/'):
    data='WEBVTT\n\n'+'\n\n'.join(f"00:{i*2:02}.000 --> 00:{i*2+1:02}.800\n"+line(i) for i in range(12))+'\n'
    return route.fulfill(content_type='text/vtt',body=data,headers={'Access-Control-Allow-Origin':'*'})
@@ -198,7 +222,10 @@ class Audit:
   return dict(ftRequests=self.ft,unexpectedNetwork=self.other,policyErrors=self.breach,urlContainsPayload=self.urlBody,blocked=self.blocked,requests=self.calls)
 
 def storage(sw):
- return sw.evaluate("""async()=>{const r={};for(const a of ['local','sync','session']){const z=await chrome.storage[a].get(null);r[a]=Object.keys(z).sort();r[a+'Fields']=Object.keys(Object.entries(z).find(([k])=>k.startsWith('ftVideo.'))?.[1]||{}).sort();
+ return sw.evaluate("""async()=>{const r={};for(const a of ['local','sync','session']){const z=await chrome.storage[a].get(null);
+ const shared=a==='local'?'installation':a==='session'?'ftAccount':null;
+ if(a==='session' && z.ftAccount && z.ftAccount.account?.email!=='test@example.test')throw Error('unexpected user');
+ r[a]=Object.keys(z).filter(k=>k!==shared).sort();r[a+'Fields']=Object.keys(Object.entries(z).find(([k])=>k.startsWith('ftVideo.'))?.[1]||{}).sort();
  const p=JSON.stringify(z);if(/Room 10|测试译文|火车|protectedBranch|garden is open|train heads|\\.ft-lab\\.test|sampleFT/.test(p))throw Error('retained payload');}return r}""")
 def status(sw):
  return sw.evaluate("""async()=>{const saved=await chrome.storage.session.get(null);const entries=Object.entries(saved);const run=entries.find(([k])=>k.startsWith('ftVideo.'))?.[1]||entries.find(([k])=>k.startsWith('ftPage.'))?.[1];const automatic=entries.some(([k])=>k.startsWith('ftVideoGrant.'));let info;try{if(run)info=await chrome.tabs.sendMessage(run.tab,{op:run.kind==='page'?'page-stats':'stats'},{frameId:0});}catch{}
@@ -210,7 +237,7 @@ def empty(p,sw):
  tick(p,lambda:not status(sw)['running'] and not status(sw)['armed'],'session cleanup',4000)
  assert not p.locator('[data-ft-bilingual]').count() and not marked(p)
  st=storage(sw)
- assert not st['local'] and all(k.endswith('.budget') for k in st['session']) and not st['sync'],st
+ assert not st['local'] and not st['session'] and not st['sync'],st
  return True
 def start(ctx,p,sw,a,action,kind,auto=False,shot=None):
  old=len(a.calls)
@@ -226,11 +253,11 @@ def start(ctx,p,sw,a,action,kind,auto=False,shot=None):
    print('popup lost focus before action, reopen',flush=True)
    p.bring_to_front();p.wait_for_timeout(820)
  pop.service(kind,a.engine)
- if auto:pop.video_consent('#automatic')
  assert len(a.calls)==old,'unexpected request before click'
  if shot:pop.image(shot)
  t=time.monotonic()
- assert pop.press(action)
+ if auto:pop.enable_site()
+ else:assert pop.press(action)
  tick(p,lambda:info(sw).get('active'),'no content acknowledgement',5000)
  return pop,t
 def webpage(ctx,p,sw,a,shots):
@@ -328,7 +355,7 @@ def movie(ctx,p,sw,a,url,auto,shots):
  summary={'site':tag,'provider':a.engine,'firstDisplayMs':first,'fullBatchMs':ready,'rows':loaded['rows'],
           'futureReady':loaded['futureReady'],'initialBatches':len(a.calls)-firstN,'seekRequests':0,'sync':tests}
  if not auto:
-  pop.eval("refresh()");assert pop.press('#videoMode[aria-pressed=true]');empty(p,sw);pop.close()
+  pop.eval("refresh()");assert pop.press('#videoMode[aria-checked=true]');empty(p,sw);pop.close()
   return summary
  pop.close()
  a.stage='same-site-auto'
@@ -341,7 +368,12 @@ def movie(ctx,p,sw,a,url,auto,shots):
  p.evaluate('v.play()');tick(p,lambda:info(sw).get('cache')==12,'same-site auto')
  assert info(sw)['automatic'] and len(a.calls)-firstN==4
  summary['autoNextVideo']=True
- p.goto(LEAVE);p.wait_for_timeout(660);empty(p,sw)
+ p.goto(LEAVE);p.wait_for_timeout(660)
+ assert not status(sw)['running'] and not status(sw)['armed']
+ revoke=Popup(ctx,p,sw)
+ assert revoke.press('#settings') and revoke.press('#more') and revoke.press('#forget-y') and revoke.press('#applyChange')
+ tick(p,lambda:not storage(sw)['local'],'site rule revoked')
+ revoke.close();empty(p,sw)
  p.goto(fx.Y);p.wait_for_function('v.readyState>=2')
  p.evaluate("track();v.play()");p.wait_for_timeout(1100)
  assert not status(sw)['running'] and len(a.calls)-firstN==4,'auto not revoked'
@@ -364,8 +396,7 @@ def faults(ctx,p,sw,a):
   assert len(a.calls)==count and count>n,'requests failed to settle'
   pop.eval('refresh()');assert pop.press('#stop');empty(p,sw);pop.close();results.append(expected)
  a.fault=''
- # 未使用在线容量。先按正常流程授权，检查后台标签不发送，再模拟已使用 23,990 字的同站连续播放。
- a.stage='automatic-budget'
+ a.stage='automatic-site'
  n=len(a.calls)
  p.goto(fx.Y);p.bring_to_front();p.wait_for_function('v.readyState>=2')
  pop,_=start(ctx,p,sw,a,'#videoMode','video',True)
@@ -381,22 +412,28 @@ def faults(ctx,p,sw,a):
  tick(p,lambda:info(sw).get('cache')==12,'playback after reactivation')
  p.evaluate('v.pause()')
  assert len(a.calls)==n+2
- usage=sw.evaluate("""async()=>{const s=chrome.storage.session;
- const saved=await s.get(null);
- const rk=Object.keys(saved).find(k=>k.startsWith('ftVideo.'));
- const ak=Object.keys(saved).find(k=>k.startsWith('ftVideoGrant.'));
- const run=saved[rk],automatic=saved[ak];let ok=run.sent===automatic.sent&&automatic.sent>0;
- await s.set({[rk]:{...run,sent:23990},[ak]:{...automatic,sent:23990}});return ok;}""")
- assert usage,'automatic count not synchronised'
- p.goto(Y2);p.wait_for_function('v.readyState>=2')
- tick(p,lambda:info(sw).get('active'),'automatic grant')
- p.evaluate('track();v.play()')
- tick(p,lambda:info(sw).get('error')=='direct-budget','cumulative automatic budget')
- assert not status(sw)['armed'] and len(a.calls)==n+2
+ a.stage='automatic-continuation'
+ with after_half_hour(sw):
+  for url in (Y2,fx.Y,Y2):
+   p.goto(url);p.wait_for_function('v.readyState>=2')
+   tick(p,lambda:info(sw).get('active'),'automatic grant')
+   p.evaluate('track();v.play()')
+   tick(p,lambda:info(sw).get('cache')==24 or info(sw).get('error'),'complete long subtitle track')
+   assert info(sw).get('cache')==24 and status(sw)['armed'],info(sw)
+   p.evaluate('v.pause()')
+ continued=sum(call['chars'] for call in a.calls[n:] if call['status']==200)
+ assert continued>24000,continued
+ pop=Popup(ctx,p,sw);pop.eval('refresh()')
+ assert pop.press('#videoMode')
+ tick(p,lambda:not status(sw)['armed'] and pop.eval('!lock'),'current stopped')
+ assert pop.press('#videoOptions summary') and pop.press('#videoAuto') and pop.press('#applyChange')
+ tick(p,lambda:not storage(sw)['local'],'site rule revoked')
+ empty(p,sw);pop.close()
+ final_count=len(a.calls)
  p.goto(fx.Y);p.wait_for_function('v.readyState>=2');p.evaluate('track();v.play()')
  p.wait_for_timeout(1050)
- assert len(a.calls)==n+2 and empty(p,sw)
- results.extend(['inactive-tab','cumulative-budget','automatic-revoked'])
+ assert len(a.calls)==final_count and empty(p,sw)
+ results.extend(['inactive-tab','automatic-continuation','automatic-revoked'])
  return results
 def main():
  parser=argparse.ArgumentParser()
@@ -419,6 +456,8 @@ def main():
    if opts.channel!='chromium':
     b=ctx.browser.new_browser_cdp_session();b.send('Extensions.loadUnpacked',{'path':EXT});b.detach()
    sw=ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker",timeout=12000)
+   import account_fixture
+   account_fixture.sign_in(ctx, sw)
    a=Audit(ctx,opts.online);p=ctx.new_page()
    p.add_init_script("""window.__ccEvents=[];for(const n of ['ft-cc-read-v1','ft-cc-release-v1','ft-cc-track-v1'])document.addEventListener(n,()=>window.__ccEvents.push(n.split('-')[2]));""")
    data['browser']=ctx.browser.version
