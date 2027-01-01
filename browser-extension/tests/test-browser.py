@@ -29,6 +29,19 @@ def tik():
     <section data-e2e="feed-video" style="position:relative;width:700px">
     <div class="xgplayer-container" id="xgwrapper-1-1234567890123456789"><video muted preload="auto" src="/local.webm" style="width:100%"></video></div>
     </section><script>const v=document.querySelector('video');</script>"""
+def with_tiktok_native(html,rows):
+    return html+'''<script>(()=>{
+      const video=document.querySelector('video'),caption=document.createElement('div');
+      caption.dataset.e2e='video-closed-caption';
+      caption.style='position:absolute;left:15%;bottom:8%;color:white;background:#111';
+      video.closest('section').append(caption);
+      const cues='''+json.dumps(rows)+''';
+      const sync=()=>{
+        const text=cues.find(([start,end])=>video.currentTime>=start&&video.currentTime<end)?.[2]||'';
+        if(caption.textContent!==text)caption.textContent=text;
+      };
+      video.addEventListener('timeupdate',sync);video.addEventListener('seeked',sync);sync();
+    })()</script>'''
 def fixture(site):
     b=site=='b'
     return """<!doctype html><html><meta charset="utf-8"><body style="background:#eee">
@@ -55,7 +68,7 @@ def fixture(site):
     </script></body></html>""".replace('PLAYER','bilibili-player' if b else 'movie_player')
 def serve(route):
     u=route.request.url
-    if u==T:return route.fulfill(content_type='text/html',body=tik())
+    if u==T:return route.fulfill(content_type='text/html',body=with_tiktok_native(tik(),[(0,4,'Demo line 0'),(4,8,'Demo line 1')]))
     if u.startswith('https://v10-webapp.tiktok.com/demo/video/tos/'):
         en='00:00.000 --> 00:04.000\nDemo line 0\n\n00:04.000 --> 00:08.000\nDemo line 1'
         zh='00:00.000 --> 00:02.000\n测试 0\n\n00:02.000 --> 00:04.000\n测试 1\n\n00:04.000 --> 00:08.000\n测试 2'
@@ -72,15 +85,13 @@ def serve(route):
     if u in [B,Y]:return route.fulfill(content_type='text/html',body=fixture('b' if u==B else 'y'))
     return route.abort()
 MOCK="""async()=>{globalThis.ncalls=0;globalThis.bad=false;globalThis.lag=180;
-    api=async (path,token,body)=>{
-      if(path.includes('login'))return {ok:true,data:{accessToken:'test-only'}};
-      if(!path.includes('completions'))return {ok:true};
+    globalThis.fixtureTranslation=async body=>{
       ncalls++;
       await new Promise(r=>setTimeout(r,lag));
       const value=bad?'[03] 不匹配':body.messages[0].content.replaceAll('Demo line','测试字幕');
-      return {ok:true,data:{choices:[{finish_reason:'stop',message:{content:value}}],usage:{prompt_tokens:2,completion_tokens:3}}}
+      return {choices:[{finish_reason:'stop',message:{content:value}}],usage:{prompt_tokens:2,completion_tokens:3}}
     };
-    return (await login('qa@example.com','synthetic')).ok;
+    return FTAccount.snapshot().signedIn;
 }"""
 VIEW="""()=>{const h=document.querySelector('[data-ft-bilingual]'),r=h?.shadowRoot;
  const match=q=>Number((r?.querySelector(q)?.textContent||'').match(/[0-9]+/)?.[0]??-1);
@@ -91,6 +102,8 @@ def run(pw):
     try:
         ctx.route('**/*',serve)
         sw=ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event('serviceworker',timeout=9000)
+        import account_fixture
+        account_fixture.sign_in(ctx, sw)
         assert sw.url.endswith('/worker.js')
         print('Chrome',ctx.browser.version,'extension active',flush=True)
         assert sw.evaluate(MOCK)
@@ -155,11 +168,11 @@ def run(pw):
         for _ in range(60):
             if state().get('error'):break
             p.wait_for_timeout(100)
-        assert state()['error']=='format' and not p.evaluate(VIEW)[2],state()
+        assert state()['error']=='charged-format' and not p.evaluate(VIEW)[2],state()
         count=sw.evaluate('ncalls');p.wait_for_timeout(1700)
         assert sw.evaluate('ncalls')==count
         print('format halted without retry',flush=True)
-        sw.evaluate('stop()');go(B);p.evaluate("window.silence=true;document.querySelector('span').textContent=''")
+        sw.evaluate('async()=>stopVideoTab((await chrome.tabs.query({active:true}))[0].id)');go(B);p.evaluate("window.silence=true;document.querySelector('span').textContent=''")
         p.wait_for_timeout(3100)
         assert sw.evaluate('ncalls')==count and not p.evaluate(VIEW)[2]
         print('no captions zero requests',flush=True)
@@ -179,8 +192,9 @@ def run(pw):
         p.wait_for_timeout(1250)
         assert state()['kind']=='native' and not p.evaluate(VIEW)[2] and sw.evaluate('ncalls')==count+1
         print('native TextTrack with disabled player controls zero send',flush=True)
-        assert sw.evaluate('logout()')['ok']
+        assert sw.evaluate('fixtureLogout()')['ok']
         assert not p.evaluate(VIEW)[4]
+        assert sw.evaluate('fixtureLogin()')
         count=sw.evaluate('ncalls')
         go(T,True);see(0)
         p.evaluate('v.currentTime=2.6');p.wait_for_timeout(600)
@@ -189,14 +203,14 @@ def run(pw):
         p.evaluate("history.pushState({},'',location.pathname.slice(0,-1)+'0')")
         p.wait_for_timeout(450)
         assert state() is None and not p.evaluate(VIEW)[4]
-        print('TT nonmatching cue counts, 0 calls while logged out, switch clears',flush=True)
+        print('TT nonmatching cue counts, 0 translation calls in pair mode, switch clears',flush=True)
         assert sw.evaluate(MOCK)
         go(T);see(0)
         assert sw.evaluate('ncalls')==1
         p.evaluate('v.currentTime=5.5');see(1)
         assert sw.evaluate('ncalls')==1
         print('TT FT mode prefetch and seek cache',flush=True)
-        assert sw.evaluate('logout()')['ok']
+        assert sw.evaluate('fixtureLogout()')['ok']
         keys=sw.evaluate("async()=>[Object.keys(await chrome.storage.local.get(null)),Object.keys(await chrome.storage.session.get(null))]")
         assert keys[0]==['installation'] and set(keys[1])<=set(['nextAt']),keys
         assert not err,err
