@@ -235,6 +235,8 @@ if __name__ == '__main__':
             cdp.send('Extensions.loadUnpacked', {'path': str(Path(opts.extension).resolve())})
             cdp.detach()
             sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event('serviceworker', timeout=14000)
+            import account_fixture
+            account_fixture.sign_in(ctx, sw)
             print('Chrome', ctx.browser.version, sw.evaluate('chrome.runtime.getManifest().version'), flush=True)
             run(ctx, ctx.new_page(), sw, Audit(ctx), opts.scenario)
         finally:

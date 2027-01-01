@@ -145,7 +145,12 @@ def exercise(ctx,sw,p,a,mode,baseline):
                   translated=report.get('sent'),tracks=report.get('tracks'),future=report.get('futureReady'),
                   requests=len(a.calls)-n,rows=report.get('rows'),error=report.get('error'),
                   provider=a.engine if a.real else 'simulated',maxMs=report.get('maxMs'))
-    sw.evaluate('serial(stopAll)')
+    # 只清理本次播放的标签。旧版对照仍可能只有全局停止入口。
+    sw.evaluate("""async ([url,old])=>{
+      if(old&&typeof stopVideoTab!=='function')return serial(stopAll);
+      const tab=(await chrome.tabs.query({active:true})).find(t=>t.url===url);
+      return serial(()=>stopVideoTab(tab.id));
+    }""",[d.fx.Y,baseline])
     assert d.empty(p,sw)
     print('baseline' if baseline else 'current',json.dumps(counts),flush=True)
     if not baseline:
@@ -182,6 +187,8 @@ def main():
             c=ctx.browser.new_browser_cdp_session()
             c.send('Extensions.loadUnpacked',{'path':ext});c.detach()
             sw=ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event('serviceworker',timeout=14000)
+            import account_fixture
+            account_fixture.sign_in(ctx, sw)
             a=Audit(ctx,bool(opts.online));a.engine=opts.online or 'microsoft';p=ctx.new_page()
             print('Chrome',ctx.browser.version,flush=True)
             modes=['asr','visible-only'] if opts.baseline or opts.online else ['asr','visible-only','no-period','delayed','short-start']

@@ -194,6 +194,8 @@ def main():
                     cdp.send('Extensions.loadUnpacked', {'path': d.EXT})
                     cdp.detach()
                     sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event('serviceworker')
+                    import account_fixture
+                    account_fixture.sign_in(ctx, sw)
                     run(ctx, ctx.new_page(), sw, YouTube(ctx, scenario), scenario)
                 finally:
                     ctx.close()

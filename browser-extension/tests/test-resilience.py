@@ -77,7 +77,7 @@ def run(ctx, p, sw, a):
             print(label, info(), 'view', d.view(p), 'last batches', a.sequences[-4:], flush=True)
             raise
 
-    def begin(plan=(), site='y', multi=False, remember=False, delayed=False, stale=False):
+    def begin(plan=(), site='y', multi=False, remember=True, delayed=False, stale=False):
         a.plan = list(plan)
         before = len(a.sequences)
         auto.prepare(p, fx.B if site == 'b' else fx.Y)
@@ -112,7 +112,7 @@ def run(ctx, p, sw, a):
         p.evaluate('v.play()')
         ctl.click('open')
         if stale or delayed:ctl.click('mode-source')
-        ctl.click('always' if remember else 'automatic')
+        if remember:ctl.click('always')
         ctl.click('start')
         if stale=='late':
             until(lambda:a.stale_hits==2,'expired history with no current URL')
@@ -195,10 +195,11 @@ def run(ctx, p, sw, a):
         k=begin([503,503,503],remember=remember)
         until(lambda:info().get('error')=='retry-paused','retry ceiling')
         assert len(a.sequences)==k+3 and info()['rows']==128
-        assert d.status(sw)['armed']
-        auto.prepare(p)
-        auto.metadata(p)
-        p.evaluate('v.play()')
+        assert d.status(sw)['armed']==remember
+        if remember:
+            auto.prepare(p)
+            auto.metadata(p)
+            p.evaluate('v.play()')
         until(lambda:info().get('rows')==128 and info().get('error')=='retry-paused','ceiling after reclaim')
         p.wait_for_timeout(940)
         assert len(a.sequences)==k+3 and info()['always']==remember
@@ -208,7 +209,7 @@ def run(ctx, p, sw, a):
         ctl.click('retry')
         until(lambda:aligned() and not info().get('error'),'manual retry')
         assert info()['tracks']==1 and info()['rows']==128
-        print('bounded retry survives reload, same timeline, persistent rule',remember,flush=True)
+        print('bounded retry, reload with persistent rule',remember,flush=True)
         stop()
 
     k=begin(['hold'])
@@ -257,9 +258,16 @@ def run(ctx, p, sw, a):
         p.wait_for_timeout(650)
         assert len(a.sequences)==k+1 and not d.status(sw)['armed']
         stop()
-    k=begin([504])
+    # 先打开停止按钮，再让模拟请求返回 504，避免菜单定位占用退避窗口。
+    k=begin(['hold'])
+    until(lambda:bool(a.held),'response pending before stop')
+    ctl.click('open')
+    stop_point=ctl.point('stop')
+    a.release()
     until(lambda:info().get('retrying')==1,'stop during backoff')
-    stop()
+    p.mouse.click(*stop_point)
+    d.empty(p,sw)
+    assert not p.evaluate('platformActions')
     p.wait_for_timeout(850)
     assert len(a.sequences)==k+1
     print('pause and seek, no retry after stop, 400/403/429/invalid UTF-8 terminal OK',flush=True)
@@ -279,6 +287,8 @@ def main():
             c.send('Extensions.loadUnpacked',{'path':d.EXT})
             c.detach()
             sw=ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event('serviceworker',timeout=14000)
+            import account_fixture
+            account_fixture.sign_in(ctx, sw)
             print('Chrome',ctx.browser.version,flush=True)
             a=Faults(ctx)
             run(ctx,ctx.new_page(),sw,a)

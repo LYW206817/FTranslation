@@ -70,7 +70,8 @@ def run(extension=None):
         def route(r):
             url = r.request.url
             if url == feed.FEED:
-                return r.fulfill(content_type='text/html', body=feed.feed())
+                native = [[(0,30,f'Public sample {i} is ready for reading.')] if i!=2 else [] for i in range(len(feed.IDS))]
+                return r.fulfill(content_type='text/html', body=feed.feed(native))
             if url.endswith('/local.webm'):
                 return feed.d.fx.serve(r)
             if url.startswith(feed.CDN):
