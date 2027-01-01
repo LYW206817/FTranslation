@@ -4,6 +4,41 @@ namespace FastTranslation.Server.Storage;
 
 public sealed partial class ServerDatabase
 {
+    private void InitializeExtensionStats(SqliteConnection connection)
+    {
+        // 老会话和老流水的来源未知。预算仍由 source 决定，客户端来源只用于运营统计。
+        EnsureColumn(connection, "refresh_tokens", "client_kind", "TEXT");
+        EnsureColumn(connection, "usage_events", "client_kind", "TEXT");
+        ExecuteLedgerTransaction(connection, command =>
+        {
+            command.CommandText = """
+                CREATE INDEX IF NOT EXISTS ix_usage_client_kind_time
+                    ON usage_events(client_kind, created_at) WHERE client_kind IS NOT NULL;
+                CREATE TABLE IF NOT EXISTS extension_account_daily (
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    day TEXT NOT NULL, registrations INTEGER NOT NULL DEFAULT 0,
+                    logins INTEGER NOT NULL DEFAULT 0, quota_refusals INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (user_id, day)
+                ) WITHOUT ROWID;
+                CREATE INDEX IF NOT EXISTS ix_extension_account_day ON extension_account_daily(day);
+                CREATE TABLE IF NOT EXISTS extension_events (
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    event_id BLOB NOT NULL, day TEXT NOT NULL, feature TEXT NOT NULL, provider TEXT NOT NULL,
+                    version TEXT NOT NULL, succeeded INTEGER NOT NULL, duration_ms INTEGER NOT NULL,
+                    PRIMARY KEY (user_id, event_id)
+                ) WITHOUT ROWID;
+                CREATE INDEX IF NOT EXISTS ix_extension_events_day ON extension_events(day);
+                CREATE INDEX IF NOT EXISTS ix_extension_success ON extension_events(user_id, day) WHERE succeeded = 1;
+                CREATE TABLE IF NOT EXISTS extension_coverage (
+                    id INTEGER PRIMARY KEY CHECK(id = 1), started_at INTEGER NOT NULL
+                );
+                INSERT OR IGNORE INTO extension_coverage(id, started_at) VALUES (1, $now);
+                """;
+            command.Parameters.AddWithValue("$now", NowUnix);
+            command.ExecuteNonQuery();
+        });
+    }
+
     private static void InitializeAccountQuota(SqliteConnection connection)
     {
         // v129: 额度闸门「先读后写」在多请求并发时会各自读到同一个旧用量，全部放行。

@@ -84,6 +84,7 @@ public sealed partial class ServerDatabase
         InitializeAccountQuota(connection);
         InitializeAccess(connection);
         InitializeReview(connection);
+        InitializeExtensionStats(connection);
 
         // v120: 管理端的全局时间窗聚合（usage / 每日摘要）用不上
         // (user_id, created_at) 索引；单独建 created_at，避免 30 天扫描退化。
