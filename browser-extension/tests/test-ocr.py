@@ -200,7 +200,7 @@ def main():
         reader=pdf.open_reader(ctx,source,worker)
         pop=pdf.public.popup(ctx,source,worker)
         with ctx.expect_page() as tab:
-            assert pop.press("#more") and pop.press("#imageOcr")
+            assert pop.press("#imageOcr")
         image=tab.value
         image.wait_for_url(re.compile(r"chrome-extension://[^/]+/pdf\.html\?image=1"))
         pop.engine.detach()
@@ -222,8 +222,9 @@ def main():
         assert not ocr_workers and not mock.lines
 
         reader.bring_to_front()
-        reader.locator("#previewPage").click()
+        # 打开后原版已就绪，本机识别仍由用户手动触发。
         expect(reader.locator("#preview")).to_be_visible()
+        assert not ocr_workers and not mock.lines
         with ResourceSample(ctx.browser) as resource:
             samples=[sample(reader,"pdf scan", [FIRST,SECOND])]
         assert len(ocr_workers)==1, len(ocr_workers)
@@ -238,22 +239,26 @@ def main():
 
         pdf.page(reader,2)
         assert source_lines(reader)==[NATIVE]
-        reader.locator("#previewPage").click()
+        expect(reader.locator("#preview")).to_be_visible()
         expect(reader.locator("#preview")).to_be_visible()
         select_region(reader,(.02,.28,.96,.65))
+        assert reader.locator("#translate").is_disabled()
         samples.append(sample(reader,"mixed PDF cropped", [MIXED]))
+        expect(reader.locator("#translate")).to_have_text("翻译选区")
         reader.get_by_role("button",name="定位第 1 行").click()
         mixed_box=check_box(reader,(32,45))
         reader.locator("#nativeText").click()
         assert source_lines(reader)==[NATIVE]
+        expect(reader.locator("#region")).to_be_hidden()
+        expect(reader.locator("#translate")).to_have_text("翻译本页")
 
         pdf.page(reader,3)
-        reader.locator("#previewPage").click()
+        expect(reader.locator("#preview")).to_be_visible()
         samples.append(sample(reader,"blank scan", []))
         assert reader.locator("#translate").is_disabled()
 
         pdf.page(reader,1)
-        reader.locator("#previewPage").click()
+        expect(reader.locator("#preview")).to_be_visible()
         prior_workers=len(ocr_workers)
         cached=sample(reader,"pdf scan cached",[FIRST,SECOND])
         assert len(ocr_workers)==prior_workers and len(mock.lines)==1
@@ -264,10 +269,18 @@ def main():
         select_region(image,(.01,.08,.94,.29))
         samples.append(sample(image,"PNG selected region",[IMAGE]))
         assert len(mock.lines)==1
+        assert image.locator("#source").is_disabled() and image.locator("#source").input_value()=="en"
+        assert image.locator("#source option").count()==1
+        image.locator("#target").click()
+        search = image.locator(".ft-language-menu:popover-open input")
+        search.fill("sw")
+        assert "Swahili" in image.locator(".ft-language-menu:popover-open [data-highlight]").inner_text()
+        search.press("Enter")
         image.locator("#translate").click()
         pdf.status(image,"识别结果翻译完成")
         assert mock.lines==[[FIRST,SECOND],[IMAGE]]
-        assert image.locator(".target").all_text_contents()==["模拟译文 440"]
+        assert mock.directions[-1]==("en","sw")
+        assert image.locator(".target[lang=sw]").all_text_contents()==["Treni inavuka bonde."]
 
         jpeg=io.BytesIO()
         scan(IMAGE).save(jpeg,"JPEG",quality=74)
@@ -307,7 +320,7 @@ def main():
         # 真实按钮触发的 Worker 被跳页和手动取消终止。
         reader.bring_to_front()
         pdf.page(reader,2)
-        reader.locator("#previewPage").click()
+        expect(reader.locator("#preview")).to_be_visible()
         with reader.expect_worker() as current:
             reader.locator("#recognize").click()
         with current.value.expect_event("close"):
