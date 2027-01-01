@@ -3,7 +3,7 @@
   'use strict';
   const key='ftPageSiteRules';
   const empty=Object.freeze([]);
-  const defaults=Object.freeze({mode:'manual',scope:'main',input:'replace',
+  const defaults=Object.freeze({mode:'manual',scope:'all',input:'replace',
     allowPaths:empty,denyPaths:empty,bodySelectors:empty,excludeSelectors:empty});
 
   function host(value){

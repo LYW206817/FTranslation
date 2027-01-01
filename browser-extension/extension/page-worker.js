@@ -155,7 +155,8 @@ async function beginPage(tab,source,provider,scope='site',kind='page',display='d
   const {run}=pending,input=kind==='input';
   let error='injection';
   try{
-    const files=input?['core.js','input.js']:['core.js','reader-tools.js','reader.js'];
+    const shared=['core.js','float-brand.js','result-card-style.js','result-card.js'];
+    const files=input?[...shared,'input.js']:[...shared,'reader-tools.js','reader.js'];
     // 网页脚本晚于正文加载时，不阻塞其他标签的授权、停止和送译。
     const [injected]=await withDeadline(chrome.scripting.executeScript({
       target:float?{tabId:tab,documentIds:[float.documentId]}:{tabId:tab,frameIds:[0]},files,injectImmediately:true

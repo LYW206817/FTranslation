@@ -1,125 +1,135 @@
-/* 划词和悬停共用当前文档授权。网页脚本触发的 DOM 事件不能发出点译。 */
-globalThis.FTPageTools=({signal,own,active,blockFor,text,clean,request,lang})=>{
+/* 划词和悬停共用当前文档授权。仅真实点击、键盘操作或明确的 Alt 悬停触发点译。 */
+globalThis.FTPageTools=({grant,signal,own,active,blockFor,text,clean,split,request})=>{
   let card=null,operation=null,timer=0,hovered=null,alt=false;
   function close(){
     clearTimeout(timer);timer=0;
     card?.remove();card=null;operation=null;
   }
+  const enabled=()=>grant.lookup!==false&&active();
   function check(){
     if(operation&&!operation.valid())close();
   }
-  function open(rect,task,selection){
-    close();
-    operation=task;
-    const host=card=document.createElement('span');
-    own(host);
-    host.dataset.ftReaderTool='';
-    host.setAttribute('translate','no');
-    host.style.cssText='all:initial;position:fixed!important;z-index:2147483647!important;'+
-      'max-width:calc(100vw - 16px);max-height:70vh;display:block!important;';
-    const root=host.attachShadow({mode:'open'});
-    const style=new CSSStyleSheet();
-    style.replaceSync(':host{color-scheme:light dark} section{box-sizing:border-box;display:flex;align-items:flex-start;gap:8px;'+
-      'max-width:min(320px,calc(100vw - 16px));max-height:65vh;overflow:auto;padding:8px;'+
-      'border:1px solid #718298;border-radius:8px;background:Canvas;color:CanvasText;'+
-      'box-shadow:0 6px 22px #17263a40;font:14px/1.5 system-ui} button{flex:none;padding:3px 8px;cursor:pointer;'+
-      'font:inherit;color:CanvasText;background:Canvas;border:1px solid #718298;border-radius:5px}'+
-      'output{min-width:0;overflow-wrap:anywhere;padding:2px 0}');
-    root.adoptedStyleSheets=[style];
-    const panel=document.createElement('section');
-    panel.setAttribute('aria-label','Fast Translation 点译');
-    const body=document.createElement('output');
-    body.setAttribute('aria-live','polite');
-    body.hidden=selection;
-    const run=document.createElement('button');
-    run.textContent='翻译选中文字';run.hidden=!selection;
-    const dismiss=document.createElement('button');
-    dismiss.setAttribute('aria-label','关闭译文');dismiss.textContent='×';
-    const place=()=>{
-      host.style.left=Math.max(8,Math.min(rect.left,innerWidth-host.offsetWidth-8))+'px';
-      const below=rect.bottom+6,above=rect.top-host.offsetHeight-6;
-      host.style.top=Math.max(8,below+host.offsetHeight<=innerHeight-8?below:above)+'px';
+  function open(task,immediate=false){
+    close();operation=task;
+    const valid=()=>task===operation&&task.valid();
+    const translate=async target=>{
+      const lines=[],space=/^(zh|ja|yue|wuu|hak)(-|$)/i.test(FTCore.languageTag(target))?'':' ';
+      // 保留段界用于对照。每片沿用现有正文调度、术语匹配、授权复核和去重。
+      for(const row of task.text.split('\n')){
+        const parts=[];
+        for(const piece of split(row)){
+          if(!valid())return;
+          if(!FTCore.matchesSource(piece,grant.source)){parts.push(piece);continue;}
+          const {value,error}=await new Promise(resolve=>request({text:piece,target,valid,
+            show:(value,error)=>resolve({value,error})}));
+          if(!valid())return;
+          if(!value)return {
+            error:FTCore.accountErrors[error]||(error==='language-provider'?'当前服务不支持此语向。':
+              error==='gateway-busy'?'当前账号正在处理其他翻译，请稍后重试。':
+              error?'翻译服务暂不可用。':'本段暂时无法翻译，已保留原文。'),
+            retry:!FTCore.accountErrors[error]&&!['language-provider','limit','provider-denied','provider-http'].includes(error)
+          };
+          parts.push(value);
+        }
+        lines.push(parts.join(space));
+      }
+      return {translation:lines.join('\n')};
     };
-    const submit=()=>{
-      if(card!==host||!task.valid())return;
-      run.disabled=true;
-      body.hidden=false;body.textContent='正在翻译…';place();
-      request({text:task.text,
-        valid:()=>card===host&&task.valid(),
-        show:(value,error)=>{
-          if(card!==host||!task.valid())return;
-          run.hidden=true;
-          if(value){body.lang=lang;body.textContent=value;}
-          else {body.textContent=error?'翻译服务暂不可用。':'本段暂时无法翻译，已保留原文。';}
-          place();
-        }});
-    };
-    // 保留用户选区。收到页面脚本合成的 click 时不提交。
-    run.addEventListener('pointerdown',event=>event.preventDefault());
-    run.addEventListener('click',event=>{if(event.isTrusted)submit();});
-    dismiss.addEventListener('click',event=>{if(event.isTrusted)close();});
-    panel.append(run,body,dismiss);root.append(panel);
-    document.documentElement.append(host);place();
-    if(!selection)submit();
+    card=FTResultCard.create({kind:'page',grant,text:task.text,rect:task.rect,own,close,valid,request:translate});
+    if(immediate)void card.start();
   }
   function selected(){
-    if(!active())return;
+    if(!enabled())return;
     const sel=getSelection();
     if(!sel||sel.isCollapsed||sel.rangeCount!==1)return;
-    const range=sel.getRangeAt(0),node=range.commonAncestorContainer;
-    const container=node.nodeType===1?node:node.parentElement;
-    if(!container||container.closest('[data-ft-translation],[data-ft-reader-tool],.notranslate,[translate="no"]'))return;
-    const el=blockFor(container);
-    if(!el||!text(el))return;
-    const value=clean(range.toString());
+    const range=sel.getRangeAt(0);
+    const {startContainer,endContainer,startOffset,endOffset}=range;
+    const parent=node=>node.nodeType===1?node:node.parentElement;
+    const first=blockFor(parent(startContainer)),last=blockFor(parent(endContainer));
+    if(!first||!last)return;
+    // 跨段只接收同一正文容器内连续、逐段通过免译和站点规则检查的块。
+    // 不直接读取共同祖先，以免把表单、隐藏节点或其它无关区域夹进请求。
+    function readable(){
+      if(!first.isConnected||!last.isConnected||!text(first))return false;
+      if(first===last)return true;
+      if(first.parentElement!==last.parentElement)return false;
+      for(let sibling=first.nextSibling;sibling;sibling=sibling.nextSibling){
+        if(sibling.nodeType===Node.TEXT_NODE&&sibling.data.trim())return false;
+        if(sibling.nodeType!==Node.ELEMENT_NODE)continue;
+        if(blockFor(sibling)!==sibling||!text(sibling))return false;
+        if(sibling===last)return true;
+      }
+      return false;
+    }
+    if(!readable())return;
+    const value=clean(sel.toString());
     const rect=range.getBoundingClientRect();
     if(!value||rect.width<=0||rect.height<=0||rect.bottom<=0||rect.top>=innerHeight)return;
     return {rect,text:value,valid:()=>{
       const live=getSelection();
-      if(!active()||!live||live.isCollapsed||live.rangeCount!==1||!text(el))return false;
+      if(!enabled()||!live||live.isCollapsed||live.rangeCount!==1)return false;
       const now=live.getRangeAt(0);
-      return now.startContainer===range.startContainer&&now.endContainer===range.endContainer&&
-        now.startOffset===range.startOffset&&now.endOffset===range.endOffset&&clean(now.toString())===value;
+      return now.startContainer===startContainer&&now.endContainer===endContainer&&
+        now.startOffset===startOffset&&now.endOffset===endOffset&&readable()&&clean(live.toString())===value;
     }};
   }
   function select(){
     const task=selected();
-    if(task)open(task.rect,task,true);else close();
+    if(task)open(task);else close();
   }
   function aim(){
     clearTimeout(timer);timer=0;
     if(!alt||!hovered||!getSelection()?.isCollapsed)return;
     const el=hovered;
     timer=setTimeout(()=>{
-      if(!active()||!alt||hovered!==el||!getSelection()?.isCollapsed)return;
-      // 读取发生在定时结束时，复用同一节点的虚拟列表也以当前段落为准。
+      if(!enabled()||!alt||hovered!==el||!getSelection()?.isCollapsed)return;
+      // 复用同一节点的虚拟列表必须以计时结束时的文字为准。
       const value=clean(text(el));
-      if(value)open(el.getBoundingClientRect(),{text:value,valid:()=>active()&&hovered===el&&clean(text(el))===value},false);
+      if(value)open({rect:el.getBoundingClientRect(),text:value,
+        valid:()=>enabled()&&hovered===el&&clean(text(el))===value},true);
     },400);
   }
-  document.addEventListener('pointerup',e=>{if(e.isTrusted&&!e.composedPath().includes(card))select();},{signal});
+  const inside=event=>card&&event.composedPath().includes(card.host);
+  document.addEventListener('pointerup',event=>{
+    if(!event.isTrusted||inside(event)||event.button!==0||!enabled())return;
+    if(event.target.closest?.('input,textarea,[contenteditable],[data-ft-input-action],[data-ft-input-preview]')){
+      close();return;
+    }
+    select();
+  },{signal});
   document.addEventListener('selectionchange',check,{signal});
-  document.addEventListener('pointermove',e=>{
-    if(!e.isTrusted||e.composedPath().includes(card))return;
-    const next=blockFor(e.target instanceof Element?e.target:null);
+  document.addEventListener('pointermove',event=>{
+    if(!event.isTrusted||!enabled()||inside(event))return;
+    const next=blockFor(event.target instanceof Element?event.target:null);
     if(next===hovered)return;
+    if(card&&getSelection()?.isCollapsed){
+      const box=card.host.getBoundingClientRect();
+      if(event.clientX>=box.left-8&&event.clientX<=box.right+8&&
+         event.clientY>=box.top-8&&event.clientY<=box.bottom+8)return;
+    }
     hovered=next;
     check();if(alt)aim();
   },{signal,passive:true});
-  window.addEventListener('keydown',e=>{
-    if(!e.isTrusted)return;
-    if(e.key==='Escape'){close();return;}
-    if(e.key==='Alt'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey){alt=true;aim();}
-  },{signal});
-  window.addEventListener('keyup',e=>{
-    if(!e.isTrusted)return;
-    if(e.key==='Alt'){alt=false;clearTimeout(timer);timer=0;}
-    if(e.key==='Shift'||e.shiftKey&&e.key.startsWith('Arrow'))select();
+  window.addEventListener('keydown',event=>{
+    if(!event.isTrusted||event.defaultPrevented||!enabled())return;
+    const handled=card?.key(event);
+    if(handled||event.key==='Escape'&&card){
+      if(!handled)close();
+      event.preventDefault();event.stopImmediatePropagation();return;
+    }
+    if(event.key==='Alt'&&!event.repeat&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey){
+      alt=true;aim();
+    }
+  },{signal,capture:true});
+  window.addEventListener('keyup',event=>{
+    if(!event.isTrusted||!enabled()||inside(event))return;
+    if(event.key==='Alt'){alt=false;clearTimeout(timer);timer=0;}
+    if(event.key==='Shift'||event.shiftKey&&event.key.startsWith('Arrow'))select();
   },{signal});
   const reset=()=>{alt=false;hovered=null;close();};
   window.addEventListener('blur',reset,{signal});
   window.addEventListener('scroll',reset,{capture:true,passive:true,signal});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)reset();},{signal});
   signal.addEventListener('abort',reset,{once:true});
-  return {close,check};
+  return {close,check,reset,theme:value=>card?.theme(value)};
 };
