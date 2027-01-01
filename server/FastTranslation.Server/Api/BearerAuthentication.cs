@@ -27,6 +27,7 @@ public sealed class BearerAuthenticationHandler(
     public const string UserIdClaim = "sub";
     public const string DeviceIdClaim = "device";
     public const string SessionIdClaim = "sid";
+    internal const string ClientKindClaim = "client_kind";
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
@@ -43,7 +44,7 @@ public sealed class BearerAuthenticationHandler(
         }
 
         // v200: 设备移除与改密必须撤销旧访问令牌，验签后按登录链查询活跃设备。
-        if (principal.SessionId is not { } sessionId || store.FindSessionDevice(principal.UserId, sessionId) is not { } deviceId)
+        if (principal.SessionId is not { } sessionId || store.FindSession(principal.UserId, sessionId) is not { } session)
         {
             return Task.FromResult(AuthenticateResult.Fail("Session is no longer active."));
         }
@@ -51,13 +52,14 @@ public sealed class BearerAuthenticationHandler(
         var claims = new[]
         {
             new Claim(UserIdClaim, principal.UserId.ToString("D")),
-            new Claim(DeviceIdClaim, deviceId.ToString("D")),
+            new Claim(DeviceIdClaim, session.DeviceId.ToString("D")),
             new Claim(SessionIdClaim, sessionId.ToString("D")),
             new Claim("email", principal.Email),
             new Claim("plan", principal.Plan),
         };
 
         var identity = new ClaimsIdentity(claims, BearerScheme.Name);
+        if (session.ClientKind is { } kind) identity.AddClaim(new Claim(ClientKindClaim, kind));
         var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), BearerScheme.Name);
         return Task.FromResult(AuthenticateResult.Success(ticket));
     }
@@ -73,4 +75,7 @@ public static class ClaimsPrincipalExtensions
 
     public static Guid GetSessionId(this ClaimsPrincipal principal)
         => Guid.Parse(principal.FindFirstValue(BearerAuthenticationHandler.SessionIdClaim)!);
+
+    internal static string? GetClientKind(this ClaimsPrincipal principal)
+        => principal.FindFirstValue(BearerAuthenticationHandler.ClientKindClaim);
 }

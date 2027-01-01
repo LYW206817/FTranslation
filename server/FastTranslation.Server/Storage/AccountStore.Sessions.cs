@@ -5,6 +5,9 @@ namespace FastTranslation.Server.Storage;
 /// <summary>一条 refresh token 属于哪个账号、哪台设备（旧令牌没有设备）。</summary>
 public sealed record RefreshTokenOwner(Guid UserId, Guid? DeviceId, Guid? SessionId);
 
+/// <summary>改密时重新发令牌应继承端来源，只有主动注册和登录才计入登录次数。</summary>
+public enum SessionEntry { Login, Register, PasswordChange }
+
 /// <summary>验证码的用途、尝试次数与有效期，时间戳以 Unix 秒计。</summary>
 public sealed record VerificationRecord(string CodeHash, long ExpiresAt, int Attempts, long LastSentAt, string Purpose);
 
@@ -29,14 +32,18 @@ public sealed partial class AccountStore
     }
 
     /// <summary>仅为仍有效的账号、密码与设备创建登录链。</summary>
-    public bool CreateSession(UserRecord user, Guid deviceId, Guid sessionId, string tokenHash, long expiresAt)
+    public bool CreateSession(UserRecord user, Guid deviceId, Guid sessionId, string tokenHash, long expiresAt,
+        string? clientKind = null, SessionEntry entry = SessionEntry.Login)
     {
         using var connection = database.Open();
+        using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        var now = database.NowUnix;
         // 登录校验后的并发改密或移除设备不能拿着旧快照创建有效会话。
         command.CommandText = """
-            INSERT INTO refresh_tokens (id, user_id, device_id, session_id, token_hash, created_at, expires_at)
-            SELECT $id, u.id, d.id, $session, $hash, $now, $expires
+            INSERT INTO refresh_tokens (id, user_id, device_id, session_id, token_hash, created_at, expires_at, client_kind)
+            SELECT $id, u.id, d.id, $session, $hash, $now, $expires, $kind
             FROM users u JOIN devices d ON d.user_id = u.id
             WHERE u.id = $user AND d.id = $device AND u.disabled = 0 AND d.deleted_at IS NULL
               AND u.password_hash = $password
@@ -45,20 +52,29 @@ public sealed partial class AccountStore
         command.Parameters.AddWithValue("$user", user.Id.ToString("D"));
         command.Parameters.AddWithValue("$device", deviceId.ToString("D"));
         command.Parameters.AddWithValue("$session", sessionId.ToString("D"));
+        command.Parameters.AddWithValue("$kind", (object?)clientKind ?? DBNull.Value);
         command.Parameters.AddWithValue("$hash", tokenHash);
-        command.Parameters.AddWithValue("$now", database.NowUnix);
+        command.Parameters.AddWithValue("$now", now);
         command.Parameters.AddWithValue("$expires", expiresAt);
         command.Parameters.AddWithValue("$password", user.PasswordHash);
-        return command.ExecuteNonQuery() == 1;
+        if (command.ExecuteNonQuery() != 1) return false;
+        if (clientKind == ExtensionStatsStore.ClientKind && entry != SessionEntry.PasswordChange)
+            ExtensionStatsStore.RecordLogin(command, user.Id, now, entry == SessionEntry.Register);
+        transaction.Commit();
+        return true;
     }
 
     /// <summary>返回这条登录链当前绑定的有效设备。</summary>
     public Guid? FindSessionDevice(Guid userId, Guid sessionId)
+        => FindSession(userId, sessionId)?.DeviceId;
+
+    // 设备和端来源都取自同一个仍有效的会话，避免同一指纹或用户在多个端登录时串账。
+    internal (Guid DeviceId, string? ClientKind)? FindSession(Guid userId, Guid sessionId)
     {
         using var connection = database.Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT d.id FROM refresh_tokens r JOIN devices d ON d.id = r.device_id
+            SELECT d.id, r.client_kind FROM refresh_tokens r JOIN devices d ON d.id = r.device_id
             JOIN users u ON u.id = r.user_id
             WHERE r.session_id = $session AND u.id = $user AND r.revoked_at IS NULL
               AND r.expires_at > $now AND u.disabled = 0 AND d.deleted_at IS NULL
@@ -66,7 +82,9 @@ public sealed partial class AccountStore
         command.Parameters.AddWithValue("$user", userId.ToString("D"));
         command.Parameters.AddWithValue("$session", sessionId.ToString("D"));
         command.Parameters.AddWithValue("$now", database.NowUnix);
-        return Guid.TryParse(command.ExecuteScalar() as string, out var deviceId) ? deviceId : null;
+        using var reader = command.ExecuteReader();
+        if (!reader.Read() || !Guid.TryParse(reader.GetString(0), out var deviceId)) return null;
+        return (deviceId, reader.IsDBNull(1) ? null : reader.GetString(1));
     }
 
     /// <summary>一次性消费刷新令牌。</summary>
@@ -188,8 +206,8 @@ public sealed partial class AccountStore
             replace.Transaction = transaction;
             // v200: 设备移除或改密必须排在整个轮换前或后，否则会漏掉尚未写入的替代凭据。
             replace.CommandText = """
-                INSERT INTO refresh_tokens (id, user_id, device_id, session_id, token_hash, created_at, expires_at)
-                SELECT $id, user_id, device_id, session_id, $newHash, $now, $expires
+                INSERT INTO refresh_tokens (id, user_id, device_id, session_id, token_hash, created_at, expires_at, client_kind)
+                SELECT $id, user_id, device_id, session_id, $newHash, $now, $expires, client_kind
                 FROM refresh_tokens WHERE token_hash = $oldHash
                 """;
             replace.Parameters.AddWithValue("$id", Guid.NewGuid().ToString("D"));

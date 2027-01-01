@@ -6,9 +6,11 @@ namespace FastTranslation.Server.Api;
 /// 传输契约。字段名在传输层为 camelCase（默认 JSON 策略），它们是
 /// 与 WPF 客户端之间的契约——重命名其中任何一个都会破坏客户端。
 /// </summary>
-public sealed record RegisterRequest(string Email, string Password, string? Code, string? DeviceFingerprint, string? DeviceName);
+public sealed record RegisterRequest(string Email, string Password, string? Code, string? DeviceFingerprint,
+    string? DeviceName, string? ClientKind = null);
 
-public sealed record LoginRequest(string Email, string Password, string? DeviceFingerprint, string? DeviceName);
+public sealed record LoginRequest(string Email, string Password, string? DeviceFingerprint, string? DeviceName,
+    string? ClientKind = null);
 
 public sealed record RefreshRequest(string RefreshToken);
 
