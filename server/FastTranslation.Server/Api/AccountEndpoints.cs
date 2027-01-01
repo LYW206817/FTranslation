@@ -22,6 +22,9 @@ public static class AccountEndpoints
             return Results.NoContent();
         });
         group.MapGet("/usage", Usage);
+        group.MapPost("/extension-events", ExtensionStats.TrackAsync)
+            .RequireRateLimiting(RateLimiting.ExtensionPolicy)
+            .WithMetadata(new RequestSizeLimitAttribute(ExtensionStats.MaxEventBytes));
         group.MapGet("/devices", ListDevices);
         group.MapPost("/devices", RegisterDevice);
         group.MapDelete("/devices/{id:guid}", RemoveDevice);

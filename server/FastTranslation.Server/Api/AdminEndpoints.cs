@@ -24,6 +24,7 @@ public static class AdminEndpoints
         group.MapGet("/metrics", Metrics).AddEndpointFilter(RequireAdminToken);
         group.MapGet("/overview", AdminOverview.Get).AddEndpointFilter(RequireAdminToken);
         group.MapGet("/site-stats", SiteStats.Report).AddEndpointFilter(RequireAdminToken);
+        group.MapGet("/extension-stats", ExtensionStats.Report).AddEndpointFilter(RequireAdminToken);
         group.MapGet("/growth", DistributionStats.Report).AddEndpointFilter(RequireAdminToken);
         group.MapPost("/distribution/cdn", DistributionStats.Import)
             .WithMetadata(new RequestSizeLimitAttribute(32 * 1024))

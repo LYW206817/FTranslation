@@ -13,6 +13,7 @@ public static class RateLimiting
 
     public const string AuthPolicy = "auth";
     public const string SitePolicy = "site";
+    public const string ExtensionPolicy = "extension";
     public const string DistributionPolicy = "distribution";
     public const string AdminPolicy = "admin";
     public const string AdminPresencePolicy = "admin-presence";
@@ -35,6 +36,7 @@ public static class RateLimiting
             options.AddPolicy(AdminPolicy, AdminPartition);
             // 官网匿名事件单独限流，避免频繁刷新占用登录或管理操作的配额。
             options.AddPolicy(SitePolicy, context => IpPartition(context, SiteRequestsPerMinute));
+            options.AddPolicy(ExtensionPolicy, context => IpPartition(context, SiteRequestsPerMinute));
             options.AddPolicy(DistributionPolicy, context => IpPartition(context, SiteRequestsPerMinute));
             // v225：自动人数轮询仍按 IP 限流，但不能用掉查询账号和处理订单的额度。
             options.AddPolicy(AdminPresencePolicy, AdminPartition);
