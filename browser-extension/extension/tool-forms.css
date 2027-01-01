@@ -15,6 +15,7 @@
   display:flex;align-items:center;justify-content:space-between;gap:8px;
 }
 .term-settings,.direction-row {margin:18px 0}
+#pageFloat .direction-row select {width:120px}
 .tool-content :is(.term-settings,.direction-row) {margin:12px 0}
 :is(#pageFloat,#glossary) .form-actions {justify-content:flex-end;flex-wrap:wrap;margin-top:14px}
 :is(#pageFloat,#glossary) button {min-height:var(--control);padding:7px 14px;font-size:inherit;line-height:1.35;font-weight:550}
@@ -63,10 +64,13 @@
 .demo-article i:first-child {height:9px;width:44%;margin-bottom:16px;background:var(--muted);opacity:.64}
 .demo-article i:last-child {width:72%}
 .floating-example span {
-  position:absolute;right:8%;display:grid;place-items:center;
-  width:40px;height:40px;background:#155e57;color:white;border-radius:50%;font:bold 15px system-ui;
-  border:1px solid #ffffffca;box-shadow:0 3px 12px #0a473935
+  position:absolute;right:0;top:clamp(24px,var(--float-y,45%),100% - 24px);
+  transform:translateY(-50%);display:grid;place-items:center;
+  width:42px;height:38px;background:#fff;border-radius:20px 0 0 20px;
+  border:1px solid #1027561a;border-right:0;box-shadow:0 3px 14px #101e3b24,0 1px 3px #101e3b15
 }
+.floating-example[data-edge=left] span {left:0;right:auto;border:1px solid #1027561a;border-left:0;border-radius:0 20px 20px 0}
+.floating-example img {width:58%;height:auto}
 #pageFloat.is-on .floating-example {background:var(--wash)}
 #pageFloat .commit {margin-top:18px}
 #pageFloat .commit[aria-pressed=true] {background:var(--soft);color:var(--action)}
@@ -75,7 +79,7 @@
 .tool-content .demo-article {padding:12px 18px}
 .tool-content .demo-article i {height:5px;margin-bottom:8px}
 .tool-content .demo-article i:first-child {height:7px;margin-bottom:13px}
-.tool-content .floating-example span {width:34px;height:34px;font-size:12px}
+.tool-content .floating-example span {width:38px;height:34px}
 .tool-content #floatEnable {width:100%;min-height:40px}
 @media (pointer:coarse){
   :is(#pageFloat,#glossary) {--control:44px!important}
