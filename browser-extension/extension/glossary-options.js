@@ -4,7 +4,7 @@
   const root=document.getElementById('glossary');
   const compact=document.body.dataset.surface==='popup';
   const $=id=>document.getElementById(id);
-  const send=(op,data={})=>chrome.runtime.sendMessage({op,...data});
+  const send=(op,data={})=>chrome.runtime.sendMessage({op,generation:FTToolSession.generation,...data});
   // 模板只包含本地结构，词条及提示一律使用 value 或 textContent。
   root.innerHTML=`
     <p class="tool-lead" id="glossaryHelp">翻译网页或划词时，自动匹配句中的术语。</p>
@@ -223,5 +223,4 @@
     return loading;
   }
   globalThis.FTTerms={load,pending};
-  if(!compact)void load();
 })();

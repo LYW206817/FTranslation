@@ -1,0 +1,116 @@
+/* 选项页使用与账号中心相同的控件、分组和主题。 */
+#localStatus {font-size:13px;color:var(--muted);text-align:right}
+#settingError {
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  margin-bottom:16px;padding:8px 12px 8px 16px;background:var(--paper);
+  border:1px solid var(--line);border-radius:12px;color:var(--danger);font-size:14px;
+}
+#settingError button {flex:none;color:var(--action)}
+.pref-block {border-radius:16px;background:var(--paper);border:1px solid var(--line);padding:0 24px}
+.pref-intro,.pref-note {font-size:14px;color:var(--muted);line-height:1.7}
+.pref-intro {margin:0 0 16px}
+.pref-note {margin-top:16px}
+.pref-row,.saved-tools,.saved-meta,.provider-name {display:flex;align-items:center;gap:16px}
+.pref-row {min-height:76px;justify-content:space-between;padding:20px 0}
+.pref-row:not(:first-child),#savedRows li+li {border-top:1px solid var(--line)}
+.pref-row h3,.reading-choices strong {display:block;font-weight:580;font-size:16px;line-height:24px}
+.pref-label {min-width:0}
+.pref-label p,.pref-hint {font-size:14px;color:var(--muted);margin-top:4px}
+.pref-hint {margin:-4px 0 16px;color:var(--danger)}
+.pref-block .row-link,.pref-block p a {color:var(--action);font-size:14px}
+.pref-block p a {min-height:0;display:inline;padding:0 3px}
+.pref-block a:hover {text-decoration:underline}
+.pref-block .row-link {flex:none;padding-inline:8px 0;gap:4px}
+.row-link .ticon {width:16px}
+.setting-languages {display:grid;align-items:center;grid-template-columns:1fr 36px 1fr;gap:4px;flex:0 0 332px}
+.setting-languages select {width:100%;font-size:14px;background:var(--quiet);border-color:var(--line)}
+.setting-languages>button {padding:4px;min-height:36px;color:var(--muted)}
+.setting-languages>button .ticon {width:18px}
+.choice-strip {
+  display:flex;align-items:stretch;gap:4px;flex:none;
+  background:var(--quiet);border:1px solid var(--line);border-radius:10px;padding:3px;
+}
+.choice-strip button {
+  font-size:14px;font-weight:500;min-height:34px;padding:4px 16px;gap:6px;
+  color:var(--muted);border-radius:7px;white-space:nowrap;
+}
+.choice-strip button[aria-pressed=true] {
+  background:var(--paper);color:var(--action);font-weight:600;
+  box-shadow:0 1px 3px light-dark(#293c6429,#05112c61),0 0 0 1px var(--line);
+}
+.choice-strip .ticon,.choice-strip img {width:17px;height:17px;flex:none;object-fit:contain}
+#providerChoices .choice-strip .ticon {stroke:none}
+.reading-choices {display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:24px 0}
+.reading-choices button {
+  flex-direction:column;align-items:stretch;justify-content:start;gap:12px;
+  text-align:left;padding:16px;border-radius:12px;border:1px solid var(--stroke);
+}
+.reading-choices strong {display:flex;gap:10px;align-items:center}
+.reading-choices strong::before {
+  content:"";flex:none;width:16px;height:16px;box-sizing:border-box;border-radius:50%;border:1px solid var(--off)
+}
+.reading-choices [aria-pressed=true] {border-color:var(--blue);background:var(--soft)}
+.reading-choices [aria-pressed=true] strong {color:var(--action)}
+.reading-choices [aria-pressed=true] strong::before {border:5px solid var(--blue);background:var(--paper)}
+.reading-choices .example {margin-left:26px;display:grid;gap:4px;align-content:center;font-weight:400;font-size:14px;min-height:48px}
+.example [lang] {color:var(--muted)}
+.provider-name {gap:12px}
+.provider-name>.ticon {color:var(--muted);width:22px;height:22px}
+#providerChoices .pref-label p {max-width:24em}
+#autoVideoSites button,.saved-meta button {color:var(--danger);font-size:14px}
+.pref-empty {text-align:center;padding:40px 0;color:var(--muted);font-size:14px}
+.pref-empty .ticon {color:var(--subtle);width:28px;height:28px;margin:0 auto 12px}
+.pref-empty strong {display:block;font-weight:600;margin-bottom:4px;font-size:16px;color:var(--text)}
+.saved-tools {justify-content:space-between;margin:0 0 16px}
+.saved-tools input {font-size:14px;flex:1;max-width:360px}
+#savedCount,.saved-meta {color:var(--muted);font-size:13px}
+#savedRows {padding:0;list-style:none}
+#savedRows li {padding:16px 0 20px}
+.saved-meta {justify-content:space-between;margin-bottom:4px}
+.saved-meta button {padding:4px 8px}
+.saved-meta button svg {width:16px;height:16px}
+#savedRows p {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}
+#savedRows p+p {margin-top:8px;color:var(--teal)}
+#moreSaved {width:100%;margin-bottom:12px;color:var(--action)}
+#shortcuts kbd {line-height:22px;font-family:inherit;font-size:14px;font-weight:500;color:var(--text);
+  padding:4px 12px;border-radius:8px;border:1px solid var(--line);background:var(--quiet);white-space:nowrap}
+#confirmSetting {width:min(424px,calc(100vw - 32px));max-width:none;background:var(--paper);color:var(--ink);
+  padding:24px;border:1px solid var(--line);border-radius:16px;box-shadow:0 16px 48px #101a3330}
+#confirmSetting::backdrop {background:#10192b66}
+#confirmSetting p {margin:12px 0 24px;font-size:15px;color:var(--text)}
+#confirmSetting form>div {display:flex;justify-content:flex-end;gap:8px}
+#confirmSetting button {min-width:80px}
+#confirmSetting .remove {color:#fff;background:#b2322e}
+#confirmSetting .remove:hover {background:#94241f}
+@media(max-width:1020px) and (min-width:841px),(max-width:680px){
+  .pref-row {flex-wrap:wrap;gap:12px}
+  .pref-row:has(.choice-strip,.setting-languages) {flex-direction:column;align-items:start}
+  .setting-languages {flex-basis:auto;width:100%}
+  .choice-strip {width:100%}
+  .choice-strip button {flex:auto;padding-inline:8px}
+  .reading-choices {gap:12px}
+  .reading-choices .example {margin-left:0}
+}
+@media(max-width:560px) {
+  .pref-block {padding-inline:16px}
+  .pref-row {min-height:64px;padding:16px 0}
+  .pref-label p,.pref-intro,.pref-note {font-size:13px}
+  .pref-row h3,.reading-choices strong {font-size:15px}
+  .reading-choices {padding-block:16px;grid-template-columns:1fr}
+  .reading-choices button {gap:8px;padding:12px}
+  .reading-choices .example {min-height:0;margin-left:26px;font-size:13px}
+  .choice-strip button {padding:4px;gap:4px;min-height:36px}
+  .setting-languages select {padding-inline:8px}
+  .setting-languages {gap:0}
+  .pref-row .row-link {min-height:32px;padding:0}
+  #shortcuts kbd {font-size:13px;padding-inline:8px}
+}
+@media(max-width:380px) {
+  .choice-strip button {font-size:13px}
+  .choice-strip :is(img,.ticon) {display:none}
+  .setting-languages select {font-size:13px;gap:4px}
+  .setting-languages select selectedcontent svg {display:none}
+  #localStatus {max-width:10em;font-size:12px}
+}
+@media(pointer:coarse){.choice-strip button,.setting-languages select {min-height:44px}}
+@media(forced-colors:active){.pref-block button[aria-pressed=true]{outline:2px solid Highlight}}
