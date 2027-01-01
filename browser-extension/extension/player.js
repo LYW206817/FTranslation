@@ -1,27 +1,68 @@
 /* Isolated world. One opt-in video, scoped to the current document. */
 (() => {
   'use strict';
-  const C=FTCore, send=m=>chrome.runtime.sendMessage(m);
+  const C=FTCore, send=C.sendContentMessage;
   const $=(s,root=document)=>root?.querySelector(s);
   const all=(s,root=document)=>[...root.querySelectorAll(s)];
   const B=location.hostname==='www.bilibili.com';
   const TT=location.hostname==='www.tiktok.com'?globalThis.FTTikTok:null;
   const select=B?'#bilibili-player video':'#movie_player video';
   const selector=B?'.bili-subtitle-x-subtitle-panel-major-group .bili-subtitle-x-subtitle-panel-text':'.ytp-caption-segment';
+  const tiktokLiveLine='[class*="DivVideoClosedCaption"]';
+  const tiktokCaption='[data-e2e="video-closed-caption"],'+tiktokLiveLine;
   const View=FTCaptionView,State=FTCaptionState,Timing=FTCaptionTiming;
   function draw(t,line,translation,index){
     if(!line){t.lastPaint=null;t.rolling=null;}
     View.draw(t,line,translation,index);
   }
   const pick=()=>TT?TT.pick():B?all(select).find(v=>!v.closest('.bpx-player-video-ad')):$(select);
+  let popupMedia;
+  function mediaIdentity(){
+    TT?.invalidate();
+    const video=pick();
+    if(!video)return undefined;
+    const source=video.currentSrc, item=TT?.playerId(video);
+    // 推荐流可在同一路由重用播放器。一并核对视频节点、媒体源和条目，只向后台传递随机标识。
+    if(popupMedia?.video!==video||popupMedia.source!==source||popupMedia.item!==item)
+      popupMedia={video,source,item,id:crypto.randomUUID()};
+    return popupMedia.id;
+  }
   const ui=FTVideoUI.controls({get:stats,command});
-  let session=null;
+  const targetLanguage=t=>t.target??C.defaultTarget(t.source);
+  function describedSource(t){
+    if(t.trackLanguage)return t.trackLanguage;
+    if(t.kind!=='native')return '';
+    return C.languageOfTag(t.nativeTrack?.language)||'';
+  }
+  const serviceAuto=t=>t.direct&&t.source==='auto'&&C.isLanguage(t.target)&&!describedSource(t);
+  let session=null,stoppedKey='';
   async function command(m) {
     if (document.hidden || !m.key || m.key!==C.locationKey(location.href) || !pick())return {ok:false,error:'off'};
-    if(m.op==='video-start')return send({...m,display:View.mode});
+    if(m.op==='video-start'||m.op==='video-quick-start')return send({...m,display:View.mode});
     const t=session;
-    if(!t||t.key!==m.key||t.video!==pick())return {ok:false,error:'off'};
-    if(m.op==='video-stop')return send({op:m.op,id:t.id});
+    if(!t&&m.op==='video-quick-stop'){
+      // 总开关可能在播放器领取会话前关闭。保留本次关闭，撤销同页待领取的授权。
+      stoppedKey=m.key;
+      let stopped=false;
+      try{
+        const result=await send({op:'video-stop',key:m.key,quick:true});
+        stopped=!!result?.ok;return result;
+      }finally{if(!stopped&&stoppedKey===m.key)stoppedKey='';}
+    }
+    if(!t||t.key!==m.key)return {ok:false,error:'off'};
+    if(m.op==='video-stop'||m.op==='video-quick-stop'){
+      // 快捷关闭只停止当前页面。播放、切回前台时不重新套用本站自动规则。
+      const quick=m.op==='video-quick-stop';
+      if(quick)stoppedKey=t.key;
+      try{
+        const result=await send({op:'video-stop',id:t.id,quick});
+        if(result?.ok&&t===session)clear(t,false);
+        return result;
+      }finally{
+        if(t===session&&quick)stoppedKey='';
+      }
+    }
+    if(t.video!==pick())return {ok:false,error:'off'};
     if(m.op==='video-provider'&&TT&&t.site&&t.rows.length&&['missing','unreadable'].includes(t.pairState)){
       const r=await send({op:m.op,id:t.id,provider:m.provider});
       if(r?.ok && t===session && !t.closed){
@@ -63,12 +104,17 @@
     return {ok:false,error:'off'};
   }
   async function changeDirection(t,source,detect) {
-    if(t.directionBusy || !['en','zh'].includes(source) || !t.direct&&!t.site)return {ok:false,error:'bad'};
+    if(t.directionBusy || !C.isLanguage(source) || !t.direct&&!t.site)return {ok:false,error:'bad'};
     t.directionBusy=true;cancelBatch(t);
     try{
       const r=await send({op:'video-direction',id:t.id,source,detect});
-      if(!r?.ok || t!==session || t.closed)return {ok:false,error:r?.error||'off'};
+      if(t!==session || t.closed)return {ok:false,error:'off'};
+      if(!r?.ok){
+        if(detect&&r?.error==='video-language-provider')t.rejectedSource=source;
+        return {ok:false,error:r?.error||'off'};
+      }
       if(!detect)t.requested=source;
+      t.rejectedSource='';
       t.source=source;t.generation++;t.cache.clear();t.recent=[];t.next=0;t.lastIndex=-1;
       t.counts.futureReady=0;t.counts.onTime=0;draw(t);
       if(TT && t.ttError==='language'){
@@ -80,12 +126,16 @@
   }
   // Use the current, readable caption. A page event by itself may never authorize a direction.
   function detectLanguage(t,text) {
-    if(t.kind==='catalog')return t.trackLanguage||'';
-    if(TT)return t.trackLanguage||C.language(text||'');
-    if(State.disabled(t.video) && !independent(t))return '';
+    const described=describedSource(t);
+    if(described)return described;
+    if(!TT && State.disabled(t.video) && !independent(t))return '';
     const cue=t.kind==='native'?t.rows[C.find(t.rows,t.video.currentTime)]?.text:'';
     const line=text||cue;
-    return line&&C.isLine(line)?C.language(line):'';
+    if(!line||!C.isLine(line))return '';
+    if(t.requested!=='auto'&&C.matchesSource(line,t.requested))return t.requested;
+    // 没有平台原轨标注时，文字所属的书写系统不足以确定源语种。
+    if(t.direct&&t.requested==='auto'&&C.isLanguage(t.target))return '';
+    return C.language(line);
   }
   function clear(t,notify=true) {
     if (!t || t.closed) return;
@@ -106,6 +156,7 @@
   }
   function resetTrack(t) {
     releasePeer(t);cancelBatch(t);t.generation++;t.rows=[];t.nodes=[];t.cache.clear();t.recent=[];t.speech=false;
+    if(TT){t.tiktokCuePending=false;t.nativeCueProof=null;}
     if(t.partialBatch&&!TT)t.partialBatch={limit:8,healthy:0,single:new Set()};
     t.kind='waiting';t.trackLanguage='';t.lastIndex=-1;t.next=0;t.latest='';t.stable=0;t.lastLineAt=-Infinity;t.confirmedIndex=-1;
     t.counts.rows=0;t.counts.future=0;t.counts.lastEnd=0;
@@ -176,10 +227,10 @@
     t.peerWake=setTimeout(()=>{if(current())tick(t);},delay+2);
     void job.done.then(async data=>{
       if(!data.rows || !current())return;
-      const fresh=await FTTrackSource.inspect(t.id,t.key,t.requested);
+      const fresh=await FTTrackSource.inspect(t.id,t.key,t.requested,t.target);
       if(!current() || !fresh.peer || !FTTrackSource.sameTrack(track,fresh) ||
          !FTTrackSource.sameTrack(peer,fresh.peer))return;
-      const match=FTCaptionPair.align(rows,data.rows,track.lang,track.asr||peer.asr);
+      const match=FTCaptionPair.align(rows,data.rows,track.lang,track.asr||peer.asr,peer.lang);
       if(match.count)t.platform={...match,asr:peer.asr,ready:v.currentTime};
     }).catch(()=>{}).finally(()=>{
       if(job!==t.peerJob)return;
@@ -189,7 +240,8 @@
       if(!t.closed)tick(t);
     });
   }
-  const platformLine=(t,i)=>['catalog','vtt'].includes(t.kind) && t.source===t.trackLanguage && t.platform?.byIndex[i];
+  const platformLine=(t,i)=>!t.visual && ['catalog','vtt'].includes(t.kind) &&
+    t.source===t.trackLanguage && t.platform?.byIndex[i];
   function directLines(t,idx,now,rate,end=0){
     let list=C.directBatch(t.rows,idx,now,rate,t.source,(s,i)=>platformLine(t,i)||t.cache.has(s),end);
     const partial=t.partialBatch;
@@ -260,7 +312,7 @@
       C.locationKey(location.href)===t.key && !State.root(v)?.matches('.ad-showing,.ad-interrupting');
     try{
       const choice=t.requested;
-      const next=await FTTrackSource.inspect(t.id,t.key,choice);
+      const next=await FTTrackSource.inspect(t.id,t.key,choice,t.target);
       if(!current())return;
       const upgrade=t.kind==='catalog';
       if(upgrade && !next.url)return;
@@ -298,7 +350,7 @@
         data=await FTTrackSource.read(next,request.signal);
         if(!current())return;
       }
-      const fresh=await FTTrackSource.inspect(t.id,t.key,choice);
+      const fresh=await FTTrackSource.inspect(t.id,t.key,choice,t.target);
       if(!current()||choice!==t.requested){t.attempted='';return;}
       if(!FTTrackSource.sameTrack(next,fresh)){t.attempted='';if(!upgrade)t.catalogState='';return;}
       if(!data.rows){
@@ -364,7 +416,7 @@
     t.ttWarm?.controller.abort();
     const controller=new AbortController(),promoted=new AbortController(),id=TT.playerId(next);
     const warm={from:v,video:next,id,controller,promoted,ready:false};
-    warm.done=TT.read(t.id,next,t.requested,t.site,controller.signal,true,promoted.signal)
+    warm.done=TT.read(t.id,next,t.requested,t.site,controller.signal,true,promoted.signal,t.target)
       .then(data=>{warm.ready=!!data?.rows?.length;return data;}).catch(()=>null);
     t.ttWarm=warm;
   }
@@ -385,7 +437,7 @@
         if(t.ttWarm===warm)t.ttWarm=null;
       }
       if(!current())return;
-      if(!data?.rows)data=await TT.read(t.id,v,t.requested,t.site,request.signal);
+      if(!data?.rows)data=await TT.read(t.id,v,t.requested,t.site,request.signal,false,undefined,t.target);
       if(!current())return;
       t.trackLanguage=data.lang||'';
       t.ttError=data.error||'';t.ttAvailability=data.availability||'';
@@ -412,7 +464,7 @@
         t.peerJob=job;
         const {rows:paired}=await TT.download(data.target,request.signal);
         if(sameTikTok(t,v) && !t.closed && t.peerJob===job && t.rows===data.rows && !document.hidden){
-          const match=FTCaptionPair.align(data.rows,paired,data.lang);
+          const match=FTCaptionPair.align(data.rows,paired,data.lang,false,t.target);
           if(match.count)t.platform={...match,ready:v.currentTime};
           t.peerJob=null;t.next=0;tick(t);
         }
@@ -430,13 +482,89 @@
       if(!t.closed)tick(t);
     }
   }
-  function nativeLine(t) {
+  function nativeLine(t,ttSelector=tiktokLiveLine) {
     const player=State.root(t.video);
     if(!player)return '';
-    const text=TT?C.clean(t.ttError!=='unsupported' && $('[class*="DivVideoClosedCaption"]',player)?.textContent):
+    const text=TT?(t.ttError==='unsupported'?'':TT.renderedCaption(t.video,player,ttSelector)?.text||''):
       C.clean(all(selector,player).map(e=>e.textContent).join(' '));
     // A login banner is not speech and must never be sent to a translator.
     return C.isLine(text)?text:'';
+  }
+  function tiktokCueRevealed(t,index){
+    const row=t.rows[index],proof=t.nativeCueProof;
+    // 播放器只会隐藏自己已经替换的原句。变化、跳播或换片后让平台重新显示，再读可见文字。
+    if(row&&proof?.row===row&&proof.move===t.move&&proof.generation===t.generation&&proof.caption?.isConnected&&
+       proof.caption.textContent===proof.raw&&t.caption?.hasAttribute('data-ft-native-proof'))return true;
+    const player=row&&State.root(t.video),expected=C.key(row?.text);
+    const native=player&&expected&&t.ttError!=='unsupported'?
+      TT.nativeCueVisibility(t.video,t.trackLanguage||t.source,expected):'absent';
+    if(native==='visible'){
+      t.nativeCueProof={row};
+      return true;
+    }
+    t.nativeCueProof=null;
+    t.caption?.removeAttribute('data-ft-native-proof');
+    if(!player||!expected||t.ttError==='unsupported')return false;
+    // 有原字幕源但这一帧没读到整句时继续等。纯字幕轨的普通模式仍按时码。
+    if(native==='absent'&&!player.querySelector(tiktokCaption))return true;
+    const visible=TT.renderedCaption(t.video,player,tiktokCaption);
+    if(!visible||C.key(visible.text)!==expected)return false;
+    t.nativeCueProof={row,move:t.move,generation:t.generation,caption:visible.caption,raw:visible.caption.textContent};
+    return true;
+  }
+  function visualCrop(t){
+    if(ui.expanded || (window.visualViewport?.scale??1)!==1)return null;
+    const v=t.video,frame=v.getBoundingClientRect();
+    let {x,y,width,height}=frame;
+    const fit=getComputedStyle(v).objectFit;
+    if(v.videoWidth && v.videoHeight && ['contain','scale-down'].includes(fit)){
+      const scale=Math.min(width/v.videoWidth,height/v.videoHeight,fit==='scale-down'?1:Infinity);
+      x+=(width-v.videoWidth*scale)/2;y+=(height-v.videoHeight*scale)/2;
+      width=v.videoWidth*scale;height=v.videoHeight*scale;
+    }
+    // 只交给本机 OCR 可见视频下半部。尺寸改变后，旧截图位置不能用于新画面。
+    const left=Math.max(0,x+width*.06),right=Math.min(innerWidth,x+width*.94);
+    const top=Math.max(0,y+height*.52),bottom=Math.min(innerHeight,y+height*.98);
+    if(right-left<140||bottom-top<48)return null;
+    const box=t.caption?.shadowRoot?.querySelector('.box')?.getBoundingClientRect();
+    if(box?.width && box.height && box.left<right && box.right>left && box.top<bottom && box.bottom>top)return null;
+    return {x:left/innerWidth,y:top/innerHeight,width:(right-left)/innerWidth,height:(bottom-top)/innerHeight};
+  }
+  function loseVisual(t,token){
+    if(!t.visual||t.visual.token!==token)return;
+    t.visual.lost=true;t.visual.cue=null;
+    // 画面识别仍需重新授权，平台字幕应立即恢复。
+    t.caption?.removeAttribute('data-ft-visual-sync');
+    draw(t);
+  }
+  function visualCueRevealed(t,index,clock){
+    const mode=t.visual,v=t.video,row=t.rows[index];
+    if(mode.lost||!row||t.source!=='en'||C.language(row.text)!=='en'||document.hidden){mode.cue=null;return false;}
+    if(mode.cue?.row!==row || mode.cue.move!==t.move || mode.cue.generation!==t.generation){
+      t.visualSeq=(t.visualSeq||0)+1;
+      mode.cue={row,move:t.move,generation:t.generation,seq:t.visualSeq,confirmed:false};
+    }
+    const cue=mode.cue;
+    if(cue.confirmed)return true;
+    // 识别结果只可放行取样时的同一条字幕。移位、换片或重新授权后即使回包也作废。
+    if(mode.busy||clock<mode.next||clock-(t.landAt??-Infinity)<170)return false;
+    const crop=visualCrop(t);
+    if(!crop)return false;
+    const aspect=innerWidth/innerHeight;
+    const cropChanged=previous=>Object.keys(crop).some(key=>Math.abs(crop[key]-previous[key])>.008);
+    if(cue.crop && (cue.aspect!==aspect||cropChanged(cue.crop))){mode.cue=null;return false;}
+    cue.crop=crop;cue.aspect=aspect;
+    mode.next=clock+320;mode.busy=true;
+    void send({op:'visual-sample',id:t.id,token:mode.token,seq:cue.seq,text:row.text,crop,aspect}).then(r=>{
+      if(!r?.confirmed||session!==t||t.closed||mode!==t.visual||mode.cue!==cue||t.video!==v||v.seeking||
+         !sameTikTok(t,v)||document.hidden||cue.move!==t.move||cue.generation!==t.generation||
+         t.rows[C.find(t.rows,v.currentTime)]!==row)return;
+      const currentCrop=visualCrop(t);
+      if(!currentCrop||aspect!==innerWidth/innerHeight||cropChanged(currentCrop))return;
+      cue.confirmed=true;
+      tick(t);
+    }).catch(()=>{}).finally(()=>{mode.busy=false;});
+    return false;
   }
   const similar=Timing.matches;
   function position(t,now,txt) {
@@ -502,7 +630,7 @@
     const positions=lines.map(text=>considered.find(r=>r.text===text));
     t.busy=true;
     const seq=++t.sequence;
-    if(t.direct)t.batch={seq,lines};
+    t.batch={seq,lines,move,scope};
     try {
       const r=await send({op:'translate',id:t.id,lines,seq});
       if (t.closed) return;
@@ -519,7 +647,7 @@
       if (r?.error==='busy') {
         // Respect the remaining provider interval. Do not add another 140 ms when
         // the worker already knows exactly how much time remains.
-        const wait=t.direct&&r.wait>0 ? r.wait+3 : 140;
+        const wait=r.wait>0 ? r.wait+3 : 140;
         t.next=performance.now()+wait;
         return;
       }
@@ -557,7 +685,7 @@
           if(value===null){partial.single.add(s);return;}
           partial.single.delete(s);
         }
-        if (C.language(value)===t.source || !C.key(value) || C.key(s)===C.key(value)) {
+        if (!C.key(value) || C.key(s)===C.key(value) || C.language(value) && !C.matchesSource(value,targetLanguage(t))) {
           cache(t,s,{text:'',ready});n.unusable++;return;
         }
         cache(t,s,{text:value,ready,at:positions[i]?.start,move});
@@ -576,7 +704,7 @@
     const clock=performance.now();
     if(!independent(t) || t.suspended || t.problem || t.retryPaused || t.busy || t.directionBusy ||
        document.hidden || v.paused || v.ended || v.error || !t.caption?.isConnected ||
-       t.source==='auto' || View.mode==='source' || clock<t.next || clock<t.retryAt || clock<t.seekUntil ||
+       t.source==='auto' || t.source===targetLanguage(t) || View.mode==='source' || clock<t.next || clock<t.retryAt || clock<t.seekUntil ||
        clock<t.peerJob?.until ||
        !['waiting','ready'].includes(t.availability) || t.catalogSrc && t.catalogSrc!==v.currentSrc ||
        State.root(v)?.matches('.ad-showing,.ad-interrupting') || pick()!==v)return;
@@ -590,6 +718,7 @@
   function tick(t) {
     const v=t.video;
     if (t.closed || !v || !v.isConnected || t!==session) return;
+    if(TT)t.tiktokCuePending=false;
     if (C.locationKey(location.href)!==t.key) {clear(t);return;}
     if (TT && (!sameTikTok(t,v)||TT.pick()!==v||performance.now()<(t.ttScrollUntil||0))) {draw(t);return;}
     if(t.interruption || State.interruption(v)){draw(t);return;}
@@ -598,7 +727,9 @@
       ['ad','login','playback','fullscreen'].includes(t.availability) ||
       (!B && $('#movie_player.ad-showing,#movie_player.ad-interrupting'))) { draw(t);return; }
     const clock=performance.now(),now=v.currentTime;
-    if (t.nativeLoad || State.disabled(v) && !independent(t) || t.directionBusy || t.source==='auto') {t.latest='';t.active=-1;t.fallback=false;draw(t);return;}
+    if (t.nativeLoad || State.disabled(v) && !independent(t) || t.directionBusy || t.source==='auto'&&!serviceAuto(t)) {
+      t.latest='';t.active=-1;t.fallback=false;draw(t);return;
+    }
     const raw=independent(t)?'':nativeLine(t);
     const txt=t.direct&&!t.rows.length?Timing.rollingLine(t,raw,clock):raw;
     if(t.blocked && txt && txt!==t.blocked) {
@@ -614,27 +745,44 @@
     }
     const landed=t.freshLanding && !t.rows.length;
     const live=idx<0 && t.kind!=='short' && clock-(t.landAt??t.seekAt)>(landed?35:t.direct?140:450) &&
-               !t.blocked && !!txt && C.isLine(txt) && C.language(txt)===t.source;
+               !t.blocked && !!txt && C.isLine(txt) && C.matchesSource(txt,t.source);
     const direct=live && stable;
     const text=idx>=0 ? t.rows[idx].text : direct?txt:'';
     if(live)t.lastLineAt=clock;
     t.active=idx;t.fallback=idx<0 && (direct || t.direct&&!t.rows.length && clock-t.lastLineAt<1100);
     // 同一时间轴里偶尔有一句已是目标语言。只显示该行，不把上一句的译文带过来。
     // 未经独立校验或整轨方向选错时仍按原规则停下，不能据此改向或发送。
-    const lang=text&&C.language(text),asIs=lang&&lang!==t.source;
-    if(asIs && !(independent(t)&&t.trackLanguage===t.source)){draw(t);return;}
+    const lang=text&&C.language(text),asIs=t.source===targetLanguage(t)||lang&&!C.matchesSource(text,t.source);
+    if(asIs && t.source!==targetLanguage(t) && !(independent(t)&&t.trackLanguage===t.source)){draw(t);return;}
+    let revealed=true;
+    if(TT){
+      // 画面同步开启后，时码只用于预译，当前句必须经过画面确认才能上屏。
+      if(t.visual)revealed=visualCueRevealed(t,idx,clock);
+      else if(t.rows.length)revealed=tiktokCueRevealed(t,idx);
+      t.tiktokCuePending=idx>=0&&!revealed;
+    }
     if(t.site){
-      const other=C.find(t.paired,now);
       if (idx!==t.lastIndex && idx>=0) t.counts.activations++;
       t.lastIndex=idx;
-      draw(t,text,t.paired[other]?.text,idx);
+      if(revealed&&idx>=0){
+        const row=t.rows[idx],other=t.paired[C.find(t.paired,now)];
+        const boundary=Math.min(row.end,t.rows[idx+1]?.start??Infinity);
+        const aligned=other&&other.start>=row.start-.35&&other.end<=boundary+.2;
+        if(aligned&&!t.pairReported){
+          t.pairReported=true;
+          void send({op:'account-pair',id:t.id,success:true,ms:performance.now()-t.born});
+        }
+        draw(t,text,aligned?other.text:undefined,idx);
+      }
+      else draw(t);
       return;
     }
     const reused=idx>=0 && !asIs && platformLine(t,idx);
     // 在线结果已显示时，迟到的译轨从下一句或再次定位开始用，避免同一句换两次译法。
     const keep=reused && t.lastPaint?.index===idx && t.lastPaint.source===text && t.lastPaint.target;
     const result=reused?{text:keep||reused,ready:t.platform.ready}:text&&!asIs?t.cache.get(text):null;
-    if(t.direct){
+    if(!revealed)draw(t);
+    else if(t.direct){
       const cached=asIs?null:live?Timing.currentTranslation(t,txt,now):
         idx>=0 && t.speech && !result?.text ? Timing.currentTranslation(t,text,now) : null;
       const current=cached?.line || text || (live&&!t.rows.length?txt:'');
@@ -653,7 +801,7 @@
         }
       }
     }
-    if (View.mode==='source' || t.problem || t.retryPaused || t.busy || document.hidden || clock<t.next || clock<t.retryAt ||
+    if (View.mode==='source' || t.source===targetLanguage(t) || t.problem || t.retryPaused || t.busy || document.hidden || clock<t.next || clock<t.retryAt ||
         clock<t.peerJob?.until ||
         (independent(t)?clock<t.seekUntil:clock-t.seekAt<(landed?45:200))) return;
     if(v.paused && (result||t.automatic||t.fromPlayer||t.retrying))return;
@@ -765,7 +913,16 @@
   }
   function update(t) {
     if (t.closed) return;
-    if (!chrome.runtime?.id || C.locationKey(location.href)!==t.key || Date.now()>=t.until || performance.now()-t.born>30*60000) {clear(t);return;}
+    const expired=t.until!==undefined&&(Date.now()>=t.until||performance.now()>=t.deadline);
+    if(!chrome.runtime?.id){clear(t,false);return;}
+    if(C.locationKey(location.href)!==t.key||expired){clear(t);return;}
+    const visual=t.visual,clock=performance.now();
+    if(visual&&!visual.lost&&!document.hidden&&clock>=visual.heartbeat){
+      visual.heartbeat=clock+1200;
+      void send({op:'visual-heartbeat',id:t.id,token:visual.token}).then(r=>{
+        if(!r?.ok && clock-visual.started>4500)loseVisual(t,visual.token);
+      }).catch(()=>{if(clock-visual.started>4500)loseVisual(t,visual.token);});
+    }
     const v=pick();
     if (!v) {draw(t);ui.sync(null);return;}
     const interruption=State.interruption(v);
@@ -800,7 +957,7 @@
     const reliable=independent(t)||TT||performance.now()-t.born>800&&t.catalogState!=='loading';
     const warming=independent(t) && !v.paused && !document.hidden && v.readyState>=1 &&
       t.availability==='waiting' && !v.ended && !v.error && !!State.surface(v);
-    if(automatic&&reliable&&!t.directionBusy&&(['ready','language'].includes(t.availability)||warming)&&
+    if(automatic&&t.detected!==t.rejectedSource&&reliable&&!t.directionBusy&&(['ready','language'].includes(t.availability)||warming)&&
        !t.suspended&&performance.now()>=(t.nextDetection||0)){
       t.nextDetection=performance.now()+(TT?250:1600);
       void changeDirection(t,t.detected,true);
@@ -808,12 +965,15 @@
     if(!suspended && t.suspended){
       resetTrack(t);t.paired=[];t.blocked='';t.active=-1;t.fallback=false;
     }
-    if (!TT && (!t.observer || !t.anchor?.isConnected)) {
-      const anchor=$(B?'.bpx-player-subtitle-wrap':'.ytp-caption-window-container');
+    if (!t.observer || !t.anchor?.isConnected) {
+      const anchor=TT?$(tiktokCaption,State.root(v)):$(B?'.bpx-player-subtitle-wrap':'.ytp-caption-window-container');
       if (anchor) {
         t.observer?.disconnect(); t.anchor=anchor;
         t.observer=new MutationObserver(()=>tick(t));
-        t.observer.observe(anchor,{subtree:true,childList:true,characterData:true});
+        const changes={subtree:true,childList:true,characterData:true};
+        if(TT){changes.attributes=true;changes.attributeFilter=['class','hidden','style'];}
+        t.observer.observe(anchor,changes);
+        if(TT&&anchor.parentElement)t.observer.observe(anchor.parentElement,{childList:true});
       }
     }
     tick(t);
@@ -822,25 +982,33 @@
   function stats() {
     const t=session;
     if (!t) return {active:false};
-    return {active:true,provider:t.provider,automatic:t.automatic,always:t.always,kind:t.fallback?'line':t.kind,source:t.source,site:t.site,targetRows:t.paired.length,error:t.problem||(t.retryPaused?'retry-paused':'')||(t.rows.length||t.fallback?'':t.ttError)||'',format:t.format,...t.counts,
+    const languageError=t.rejectedSource&&t.rejectedSource===t.detected?'video-language-provider':'';
+    return {active:true,provider:t.provider,automatic:t.automatic,always:t.always,kind:t.fallback?'line':t.kind,source:t.source,target:targetLanguage(t),targetExplicit:t.target!==undefined,site:t.site,targetRows:t.paired.length,error:t.problem||languageError||(t.retryPaused?'retry-paused':'')||(t.rows.length||t.fallback?'':t.ttError)||'',format:t.format,...t.counts,
             availability:t.availability,discovery:t.catalogState||t.ttAvailability||'',detected:t.detected,display:View.mode,paused:!!t.video?.paused,
             trackVia:t.trackVia||'',trackFailure:t.trackFailure||'',trackPrefetched:t.trackPrefetched||'',pairState:t.pairState,
             trackHeadersMs:t.trackHeadersMs||0,trackNetworkMs:t.trackNetworkMs||0,
             canOpenTranscript:!!transcriptButton(t),canLoadNative:!!canLoadNative(t),retrying:t.retrying,
             trackLocale:t.kind==='catalog'?t.trackInfo:'',machine:t.kind==='catalog'&&t.machine,
             platformRows:t.platform?.count||0,platformAuto:!!t.platform?.asr,checkingPeer:!!t.peerJob,
-            visible:t.shown||false,index:t.active,painted:t.painted,busy:t.busy,cache:t.cache.size};
+            visible:t.shown||false,index:t.active,painted:t.painted,busy:t.busy,cache:t.cache.size,visualSync:!!t.visual,
+            tiktokCuePending:!!t.tiktokCuePending};
   }
   let claiming=false;
   async function claim() {
     const key=C.locationKey(location.href);
-    if (!key || session || claiming || document.hidden) return;
+    if (!key || stoppedKey===key || session || claiming || document.hidden) return;
+    const media=mediaIdentity();
     let r;claiming=true;
-    try {r=await send({op:'claim',kind:'video',key});}catch{return;}finally{claiming=false;}
-    if (!r?.ok || session || key!==C.locationKey(location.href)) return;
+    try {r=await send({op:'claim',kind:'video',key,media});}catch{return;}finally{claiming=false;}
+    if (!r?.ok || session || stoppedKey===key || key!==C.locationKey(location.href)) return;
+    if(r.media&&r.media!==mediaIdentity()){
+      void send({op:'ended',id:r.id}).catch(()=>{});
+      return;
+    }
     View.display(r.display);
     const direct=['google','microsoft'].includes(r.provider);
-    const t=session={id:r.id,key,requested:r.source,source:r.source,site:!!r.site,provider:r.provider,until:r.until,automatic:!!r.automatic,always:!!r.always,
+    const deadline=r.until===undefined?Infinity:performance.now()+Math.max(0,r.until-Date.now());
+    const t=session={id:r.id,key,requested:r.source,source:r.source,target:r.target,site:!!r.site,provider:r.provider,until:r.until,deadline,automatic:!!r.automatic,always:!!r.always,
       direct,fromPlayer:!!r.fromPlayer,paired:[],born:performance.now(),rows:[],nodes:[],kind:'waiting',
       availability:'waiting',suspended:false,absentSince:null,checkAt:0,recent:[],confirmedIndex:-1,
       partialBatch:direct&&!B?{limit:8,healthy:0,single:new Set()}:null,
@@ -883,7 +1051,7 @@
         t.responseOrder=order;
         const {rows,speech}=Timing.track(FTCaptionData.parse(reply.raw,B));
         if(load){load.accept(reply.url,{rows,speech});return;}
-        if (rows.length && (t.direct || rows.slice(0,10).some(c=>C.language(c.text)===t.source))){
+        if (rows.length && (t.direct || rows.slice(0,10).some(c=>C.matchesSource(c.text,t.source)))){
           use(t,'file',rows,[],speech);
           tick(t);
         }
@@ -892,7 +1060,10 @@
     },{signal});
     window.addEventListener('pagehide',()=>clear(t),{once:true,signal});
     document.addEventListener('visibilitychange',()=>{
-      if(document.hidden){cancelPeer(t);tick(t);}
+      if(document.hidden){
+        if(t.visual){t.visual.cue=null;draw(t);}
+        cancelPeer(t);tick(t);
+      }
       else update(t);
     },{signal});
     if(!TT)document.dispatchEvent(new Event('ft-cc-read-v1'));
@@ -916,12 +1087,46 @@
     t.timer=setInterval(()=>update(t),TT?120:260);update(t);
   }
   chrome.runtime.onMessage.addListener((m,s,reply)=>{
+    if(m.op==='account-ended'&&s.id===chrome.runtime.id){
+      if(session)clear(session);
+      return;
+    }
     if (s.id!==chrome.runtime.id) return;
-    if (m.op==='activate') {reply({ok:true});void claim();}
+    if(m.op==='popup-media')reply({media:mediaIdentity()});
+    else if(m.op==='activate'){
+      if(m.key&&m.key!==C.locationKey(location.href)||m.media&&m.media!==mediaIdentity())
+        return reply({ok:false,error:'page-changed'});
+      stoppedKey='';reply({ok:true});void claim();
+    }
     else if (m.op==='clear') {if(session?.id===m.id) clear(session,false);reply({ok:true});}
+    else if(m.op==='visual-mode'){
+      const t=session;
+      if(!TT||!t||t.id!==m.id||t.closed||!t.direct||t.site||typeof m.enabled!=='boolean'||
+         m.enabled&&(!['auto','en'].includes(t.source)||!t.video||document.hidden||typeof m.token!=='string'||!sameTikTok(t,t.video))){reply({ok:false});return;}
+      const started=performance.now();
+      t.visual=m.enabled?{token:m.token,heartbeat:0,started,next:started+150}:null;
+      t.nativeCueProof=null;
+      if(t.visual)cancelPeer(t);
+      View.move(false);draw(t);View.remove(t);t.next=0;update(t);reply({ok:true});
+    }
+    else if(m.op==='visual-lost'&&session?.id===m.id){loseVisual(session,m.token);reply({ok:true});}
+    else if(m.op==='popup-video-display'||m.op==='popup-video-pause'){
+      if(!session||session.id!==m.id){reply({ok:false,error:'off'});return;}
+      const op=m.op==='popup-video-pause'?'video-quick-stop':'video-display';
+      command({op,key:session.key,display:m.display}).then(reply,()=>reply({ok:false,error:'off'}));
+      return true;
+    }
+    else if(m.op==='video-shortcut'){
+      if(m.deadline!==undefined&&Date.now()>=m.deadline){reply({ok:false,error:'timeout'});return;}
+      ui.sync(pick());
+      ui.shortcut(m.key,m.enabled).then(reply,()=>reply({ok:false,error:'off'}));
+      return true;
+    }
     else if(m.op==='video-valid'){
       const t=session,v=t?.video;
       reply({ok:!!v&&t.id===m.id&&t.batch?.seq===m.seq&&!t.batch.cancelled&&!document.hidden&&
+        (t.direct||t.batch.move===t.move&&t.batch.scope===t.generation&&C.locationKey(location.href)===t.key&&
+          (!TT||sameTikTok(t,v)&&TT.pick()===v))&&
         View.mode!=='source'&&!t.suspended&&!v.ended&&!v.seeking&&
         (!v.paused||!t.automatic&&!t.fromPlayer&&!t.retrying)});
     }
@@ -931,7 +1136,9 @@
   let retry,monitor,priorKey='';
   function refreshUI() {
     if (!chrome.runtime?.id) {
-      clearInterval(monitor);ui.dispose();if(session)clear(session,false);return;
+      clearInterval(monitor);clearTimeout(retry);
+      if(session)clear(session,false);
+      ui.dispose();return;
     }
     if(document.hidden)return;
     const key=C.locationKey(location.href);
@@ -954,6 +1161,7 @@
   });
   window.addEventListener('pageshow',startMonitor);
   function changed() {
+    if(stoppedKey!==C.locationKey(location.href))stoppedKey='';
     if(session && C.locationKey(location.href)!==session.key)clear(session);
     if(session||document.hidden||!C.locationKey(location.href))return;
     clearTimeout(retry);

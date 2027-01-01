@@ -59,36 +59,108 @@
     }catch{return false;}
   }
   const locale=lang=>typeof lang==='string'?lang.toLowerCase().replaceAll('_','-'):'';
-  function choose(list,source,originalLanguage){
+  function choose(list,source,originalLanguage,destination){
     const declared=locale(originalLanguage);
-    const sameLanguage=(item,lang)=>item.lang.split('-')[0]===lang;
-    const preferred=declared?list.filter(c=>sameLanguage(c,declared.split('-')[0])):[];
-    const localeMatch=preferred.find(c=>c.lang===declared);
+    const declaredLanguage=C.languageOfTag(declared);
+    const preferred=declaredLanguage?list.filter(c=>C.languageOfTag(c.lang)===declaredLanguage):[];
+    const localeMatch=declared?list.find(c=>locale(c.lang)===declared):null;
     const original=list.find(c=>c.original)||localeMatch||(preferred.length===1?preferred[0]:null)||
       (list.length===1?list[0]:null);
     if(!original)return {};
-    const lang=original.lang.split('-')[0];
-    if(!['en','zh'].includes(lang))return {unsupported:true};
-    if(source!=='auto' && lang!==source)return {wrong:true,lang};
-    const dest=lang==='en'?'zh':'en';
-    const targets=list.filter(c=>c.url!==original.url && c.lang.split('-')[0]===dest);
-    const target=targets.find(c=>c.lang===(dest==='zh'?'zh-hans':'en'))||targets[0];
+    const lang=C.languageOfTag(original.lang);
+    if(!lang)return {unsupported:true};
+    if(source!=='auto' && lang!==C.languageOfTag(source))return {wrong:true,lang};
+    const dest=destination===undefined?C.defaultTarget(lang):C.languageOfTag(destination);
+    const targets=list.filter(c=>dest!==lang && c.url!==original.url && C.languageOfTag(c.lang)===dest);
+    const target=targets.find(c=>locale(c.lang)===(dest==='zh'?'zh-hans':locale(dest)))||targets[0];
     return {original,target,lang};
   }
   const parse=FTCaptionData.vtt;
+  const captionKinds=new Set(['subtitles','captions']);
+  const cueText=cue=>C.clean(cue.getCueAsHTML?.().textContent??cue.text);
   function native(v,source){
     for(const track of v.textTracks||[]){
-      const lang=track.language.toLowerCase().split(/[-_]/)[0];
-      if(!['subtitles','captions'].includes(track.kind) || !track.cues?.length || track.cues.length>15000 ||
-         !['en','zh'].includes(lang) || source!=='auto' && source!==lang)continue;
-      const rows=C.normalize(Array.from(track.cues,cue=>[cue.startTime,cue.endTime,cue.text]));
+      const lang=C.languageOfTag(track.language);
+      if(!captionKinds.has(track.kind) || !track.cues?.length || track.cues.length>15000 ||
+         !C.isLanguage(lang) || source!=='auto' && source!==lang)continue;
+      const rows=C.normalize(Array.from(track.cues,cue=>[cue.startTime,cue.endTime,cueText(cue)]));
       if(rows.length)return {rows,paired:[],lang,via:'native-track'};
     }
+  }
+  function nativeCueVisibility(video,language,expected){
+    let pending=false;
+    for(const track of video.textTracks||[]){
+      if(!captionKinds.has(track.kind)||track.mode==='disabled'||C.languageOfTag(track.language)!==language)continue;
+      pending=true;
+      if(track.mode!=='showing')continue;
+      for(const cue of track.activeCues||[]){
+        if(typeof cue.text!=='string'||C.key(cueText(cue))!==expected)continue;
+        const now=video.currentTime;
+        if(now<cue.startTime||now>=cue.endTime)continue;
+        // WebVTT 的 activeCues 可提前包含后面的词，行内时码到齐才确认整条。
+        const stamps=cue.text.matchAll(/<((?:\d{2,}:)?[0-5]\d:[0-5]\d\.\d{3})>/g);
+        if(Array.from(stamps,([,stamp])=>stamp.split(':').reduce((seconds,part)=>seconds*60+Number(part),0))
+          .every(at=>at<=now))return 'visible';
+      }
+    }
+    return pending?'pending':'absent';
+  }
+
+  // Range 测到的是文字布局，祖先的滚动区、裁剪和遮罩可能只露出其中一部分。
+  function clipBounds(node,initial,cache){
+    if(!node)return initial;
+    if(cache.has(node))return cache.get(node);
+    const outer=clipBounds(node.parentElement,initial,cache);
+    const style=getComputedStyle(node);
+    let box=null;
+    if(outer&&style.clipPath==='none'&&style.maskImage==='none'&&style.clip==='auto'){
+      const paint=/(?:^| )(?:paint|strict|content)(?: |$)/.test(style.contain);
+      const clipX=paint||style.overflowX!=='visible';
+      const clipY=paint||style.overflowY!=='visible';
+      box=outer;
+      if((clipX||clipY)&&node.getClientRects().length){
+        const r=node.getBoundingClientRect();
+        const sx=node.offsetWidth?r.width/node.offsetWidth:1;
+        const sy=node.offsetHeight?r.height/node.offsetHeight:1;
+        const left=r.left+node.clientLeft*sx,top=r.top+node.clientTop*sy;
+        box={
+          left:clipX?Math.max(outer.left,left):outer.left,
+          right:clipX?Math.min(outer.right,left+node.clientWidth*sx):outer.right,
+          top:clipY?Math.max(outer.top,top):outer.top,
+          bottom:clipY?Math.min(outer.bottom,top+node.clientHeight*sy):outer.bottom
+        };
+      }
+    }
+    cache.set(node,box);
+    return box;
+  }
+  function renderedCaption(video,player,selector){
+    const frame=video.getBoundingClientRect(),range=document.createRange();
+    const initial={left:Math.max(0,frame.left),right:Math.min(innerWidth,frame.right),
+      top:Math.max(0,frame.top),bottom:Math.min(innerHeight,frame.bottom)};
+    const clips=new Map();
+    for(const caption of Array.from(player.querySelectorAll(selector)).slice(0,8)){
+      if(!caption.textContent||caption.textContent.length>520)continue;
+      const walker=document.createTreeWalker(caption,NodeFilter.SHOW_TEXT),visible=[];
+      for(let i=0,node;(node=walker.nextNode())&&i<96;i++){
+        const parent=node.parentElement;
+        if(!node.textContent.trim()||!parent?.checkVisibility({opacityProperty:true,visibilityProperty:true}))continue;
+        const bounds=clipBounds(parent,initial,clips);
+        if(!bounds||/^rgba\(.*?,\s*0\)$/.test(getComputedStyle(parent).webkitTextFillColor))continue;
+        range.selectNodeContents(node);
+        const rects=Array.from(range.getClientRects()).filter(rect=>rect.width>0&&rect.height>0);
+        if(rects.length&&rects.every(rect=>rect.left>=bounds.left-.5&&rect.right<=bounds.right+.5&&
+          rect.top>=bounds.top-.5&&rect.bottom<=bounds.bottom+.5))visible.push(node.textContent);
+      }
+      const text=C.clean(visible.join(' '));
+      if(text)return {text,caption};
+    }
+    return null;
   }
   async function catalog(runId,v,src,id){
     const index=Array.prototype.indexOf.call(document.querySelectorAll('video'),v);
     if(index<0 || index>4095)return null;
-    const reply=await chrome.runtime.sendMessage({op:'tiktok-catalog',id:runId,index,src});
+    const reply=await C.sendContentMessage({op:'tiktok-catalog',id:runId,index,src});
     const data=reply?.ok?reply.catalog:null;
     if(!/^[0-9]{12,24}$/.test(data?.id) || id && data.id!==id ||
        !Array.isArray(data.list) || data.list.length>50)return null;
@@ -172,7 +244,7 @@
     try{return await Promise.race([coldRead(desc,lifetime,nearby,promoted),fromSite]);}
     finally{clearTimeout(timer);reader.abort();}
   }
-  async function read(runId,v,source,site,signal,nearby=false,promoted){
+  async function read(runId,v,source,site,signal,nearby=false,promoted,destination){
     const path=route(),src=media(v),domId=playerId(v);
     const id=path==='feed'?domId:path;
     const current=()=>!signal.aborted && route()===path && v.isConnected && domId===playerId(v) &&
@@ -181,7 +253,7 @@
     const data=await inspect();
     if(!current())return {error:'changed'};
     const availability=!data?'unknown':data.unlisted?'unlisted':data.empty?'absent':data.list.length?'available':'unsupported';
-    const {original,target,wrong,lang,unsupported}=choose(data?.list||[],source,data?.originalLanguage);
+    const {original,target,wrong,lang,unsupported}=choose(data?.list||[],source,data?.originalLanguage,destination);
     if(wrong)return {error:'language',lang};
     if(!original)return (!site&&!nearby&&native(v,source)) ||
       {error:unsupported||availability==='unsupported'?'unsupported':'no-track',availability};
@@ -190,7 +262,7 @@
     const primary=await readPrimary(original,inspect,current,signal,nearby,promoted);
     if(!current())return {error:'changed'};
     if(!primary.rows.length)return (!site&&!nearby&&native(v,source)) || {error:'track-read',lang,failure:primary.failure};
-    return {rows:primary.rows,lang,id:data.id,target,pendingTarget,via:primary.via,
+    return {rows:primary.rows,lang,id:data.id,target,destination,pendingTarget,via:primary.via,
       headersMs:primary.headersMs||0,networkMs:primary.networkMs||0};
   }
   function waitForCatalog(delay,signal){
@@ -214,10 +286,11 @@
       if(!current())return {failure:'cancelled'};
       const next=await catalog(runId,v,media(v),data.id);
       if(!current())return {failure:'cancelled'};
-      const {target}=choose(next?.list||[],data.lang,next?.originalLanguage);
+      const {target}=choose(next?.list||[],data.lang,next?.originalLanguage,data.destination);
       if(target)return download(target,signal);
     }
     return {failure:'no-pair'};
   }
-  globalThis.FTTikTok=Object.freeze({pick,cardOf,playerId,media,invalidate,adjacent,read,readPair,download,choose,parse,permitted});
+  globalThis.FTTikTok=Object.freeze({pick,cardOf,playerId,media,invalidate,adjacent,read,readPair,download,choose,parse,permitted,
+    renderedCaption,nativeCueVisibility});
 })();

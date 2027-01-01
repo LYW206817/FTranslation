@@ -24,11 +24,11 @@
       const preferred=audio?.defaultCaptionTrackIndex ?? audio?.captionTrackIndices?.[0];
       let playing;
       try{playing=player.getAudioTrack?.();}catch{}
-      const audioLang=[playing?.languageCode,playing?.id,audio?.audioTrackId,data.videoDetails.defaultAudioLanguage]
-        .map(s=>cut(s).split('.')[0]).find(s=>/^(en|zh)(?:[-_][a-z0-9]{2,8})*$/i.test(s));
-      return {id,audioLang,tracks:caps.captionTracks.slice(0,64).map((q,i)=>({
+      const audioLanguages=[playing?.languageCode,playing?.id,audio?.audioTrackId,data.videoDetails.defaultAudioLanguage]
+        .map(s=>cut(s).split('.')[0]).filter(s=>/^[a-z]{2,3}(?:[-_][a-z0-9]{2,8})*$/i.test(s));
+      return {id,audioLanguages,tracks:caps.captionTracks.slice(0,64).map((q,i)=>({
         url:cut(q?.baseUrl,8192),lang:cut(q?.languageCode),asr:q?.kind==='asr',
-        original:i===preferred,
+        preferred:i===preferred,
         // A playable video may declare the language before it supplies a URL.
         listedOnly:actual===id && status==='OK' && (q?.baseUrl==null || q.baseUrl==='')
       }))};

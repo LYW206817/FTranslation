@@ -9,6 +9,46 @@ const tt=global.FTTikTok;
 require('../extension/caption-timing.js');
 const timing=global.FTCaptionTiming;
 require('../extension/track-source.js');
+test('扩展重载时旧页停止消息发送，其他通信错误继续交给调用方',async t=>{
+  const runtime={id:'test',sendMessage:message=>Promise.resolve(message)};
+  t.mock.method(runtime,'sendMessage',runtime.sendMessage);
+  const previous=globalThis.chrome;
+  globalThis.chrome={runtime};
+  try{
+    const message={op:'ended'};
+    assert.equal(await c.sendContentMessage(message),message);
+    assert.equal(runtime.sendMessage.mock.callCount(),1);
+    runtime.id=undefined;
+    assert.deepEqual(await c.sendContentMessage(message),{ok:false,error:'off'});
+    assert.equal(runtime.sendMessage.mock.callCount(),1);
+    runtime.id='test';
+    runtime.sendMessage.mock.mockImplementationOnce(()=>{throw Error('Extension context invalidated.');});
+    assert.deepEqual(await c.sendContentMessage(message),{ok:false,error:'off'});
+    runtime.sendMessage.mock.mockImplementationOnce(()=>Promise.reject(Error('Extension context invalidated.')));
+    assert.deepEqual(await c.sendContentMessage(message),{ok:false,error:'off'});
+    runtime.sendMessage.mock.mockImplementationOnce(()=>Promise.reject(Error('message channel closed')));
+    await assert.rejects(c.sendContentMessage(message),/message channel closed/);
+  }finally{
+    if(previous===undefined)delete globalThis.chrome;
+    else globalThis.chrome=previous;
+  }
+});
+test('译文缓存按条目和原译文长度淘汰，过大的译文可以显示但不存入复用缓存',()=>{
+  const cache=c.translationCache(2,10);
+  cache.set('a','one');
+  cache.set('b','two');
+  assert.equal(cache.get('a'),'one');
+  cache.set('c','tri');
+  assert.equal(cache.has('b'),false);
+  cache.set('a','one two');
+  assert.equal(cache.has('c'),false);
+  assert.equal(cache.units,8);
+  cache.set('long','unrepeatable');
+  assert.equal(cache.has('long'),false);
+  assert.equal(cache.get('a'),'one two');
+  cache.clear();
+  assert.deepEqual([cache.size,cache.units],[0,0]);
+});
 test('自动选轨区分音频和网站字幕偏好，英文原轨、人工字幕与地区版本都保留',()=>{
   const {choose}=global.FTTrackSource;
   const a={lang:'zh',locale:'zh-tw',asr:false},b={lang:'zh',locale:'zh-cn',original:true,asr:false};
@@ -42,7 +82,7 @@ test('视频短暂故障可恢复，退避有界，硬拒绝和格式错误不�
     assert.equal(c.retryDelay(reason,2),1500);
     assert.equal(c.retryDelay(reason,3),0);
   }
-  for(const reason of ['limit','provider-denied','provider-http','format','bad','off','direct-budget'])
+  for(const reason of ['limit','provider-denied','provider-http','format','bad','off'])
     assert.equal(c.retryDelay(reason,1),0);
 });
 test('site, resource path, video, direction and language identify the original track',()=>{
