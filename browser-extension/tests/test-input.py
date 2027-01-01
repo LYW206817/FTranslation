@@ -109,17 +109,18 @@ class Lab:
         popup=public.popup(self.ctx,page,self.worker)
         popup.service('input',provider)
         popup.direction(source)
-        assert popup.press('#inputMode[aria-pressed=false]')
-        self.wait(page,lambda:popup.eval('!lock && !document.querySelector("#inputStatus").hidden'),
+        assert popup.press('#inputMode[aria-checked=false]')
+        self.wait(page,lambda:popup.eval('!lock && !!document.querySelector("#inputMode[aria-checked=true]")'),
                   'popup did not activate: '+str(popup.eval('document.querySelector("#alert").textContent')))
-        assert popup.eval('document.querySelector("#status").textContent')=='当前标签已开启'
+        self.wait(page,lambda:any(g['provider']==provider and g['source']==source for g in self.grants()),
+                  'missing authorized input grant')
         popup.close()
         self.wait(page,lambda:page.evaluate('document.hasFocus()'),'page focus after popup')
 
     def stop(self,page):
         popup=public.popup(self.ctx,page,self.worker)
-        assert popup.press('#inputMode[aria-pressed=true]')
-        self.wait(page,lambda:popup.eval('!lock && document.querySelector("#inputStatus").hidden'),'stop input')
+        assert popup.press('#inputMode[aria-checked=true]')
+        self.wait(page,lambda:popup.eval('!lock && !!document.querySelector("#inputMode[aria-checked=false]")'),'stop input')
         popup.close()
 
     def grants(self):
@@ -149,26 +150,42 @@ def selected(page,selector,value=None,start=0,end=None):
     return node
 
 
-def status(cdp):
+def status(cdp,marker='data-ft-input-preview'):
     tree=cdp.send('DOM.getDocument',{'depth':-1,'pierce':True})['root']
 
     def host(node):
-        if 'data-ft-input-preview' in node.get('attributes',[]):
+        if marker in node.get('attributes',[]):
             return node
         return next((found for ch in node.get('children',[]) if (found:=host(ch))),None)
 
     def content(node):
-        data=[(node['nodeName'],node['nodeId'],node['nodeValue'])]
+        attrs=node.get('attributes',[])
+        props=dict(zip(attrs[::2],attrs[1::2]))
+        if 'hidden' in props:
+            return
+        if node['nodeName']=='BUTTON':
+            key=props.get('data-lang') or props['data-do']
+            buttons[key]=node['nodeId']
+        if node['nodeValue']:
+            data.append(node['nodeValue'])
+        if 'aria-label' in props:
+            data.append(props['aria-label'])
         for key in ('children','shadowRoots'):
             for child in node.get(key,[]):
-                data.extend(content(child))
-        return data
+                content(child)
 
     found=host(tree)
-    if not found:
-        return '',[]
-    data=content(found)
-    return ' '.join(value for _,_,value in data if value),[num for name,num,_ in data if name=='BUTTON']
+    data,buttons=[],{}
+    if found:
+        content(found)
+    return ' '.join(data),buttons
+
+
+def click_card(page,cdp,key,marker='data-ft-input-preview'):
+    _,buttons=status(cdp,marker)
+    assert key in buttons,(key,list(buttons))
+    box=cdp.send('DOM.getBoxModel',{'nodeId':buttons[key]})['model']['content']
+    page.mouse.click((box[0]+box[4])/2,(box[1]+box[5])/2)
 
 
 def assert_view(lab,page,cdp,text):
@@ -206,8 +223,9 @@ def full(ctx,worker,audit):
     page.evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyI',altKey:true,shiftKey:true,bubbles:true}))")
     zero_delta(lab,page,0)
     lab.hold=True
-    page.keyboard.press(SHORTCUT)
-    lab.wait(page,lambda:len(lab.calls)==1,'first draft')
+    with public.d.after_half_hour(worker):
+        page.keyboard.press(SHORTCUT)
+        lab.wait(page,lambda:len(lab.calls)==1,'first draft after half an hour')
     assert lab.calls[0]['text']==chosen and lab.calls[0]['chars']==utf16(chosen)
     assert state(textarea)==[original,start,end,True]
     for _ in range(4):
@@ -236,9 +254,7 @@ def full(ctx,worker,audit):
     native=selected(page,'#native','prefix Public native suffix',7,20)
     page.keyboard.press(SHORTCUT)
     assert_view(lab,page,cdp,'替换选区')
-    _,buttons=status(cdp)
-    box=cdp.send('DOM.getBoxModel',{'nodeId':buttons[0]})['model']['content']
-    page.mouse.click((box[0]+box[4])/2,(box[1]+box[5])/2)
+    click_card(page,cdp,'replace')
     assert state(native)==['prefix 译文🪴 suffix',11,11,True],state(native)
     page.keyboard.press('Control+z')
     assert native.input_value()=='prefix Public native suffix'
@@ -414,6 +430,28 @@ def full(ctx,worker,audit):
     page.keyboard.press(SHORTCUT)
     zero_delta(lab,page,before+1)
     assert not status(cdp)[0]
+    lab.begin(page,'google','zh')
+    long_draft=chinese*130
+    selected(page,'#draft',long_draft)
+    start=len(lab.calls)
+    lab.hold=True
+    page.keyboard.press(SHORTCUT)
+    lab.wait(page,lambda:len(lab.pending)==1,'first long selection batch')
+    lab.pending.pop(0)[0].fulfill(json=['First part'])
+    lab.wait(page,lambda:len(lab.pending)==1,'second long selection batch')
+    lab.pending.pop(0)[0].fulfill(json=[])
+    assert_view(lab,page,cdp,'原文已保留')
+    page.keyboard.press(SHORTCUT)
+    lab.wait(page,lambda:len(lab.pending)==1,'retry failed batch only')
+    lab.pending.pop(0)[0].fulfill(json=['Second part'])
+    assert_view(lab,page,cdp,'First part Second part')
+    lab.hold=False
+    long_calls=lab.calls[start:]
+    assert len(long_calls)==3 and all(call['chars']<=1200 for call in long_calls)
+    assert ''.join(call['text'] for call in long_calls[:2])==long_draft
+    assert long_calls[-1]['text']==long_calls[1]['text']
+    assert textarea.input_value()==long_draft
+    lab.stop(page)
     assert page.evaluate('submissions')==0 and not lab.blocked
     assert audit.ft==audit.violation==0
     return dict(chrome=ctx.browser.version,requests=len(lab.calls),sentUtf16=sum(c['chars'] for c in lab.calls),
@@ -421,7 +459,7 @@ def full(ctx,worker,audit):
                 noRequestCases=['inactive','selection only','script key','rapid duplicate','cancelled preview cache',
                     'ordinary spaces','composition','second tab before consent','same-tab cache',
                     'anchor navigation cache','new SPA route','explicit stop','document reload',*protected,'iframe'],
-                nativeUndo=2,siteSubmits=0,ftRequests=0,unexpectedRequests=0)
+                longDraftBatches=2,longDraftRetryBatches=1,nativeUndo=2,siteSubmits=0,ftRequests=0,unexpectedRequests=0)
 
 
 def main():
