@@ -5,10 +5,9 @@
   // 每个适配器提供 encode(from,to,lines) 和 decode(row,to)，逐行对齐及超时等由公共层处理。
   const adapters = new Map([
     ['microsoft',{
-      chinese:'zh-Hans',
       encode(from,to,lines){
         return {endpoint:'https://edge.microsoft.com/translate/translatetext',
-          query:{from,to,isEnterpriseClient:'false'},contentType:'application/json',body:JSON.stringify(lines)};
+          query:{...(from==='auto'?{}:{from}),to,isEnterpriseClient:'false'},contentType:'application/json',body:JSON.stringify(lines)};
       },
       decode(row,to){
         const item=row?.translations?.[0];
@@ -17,22 +16,27 @@
       }
     }],
     ['google',{
-      chinese:'zh-CN',
       encode(from,to,lines){
         return {endpoint:'https://translate.googleapis.com/translate_a/t',
           query:{client:'ft-translation',dt:'t',sl:from,tl:to},contentType:'application/x-www-form-urlencoded;charset=UTF-8',
           body:new URLSearchParams(lines.map(line=>['q',line]))};
       },
-      decode:row=>row
+      decode(row,to,source){
+        // 自动识别时谷歌为每条译文附带源语种，仍须保留逐条位置对应。
+        if(source==='auto' && Array.isArray(row) && row.length===2 &&
+           typeof row[1]==='string' && /^[a-z]{2,8}(?:-[a-z\d]{1,8})*$/i.test(row[1]))return row[0];
+        return row;
+      }
     }]
   ]);
   const known = name => adapters.has(name);
   const error = code => ({ok:false,error:code});
   // 来源、路径、语言与请求头只由扩展选择。网页无权提供 URL、凭证或代理参数。
-  function build(provider,source,lines) {
-    if (!known(provider) || !['en','zh'].includes(source)) throw new TypeError('provider');
-    const adapter=adapters.get(provider),chinese=adapter.chinese;
-    const from=source==='en'?'en':chinese, to=source==='en'?chinese:'en';
+  function build(provider,source,lines,target) {
+    const pair=FTCore.pair(source,target);
+    if (!known(provider)||!pair||!FTCore.supportsPair(provider,source,target))throw new TypeError('provider or language');
+    const adapter=adapters.get(provider);
+    const from=FTCore.providerLanguage(provider,source,'source'),to=FTCore.providerLanguage(provider,pair.target);
     const {endpoint,query,contentType,body}=adapter.encode(from,to,lines);
     const url=new URL(endpoint);
     url.search=new URLSearchParams(query);
@@ -40,20 +44,21 @@
     return {url:url.href,to,init:{method:'POST',headers,body,cache:'no-store',redirect:'error',
       referrerPolicy:'no-referrer',credentials:'omit'}};
   }
-  function parse(provider,data,count,to,keepAligned=false) {
+  function parse(provider,data,count,to,keepAligned=false,source) {
     if (!known(provider)||!Array.isArray(data)||data.length!==count) return null;
     const adapter=adapters.get(provider);
     const out=data.map(row=>{
-      const value=adapter.decode(row,to);
+      const value=adapter.decode(row,to,source);
       return typeof value==='string' && value.length<=4200 ? FTCore.clean(value)||null : null;
     });
     return (keepAligned?out.some(Boolean):out.every(Boolean))?out:null;
   }
-  async function request(provider,source,lines,signal,timeoutMs=14000,keepAligned=false,recovery=false) {
-    if (!known(provider))return error('bad');
+  async function request(provider,source,lines,signal,timeoutMs=14000,keepAligned=false,recovery=false,target) {
+    if (!known(provider)||!FTCore.pair(source,target))return error('bad');
+    if(!FTCore.supportsPair(provider,source,target))return error('language-provider');
     const started=performance.now();
     try {
-      const {url,to,init}=build(provider,source,lines);
+      const {url,to,init}=build(provider,source,lines,target);
       const deadline=AbortSignal.timeout(timeoutMs);
       const res=await fetch(url,{...init,signal:AbortSignal.any([signal,deadline])});
       if (!res.ok) {
@@ -77,7 +82,7 @@
       }
       try{text+=decoder.decode();}catch{return error('format');}
       let out;
-      try {out=parse(provider,JSON.parse(text),lines.length,to,keepAligned);} catch {}
+      try {out=parse(provider,JSON.parse(text),lines.length,to,keepAligned,source);} catch {}
       if (!out) return error('format');
       return {ok:true,out,ms:Math.round(performance.now()-started),chars:lines.reduce((n,t)=>n+t.length,0),
               inTokens:0,outTokens:0,wrapped:false};
