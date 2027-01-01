@@ -6,9 +6,14 @@
 <link rel="icon" href="icon-32.png">
 <link rel="stylesheet" href="tool-theme.css">
 <link rel="stylesheet" href="tool-shell.css">
+<link rel="stylesheet" href="account-form.css">
+<link rel="stylesheet" href="account.css">
 <link rel="stylesheet" href="tool-forms.css">
 <link rel="stylesheet" href="options.css">
-<title>网页设置 · Fast Translation</title>
+<link rel="stylesheet" href="settings-nav.css">
+<link rel="stylesheet" href="settings.css">
+<link rel="stylesheet" href="tool-picker.css">
+<title>扩展设置 · Fast Translation</title>
 </head>
 <body data-surface="settings">
 <header class="app-bar">
@@ -18,14 +23,122 @@
   </div>
 </header>
 <script src="tool-theme.js"></script>
-<main>
-  <nav aria-label="网页设置">
-    <a href="#sites"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#rules"/></svg>站点规则</a>
-    <a href="#glossary"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#terms"/></svg>固定译法</a>
-    <a href="#pageFloat"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#float"/></svg>网页浮标</a>
-  </nav>
-  <div class="preference-page">
-    <h1 id="panelTitle" tabindex="-1">站点规则</h1>
+<section class="session-gate" id="sessionGate" hidden>
+  <p>登录 Fast Translation 后可管理翻译设置。</p>
+  <a class="commit" href="account.html#login" target="_blank">登录或注册</a>
+</section>
+<main id="center" hidden inert>
+  <aside class="settings-rail"></aside>
+  <div class="preference-page settings-main">
+    <div class="title-line">
+      <h1 id="panelTitle" tabindex="-1">通用设置</h1>
+      <span id="localStatus" role="status" hidden></span>
+    </div>
+    <div id="settingError" role="alert" hidden><span></span><button id="loadSettings" type="button">重新加载</button></div>
+    <section id="general" aria-labelledby="panelTitle" hidden>
+      <div class="account-summary">
+        <div class="account-avatar" aria-hidden="true" id="accountInitial"></div>
+        <div class="account-id"><strong id="accountLabel"></strong><p id="memberPlan"></p></div>
+        <a href="account.html#usage">管理账号<svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#next"/></svg></a>
+      </div>
+      <h2 class="section-caption">通用偏好</h2>
+      <div class="pref-block">
+        <div class="pref-row">
+          <div class="pref-label"><h3>网页翻译语言</h3><p>也可在快捷栏随时调整</p></div>
+          <div class="setting-languages" data-languages="page">
+            <select id="webSource" aria-label="网页原文语言"></select>
+            <button type="button" aria-label="交换网页语言" title="交换语言"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#swap"/></svg></button>
+            <select id="webTarget" aria-label="网页译文语言"></select>
+          </div>
+        </div>
+        <p id="pageLanguageHint" class="pref-hint" hidden></p>
+        <div class="pref-row">
+          <div class="pref-label"><h3>界面外观</h3><p>应用到快捷栏、设置和阅读页</p></div>
+          <div class="choice-strip" data-choice="theme" role="group" aria-label="界面外观"></div>
+        </div>
+      </div>
+      <h2 class="section-caption">阅读方式</h2>
+      <div class="pref-block">
+        <div class="reading-choices" data-choice="display" role="group" aria-label="网页默认显示方式">
+          <button type="button" data-pick="dual">
+            <strong>双语对照</strong>
+            <span class="example" aria-hidden="true"><span lang="en">Read at your own pace.</span><span>按自己的节奏阅读。</span></span>
+          </button>
+          <button type="button" data-pick="target">
+            <strong>仅译文</strong>
+            <span class="example" aria-hidden="true"><span>按自己的节奏阅读。</span></span>
+          </button>
+        </div>
+        <div class="pref-row">
+          <div class="pref-label"><h3>默认翻译范围</h3><p>已配置的<a href="#sites">站点规则</a>优先</p></div>
+          <div class="choice-strip" data-choice="scope" role="group" aria-label="默认翻译范围"></div>
+        </div>
+      </div>
+    </section>
+    <section id="services" aria-labelledby="panelTitle" hidden>
+      <p class="pref-intro">每种场景可单独选择翻译服务。新选择从下次翻译开始生效。</p>
+      <div id="providerChoices" class="pref-block"></div>
+      <h2 class="section-caption">服务与额度</h2>
+      <div class="pref-block">
+        <div class="pref-row">
+          <div class="pref-label"><h3>微软与谷歌</h3><p>浏览器直接将待翻译的文字发给所选服务，不消耗 FT 额度。</p></div>
+        </div>
+        <div class="pref-row">
+          <div class="pref-label"><h3>FT 官方翻译</h3><p>通过 Fast Translation 翻译，与各端客户端共用账号额度。</p></div>
+          <a href="account.html#usage" class="row-link">查看额度<svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#next"/></svg></a>
+        </div>
+      </div>
+    </section>
+    <section id="video" aria-labelledby="panelTitle" hidden>
+      <div class="pref-block">
+        <div class="pref-row">
+          <div class="pref-label"><h3>字幕翻译语言</h3><p>在支持的播放器中使用</p></div>
+          <div class="setting-languages" data-languages="video">
+            <select id="captionSource" aria-label="字幕原文语言"></select>
+            <button type="button" aria-label="交换字幕语言" title="交换语言"><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#swap"/></svg></button>
+            <select id="captionTarget" aria-label="字幕译文语言"></select>
+          </div>
+        </div>
+        <p id="videoLanguageHint" class="pref-hint" hidden></p>
+        <div class="pref-row">
+          <div class="pref-label"><h3>字幕显示</h3><p>在播放器里也能切换</p></div>
+          <div class="choice-strip" data-choice="videoDisplay" role="group" aria-label="字幕显示"></div>
+        </div>
+        <div class="pref-row">
+          <div class="pref-label"><h3>翻译服务</h3><p>用于新开启的字幕翻译</p></div>
+          <a href="#services" class="row-link"><span id="captionService"></span><svg class="ticon" aria-hidden="true"><use href="tool-icons.svg#next"/></svg></a>
+        </div>
+      </div>
+      <h2 class="section-caption">自动翻译字幕</h2>
+      <p class="pref-intro">只有你在视频页明确允许的网站才会自动翻译。每个网站沿用授权时选择的服务和语言。</p>
+      <div class="pref-block" id="autoVideoSites"></div>
+    </section>
+    <section id="saved" aria-labelledby="panelTitle" hidden>
+      <p class="pref-intro">只显示当前账号在此浏览器收藏的译文。退出账号后仍会保留。</p>
+      <div class="saved-tools">
+        <input type="search" id="savedSearch" placeholder="搜索原文或译文" aria-label="搜索原文或译文" autocomplete="off" spellcheck="false">
+        <span id="savedCount" role="status"></span>
+      </div>
+      <div class="pref-block">
+        <div id="savedPlaceholder" class="pref-empty" role="status"></div>
+        <ul id="savedRows" aria-label="本机收藏"></ul>
+        <button id="moreSaved" type="button" hidden>显示更多</button>
+      </div>
+    </section>
+    <section id="shortcuts" aria-labelledby="panelTitle" hidden>
+      <div class="pref-block">
+        <div class="pref-row"><h3>打开快捷栏</h3><kbd id="openKeyboard">Alt + Shift + F</kbd></div>
+        <div class="pref-row"><h3>搜索设置</h3><kbd id="searchKeyboard">Ctrl + K</kbd></div>
+        <div class="pref-row"><h3>指向段落翻译</h3><kbd>Alt + 鼠标指向</kbd></div>
+      </div>
+      <h2 class="section-caption">输入框</h2>
+      <div class="pref-block">
+        <div class="pref-row"><h3>预览选中文字的译文</h3><kbd>Alt + Shift + I</kbd></div>
+        <div class="pref-row"><h3>确认替换</h3><kbd>Alt + Shift + R</kbd></div>
+        <div class="pref-row"><h3>取消预览</h3><kbd>Esc</kbd></div>
+      </div>
+      <p class="pref-note">网页快捷键需要先在当前页面开启相应的翻译功能。</p>
+    </section>
     <section id="sites" aria-labelledby="panelTitle" hidden>
       <p class="description">为不同网站设置翻译范围和输入方式。保存后仍需手动开启翻译。</p>
       <form id="ruleForm">
@@ -43,7 +156,7 @@
         </div>
         <div class="form-row">
           <label for="scope">默认翻译范围</label>
-          <select id="scope"><option value="main">正文优先</option><option value="all">整页</option></select>
+          <select id="scope"><option value="main">正文优先</option><option value="all" selected>整页</option></select>
         </div>
         <div class="form-row">
           <label for="input">输入框译文</label>
@@ -61,7 +174,7 @@
               <label for="denyPaths">排除这些路径</label>
               <textarea id="denyPaths" rows="2" maxlength="2891" placeholder="/docs/private" aria-describedby="pathHelp" spellcheck="false"></textarea>
             </div>
-            <p id="selectorHelp">每行一个 CSS 选择器，支持标签、ID、类及父子关系。正文容器留空时沿用默认正文识别。容器和排除区也约束整页翻译与点译。</p>
+            <p id="selectorHelp">每行一个 CSS 选择器，支持标签、ID、类及父子关系。正文容器留空时使用本站的翻译范围。容器和排除区也约束整页翻译与点译。</p>
             <div>
               <label for="bodySelectors">指定正文容器</label>
               <textarea id="bodySelectors" rows="2" maxlength="2891" placeholder="#article-body" aria-describedby="selectorHelp" spellcheck="false"></textarea>
@@ -88,12 +201,34 @@
     <section id="glossary" aria-labelledby="panelTitle" hidden></section>
     <section id="pageFloat" aria-labelledby="panelTitle" hidden></section>
   </div>
+  <dialog id="confirmSetting" aria-labelledby="confirmTitle" aria-describedby="confirmDetail">
+    <form method="dialog">
+      <h2 id="confirmTitle"></h2>
+      <p id="confirmDetail"></p>
+      <div>
+        <button value="cancel" autofocus>取消</button>
+        <button value="apply" class="commit" id="applySetting">确认</button>
+      </div>
+    </form>
+  </dialog>
 </main>
+<template id="toolScripts">
 <script src="site-rules.js"></script>
+<script src="core.js"></script>
+<script src="direct.js"></script>
+<script src="translation-services.js"></script>
+<script src="language-picker.js"></script>
 <script src="options.js"></script>
 <script src="page-float-options.js"></script>
-<script src="core.js"></script>
 <script src="glossary.js"></script>
 <script src="glossary-options.js"></script>
+<script src="settings-saved.js"></script>
+<script src="settings-panels.js"></script>
+<script src="tool-picker.js"></script>
+</template>
+<script src="account-form.js"></script>
+<script src="settings-nav.js"></script>
+<script src="account.js"></script>
+<script src="settings-shell.js"></script>
 </body>
 </html>

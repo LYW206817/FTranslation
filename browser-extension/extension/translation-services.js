@@ -2,11 +2,13 @@
 (() => {
   'use strict';
   const key='ftPopupPreferences';
+  const readingKey='ftReadingDefaults';
+  const reading=value=>({scope:value?.scope==='all'?'all':'main',display:value?.display==='target'?'target':'dual'});
   const scenes=Object.freeze(['page','input','video']);
   const catalog=[
     {id:'microsoft',name:'微软翻译',channel:'direct',scenes},
     {id:'google',name:'谷歌翻译',channel:'direct',scenes},
-    {id:'ft',name:'FT 本机预览',channel:'local',scenes:['video']}
+    {id:'ft',name:'FT 官方翻译',channel:'account',scenes}
   ];
   const protocols=Object.freeze([
     {id:'openai-compatible',name:'OpenAI 兼容接口',requiresModel:true},
@@ -14,9 +16,11 @@
   ]);
   function choices(scene){
     return catalog.filter(item=>item.scenes.includes(scene) &&
-      (item.channel==='local'||FTDirect.known(item.id)));
+      (item.channel==='account'||FTDirect.known(item.id)));
   }
   const resolve=(scene,id)=>choices(scene).find(item=>item.id===id)||null;
+  // 自动向第三方发送字幕需要当前账号单独同意。旧版未署名的授权不自动继承。
+  const videoRuleKey=(owner,site)=>owner&&['y','b','t'].includes(site)?'ftVideoAuto.'+owner+'.'+site:'';
   const defaults=()=>({providers:{page:'microsoft',input:'microsoft',video:'microsoft'},theme:'system',profiles:[]});
   const fields=(record,keys)=>record && typeof record==='object' && !Array.isArray(record) &&
     Object.keys(record).length===keys.length && keys.every(key=>Object.hasOwn(record,key));
@@ -54,5 +58,5 @@
     }
     return {providers,theme:data.theme,profiles};
   }
-  globalThis.FTServices=Object.freeze({key,scenes,protocols,choices,resolve,defaults,profile,normalize});
+  globalThis.FTServices=Object.freeze({key,readingKey,reading,scenes,protocols,choices,resolve,defaults,profile,normalize,videoRuleKey});
 })();
