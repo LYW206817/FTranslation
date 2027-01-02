@@ -75,7 +75,7 @@ def run():
             if(new URL(input?.url??input).pathname==='/api/v1/account/devices'){
               if(globalThis.holdDevices)await new Promise(done=>{globalThis.releaseDevices=done;});
               else await new Promise(done=>setTimeout(done,120));
-              return Response.json({devices:[{name:'Test',isCurrent:true,lastSeenAt:1798772019}],maxDevices:3});
+              return Response.json({devices:[{name:'Test',isCurrent:true,lastSeenAt:1798772019}],maxDevices:5});
             }
             return original(input,...rest);
           };
@@ -119,6 +119,7 @@ def run():
                 assert page.url.split('#')[0].split('?')[0] == root+('account.html' if target in ACCOUNT else 'options.html')
                 if target=='devices':
                     expect(page.locator('.device')).to_have_count(1)
+                    expect(page.locator('#deviceSummary')).to_have_text('已用 1 / 5 个设备名额')
                 if target=='general':
                     expect(page.locator('#accountLabel')).to_have_text('t•••')
                 if target=='usage':

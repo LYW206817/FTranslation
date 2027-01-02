@@ -236,7 +236,7 @@
             <TextBlock Text="&#xE73E;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                        FontSize="11" Foreground="{DynamicResource BrandBrush}"
                        VerticalAlignment="Center" Margin="0,1,5,0"/>
-            <TextBlock Text="最多 3 台设备" FontSize="11.5"
+            <TextBlock Text="设备名额见账号页" FontSize="11.5"
                        Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
           </StackPanel>
         </Grid>

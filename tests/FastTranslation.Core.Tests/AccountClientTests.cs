@@ -218,7 +218,7 @@ public class AccountClientTests
         { "id": "22222222-2222-4222-8222-222222222222", "name": "REAL-MACHINE",
           "createdAt": 1790000001, "lastSeenAt": 1800000001, "isCurrent": true }
       ],
-      "maxDevices": 3
+      "maxDevices": 5
     }
     """;
 
@@ -232,7 +232,8 @@ public class AccountClientTests
         Assert.True(result.Succeeded);
         Assert.Equal("http://127.0.0.1:5199/api/v1/account/devices", handler.LastUri!.ToString());
         Assert.Equal("fp-1", handler.LastDeviceHeader);
-        Assert.Equal(3, result.Value!.MaxDevices);
+        Assert.Equal(5, result.Value!.MaxDevices);
+        Assert.Equal("已登记 2 / 5 台", result.Value.CountLine);
         Assert.Equal(2, result.Value.Devices.Count);
         Assert.True(result.Value.Devices[1].IsCurrent);
         // 当前设备的机器名永远不显示，统一叫「这台电脑」

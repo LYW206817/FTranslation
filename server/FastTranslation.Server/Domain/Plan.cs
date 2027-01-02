@@ -29,7 +29,8 @@ public static class Plans
     /// <summary>免费档还额外限制每台设备每日用量（防滥用，设计 §7.4）。</summary>
     public const int FreeDailyChars = 2_000;
 
-    public const int MaxDevicesPerAccount = 3;
+    /// <summary>同一账号在各客户端共用的活跃设备名额。</summary>
+    public const int MaxDevicesPerAccount = 5;
 
     public static int MonthlyQuota(PlanTier tier) => tier switch
     {

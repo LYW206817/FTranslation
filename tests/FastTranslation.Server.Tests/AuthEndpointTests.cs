@@ -184,22 +184,20 @@ public class AuthEndpointTests : IClassFixture<ServerFactory>
     [Fact]
     public async Task DeviceCap_IsEnforcedPerAccount()
     {
-        var email = UniqueEmail();
-        var auth = await RegisterAsync(_client, email);
+        using var client = _factory.CreateClient();
+        var auth = await RegisterAsync(client, UniqueEmail());
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
 
-        var statuses = new List<HttpStatusCode>();
-        for (var i = 0; i < 3; i++)
+        // 注册请求已占用一个名额，显式登记可以用完同一账号的剩余名额。
+        for (var i = 1; i < Plans.MaxDevicesPerAccount; i++)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/account/devices");
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
-            request.Content = JsonContent.Create(new DeviceRequest("extra-" + i, "pc"));
-            statuses.Add((await _client.SendAsync(request)).StatusCode);
+            using var added = await client.PostAsJsonAsync("/api/v1/account/devices", new DeviceRequest($"extra-{i}", "pc"));
+            Assert.Equal(HttpStatusCode.OK, added.StatusCode);
         }
 
-        // Register 已占用一个名额;在三个上限之前只剩两次添加机会。
-        Assert.Equal(HttpStatusCode.OK, statuses[0]);
-        Assert.Equal(HttpStatusCode.OK, statuses[1]);
-        Assert.Equal(HttpStatusCode.BadRequest, statuses[2]);
+        using var blocked = await client.PostAsJsonAsync("/api/v1/account/devices", new DeviceRequest("overflow", "pc"));
+        Assert.Equal(HttpStatusCode.BadRequest, blocked.StatusCode);
+        Assert.Equal("device_limit_reached", (await blocked.Content.ReadFromJsonAsync<ErrorResponse>())!.Error);
     }
 
     [Fact]

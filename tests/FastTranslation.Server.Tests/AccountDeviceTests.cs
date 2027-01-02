@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using FastTranslation.Server.Api;
+using FastTranslation.Server.Domain;
 using Xunit;
 
 namespace FastTranslation.Server.Tests;
@@ -35,9 +36,9 @@ public class AccountDeviceTests : IClassFixture<ServerFactory>
         return auth;
     }
 
-    private Task<HttpResponseMessage> LoginAsync(string email, string fingerprint, string name) =>
+    private Task<HttpResponseMessage> LoginAsync(string email, string fingerprint, string name, string? clientKind = null) =>
         _client.PostAsJsonAsync("/api/v1/auth/login",
-            new LoginRequest(email, "password123", fingerprint, name));
+            new LoginRequest(email, "password123", fingerprint, name, clientKind));
 
     private static async Task<DeviceListResponse> GetDevicesAsync(HttpClient client, string fingerprint)
     {
@@ -66,7 +67,7 @@ public class AccountDeviceTests : IClassFixture<ServerFactory>
         var list = await GetDevicesAsync(client, "fp-current");
 
         Assert.Equal(2, list.Devices.Count);
-        Assert.Equal(3, list.MaxDevices);
+        Assert.Equal(5, list.MaxDevices);
         var current = Assert.Single(list.Devices, device => device.IsCurrent);
         Assert.Equal("test-pc", current.Name);
     }
@@ -143,15 +144,18 @@ public class AccountDeviceTests : IClassFixture<ServerFactory>
         var client = _factory.CreateClient();
         await RegisterAsync(client, email, "fp-a");
         (await LoginAsync(email, "fp-b", "b")).EnsureSuccessStatusCode();
-        (await LoginAsync(email, "fp-c", "c")).EnsureSuccessStatusCode();
+        for (var i = 3; i <= Plans.MaxDevicesPerAccount; i++)
+        {
+            (await LoginAsync(email, $"fp-extra-{i}", "extra-pc")).EnsureSuccessStatusCode();
+        }
 
-        // 移除 b，空出的名额由 d 占掉，此时活跃仍是 3 台。
+        // 移除 b 后由新设备占用腾出的名额。
         var list = await GetDevicesAsync(client, "fp-a");
         var b = Assert.Single(list.Devices, device => device.Name == "b");
         (await DeleteAsync(client, b.Id, "fp-a")).EnsureSuccessStatusCode();
-        (await LoginAsync(email, "fp-d", "d")).EnsureSuccessStatusCode();
+        (await LoginAsync(email, "fp-replacement", "replacement")).EnsureSuccessStatusCode();
 
-        // 重新登录被删的 b 等于复活一台设备，必须重新占用名额；修前会被静默复活成第 4 台。
+        // 重新登录已移除的设备也需要一个空余名额。
         var revive = await LoginAsync(email, "fp-b", "b");
 
         Assert.Equal(HttpStatusCode.BadRequest, revive.StatusCode);
@@ -160,7 +164,7 @@ public class AccountDeviceTests : IClassFixture<ServerFactory>
     }
 
     [Fact]
-    public async Task Devices_RemovalFreesASlotAndRevokesTheRemovedSession()
+    public async Task Login_AllowsFiveSharedDevicesAndBlocksTheSixthUntilRemoval()
     {
         var email = UniqueEmail();
         var client = _factory.CreateClient();
@@ -170,15 +174,23 @@ public class AccountDeviceTests : IClassFixture<ServerFactory>
         secondLogin.EnsureSuccessStatusCode();
         var second = (await secondLogin.Content.ReadFromJsonAsync<AuthResponse>())!;
         (await LoginAsync(email, "fp-third", "desktop")).EnsureSuccessStatusCode();
+        using var fourth = await LoginAsync(email, "fp-fourth", "work-pc");
+        Assert.Equal(HttpStatusCode.OK, fourth.StatusCode);
+        using var fifth = await LoginAsync(email, "fp-fifth", "browser", clientKind: "browser-extension");
+        Assert.Equal(HttpStatusCode.OK, fifth.StatusCode);
 
-        // 第四台被设备上限挡住
-        var blocked = await LoginAsync(email, "fp-fourth", "new-pc");
+        using var blocked = await LoginAsync(email, "fp-sixth", "new-pc");
         Assert.Equal(HttpStatusCode.BadRequest, blocked.StatusCode);
         Assert.Equal("device_limit_reached",
             (await blocked.Content.ReadFromJsonAsync<ErrorResponse>())!.Error);
 
-        // 从第一台移除第二台
+        using var returning = await LoginAsync(email, "fp-fifth", "browser", clientKind: "browser-extension");
+        Assert.Equal(HttpStatusCode.OK, returning.StatusCode);
         var list = await GetDevicesAsync(client, "fp-first");
+        Assert.Equal(5, list.MaxDevices);
+        Assert.Equal(5, list.Devices.Count);
+
+        // 从第一台移除第二台
         var laptop = Assert.Single(list.Devices, device => device.Name == "laptop");
         (await DeleteAsync(client, laptop.Id, "fp-first")).EnsureSuccessStatusCode();
 
@@ -190,7 +202,29 @@ public class AccountDeviceTests : IClassFixture<ServerFactory>
         var refresh = await _client.PostAsJsonAsync("/api/v1/auth/refresh", new RefreshRequest(second.RefreshToken));
         Assert.Equal(HttpStatusCode.Unauthorized, refresh.StatusCode);
 
-        // 名额空出来后第四台可以登录
-        (await LoginAsync(email, "fp-fourth", "new-pc")).EnsureSuccessStatusCode();
+        using var admitted = await LoginAsync(email, "fp-sixth", "new-pc");
+        Assert.Equal(HttpStatusCode.OK, admitted.StatusCode);
+    }
+
+    [Fact]
+    public async Task Login_AdmitsOnlyOneDeviceWhenTwoClientsCompeteForTheLastSlot()
+    {
+        var email = UniqueEmail();
+        using var client = _factory.CreateClient();
+        await RegisterAsync(client, email, "fp-first");
+        for (var i = 2; i < Plans.MaxDevicesPerAccount; i++)
+        {
+            using var login = await LoginAsync(email, $"fp-{i}", "pc");
+            login.EnsureSuccessStatusCode();
+        }
+
+        var attempts = await Task.WhenAll(
+            LoginAsync(email, "fp-desktop", "desktop"),
+            LoginAsync(email, "fp-browser", "browser", clientKind: "browser-extension"));
+
+        using var accepted = Assert.Single(attempts, response => response.StatusCode == HttpStatusCode.OK);
+        using var refused = Assert.Single(attempts, response => response.StatusCode == HttpStatusCode.BadRequest);
+        Assert.Equal("device_limit_reached", (await refused.Content.ReadFromJsonAsync<ErrorResponse>())!.Error);
+        Assert.Equal(5, (await GetDevicesAsync(client, "fp-first")).Devices.Count);
     }
 }

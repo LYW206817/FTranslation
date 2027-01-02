@@ -170,7 +170,7 @@ public partial class AccountPage : UserControl
         var rows = list.Devices.Select(device => new AccountDeviceRow(device)).ToList();
         DeviceItems.ItemsSource = rows;
         DeviceCountText.Text = list.CountLine;
-        DeviceLimitHint.Text = $"每个账号最多 {list.MaxDevices} 台。换新电脑前，先移除不用的设备，把名额空出来。";
+        DeviceLimitHint.Text = $"同一账号跨端共用 {list.MaxDevices} 个设备名额。名额用满时，可移除不用的设备。";
         DeviceEmptyText.Text = "还没有登记设备。";
         DeviceEmptyText.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using FastTranslation.Server.Api;
+using FastTranslation.Server.Domain;
 using Xunit;
 
 namespace FastTranslation.Server.Tests;
@@ -184,8 +185,8 @@ public class AccountProfileTests : IClassFixture<ServerFactory>
         var auth = (await registered.Content.ReadFromJsonAsync<AuthResponse>())!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
 
-        // 账号已占满 3 台设备，改密码时带第 4 个指纹。
-        for (var i = 0; i < 2; i++)
+        // 账号已占满设备名额，改密码时带一个新指纹。
+        for (var i = 1; i < Plans.MaxDevicesPerAccount; i++)
         {
             (await _client.PostAsJsonAsync("/api/v1/auth/login",
                 new LoginRequest(email, "password123", $"fp-extra-{i}", "pc")))
